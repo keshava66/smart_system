@@ -1,0 +1,309 @@
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { breadcrumbFor, titleForTrail } from "../config/tools";
+import { NARROW, useMediaQuery } from "../hooks/useMediaQuery";
+import homeIcon from "/icons/JJ_Icon_Home_RGB.svg";
+import chevronLeft from "/icons/JJ_Icon_Chevron_Left.svg";
+
+// Deeper levels a page knows but the URL can't name on its own (a table's
+// display name, say). Set by the page, cleared when it unmounts.
+const ExtraContext = createContext(null);
+
+export const BreadcrumbProvider = ({ children }) => {
+  const [extra, setExtra] = useState(null);
+  const value = useMemo(() => ({ extra, setExtra }), [extra]);
+  return <ExtraContext.Provider value={value}>{children}</ExtraContext.Provider>;
+};
+
+// Levels a page knows but the URL can't name (a table's display name, say).
+// steps: [{ label, to, onSelect? }]; the last one is the current page and
+// needs no `to`. `onSelect` runs instead of a plain navigation (the page keeps
+// its audit logging); `to` stays as the real href so open-in-new-tab works.
+// after: keep the URL's trail only up to this level ('tool', or a trail param
+// such as 'check') and put these steps after it, for a page that shows
+// something other than what the rest of the URL says. Default: keep it all.
+// Pass a memoized array, or null for none.
+export const useBreadcrumbExtra = (steps, { after = null } = {}) => {
+  const ctx = useContext(ExtraContext);
+  const setExtra = ctx?.setExtra;
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (!setExtra) return undefined;
+    // Tagged with the page's path, so a page being left never lends its
+    // levels to the next one for the frame before this cleanup runs.
+    setExtra(steps && steps.length ? { steps, after, pathname } : null);
+    return () => setExtra(null);
+  }, [setExtra, steps, after, pathname]);
+};
+
+const Icon = ({ src, className = "" }) => (
+  <span className={`bc-ic ${className}`} style={{ "--icon": `url("${src}")` }} aria-hidden="true" />
+);
+
+// The light sweeping across the current step. Each sweep is its own short
+// animation started on a timer, so nothing runs between sweeps (an endless
+// CSS animation keeps the compositor ticking on every page, which a GPU-less
+// cloud PC pays for in CPU). Skipped while the tab is hidden or with the
+// Reduce motion setting on.
+const SHEEN_FIRST = 1200;
+const SHEEN_EVERY = 4500;
+const SHEEN_FRAMES = [{ transform: "translateX(-120%)" }, { transform: "translateX(120%)" }];
+const SHEEN_TIMING = { duration: 1575, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::after" };
+
+const useSheen = (ref) => {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof el.animate !== "function") return undefined;
+    let every = 0;
+    const sweep = () => {
+      if (document.hidden || document.documentElement.classList.contains("reduce-motion")) return;
+      try { el.animate(SHEEN_FRAMES, SHEEN_TIMING); } catch { /* no pseudo-element animation support: the step stays still */ }
+    };
+    const first = setTimeout(() => { sweep(); every = setInterval(sweep, SHEEN_EVERY); }, SHEEN_FIRST);
+    return () => { clearTimeout(first); clearInterval(every); };
+  }, [ref]);
+};
+
+const Current = ({ step }) => {
+  const ref = useRef(null);
+  useSheen(ref);
+  return (
+    <span ref={ref} className={`bc-step bc-cur${step.home ? " bc-home-cur" : ""}`} aria-current="page" title={step.label}>
+      {step.home && <Icon src={homeIcon} />}
+      <span className="bc-txt">{step.label}</span>
+    </span>
+  );
+};
+
+// A plain left click runs the page's own handler; modified clicks fall
+// through to the href (new tab, new window).
+const selectHandler = (step, after) => (e) => {
+  if (step.onSelect && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) && e.button === 0) {
+    e.preventDefault();
+    step.onSelect();
+  }
+  after?.();
+};
+
+const Step = ({ step }) => {
+  if (!step.to) return <Current step={step} />;
+  if (step.home) {
+    return (
+      <Link className="bc-step bc-link bc-home" to={step.to} title="SmartHub dashboard" aria-label="SmartHub dashboard">
+        <Icon src={homeIcon} />
+        <span className="bc-txt bc-home-lbl">{step.label}</span>
+      </Link>
+    );
+  }
+  return (
+    <Link className="bc-step bc-link" to={step.to} title={step.label} onClick={step.onSelect ? selectHandler(step) : undefined}>
+      <span className="bc-txt">{step.label}</span>
+    </Link>
+  );
+};
+
+// Hidden middle levels, opened from the "…" step.
+const MoreMenu = ({ id, steps, anchor, onClose }) => {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  useLayoutEffect(() => {
+    const r = anchor.getBoundingClientRect();
+    const w = ref.current.offsetWidth;
+    setPos({ top: r.bottom + 6, left: Math.max(12, Math.min(r.left, window.innerWidth - w - 12)) });
+    ref.current.querySelector("a")?.focus();
+  }, [anchor]);
+
+  useEffect(() => {
+    const onDown = (e) => {
+      if (!ref.current?.contains(e.target) && !anchor.contains(e.target)) onClose(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); onClose(true); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const links = [...ref.current.querySelectorAll("a")];
+      const i = links.indexOf(document.activeElement);
+      links[(i + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length]?.focus();
+      e.preventDefault();
+    };
+    const onResize = () => onClose(false);
+    // The page moving under a fixed menu detaches it; scrolling the menu itself doesn't.
+    const onScroll = (e) => { if (!(e.target instanceof Node) || !ref.current?.contains(e.target)) onClose(false); };
+    const onFocusOut = (e) => {
+      const to = e.relatedTarget;
+      if (to && !ref.current?.contains(to) && !anchor.contains(to)) onClose(false);
+    };
+    const menu = ref.current;
+    menu.addEventListener("focusout", onFocusOut);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      menu.removeEventListener("focusout", onFocusOut);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [anchor, onClose]);
+
+  return (
+    <div
+      ref={ref}
+      id={id}
+      className="bc-menu"
+      role="menu"
+      style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
+    >
+      {steps.map((s) => (
+        <Link
+          key={`${s.label}-${s.to}`}
+          role="menuitem"
+          to={s.to}
+          onClick={selectHandler(s, () => onClose(false))}
+        >
+          <i aria-hidden="true" />
+          <span>{s.label}</span>
+        </Link>
+      ))}
+    </div>
+  );
+};
+
+// The portal-wide breadcrumb. Inside the app layout it reads the URL (and any
+// levels the page added); a page outside the layout passes `steps` itself.
+// `below` = it sits under another bar (the phone top bar).
+// `inline` = it sits inside another bar (the dashboard header), without its own.
+const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
+  const location = useLocation();
+  const ctx = useContext(ExtraContext);
+  const extra = ctx?.extra?.pathname === location.pathname ? ctx.extra : null;
+  const narrow = useMediaQuery(NARROW);
+  const menuId = useId();
+
+  const steps = useMemo(() => {
+    if (given) return given;
+    const full = breadcrumbFor(location.pathname, location.search);
+    if (!extra) return full;
+    const cut = extra.after ? full.findIndex((s) => s.param === extra.after) : -1;
+    const base = cut >= 0 ? full.slice(0, cut + 1) : full;
+    // The kept trail's last level becomes a link once the page adds levels under it.
+    const head = base.map((s, i) => (i === base.length - 1
+      ? { ...s, to: s.to || s.self || `${location.pathname}${location.search}` }
+      : s));
+    const tail = extra.steps.map((s, i) => (i === extra.steps.length - 1 ? { label: s.label } : s));
+    return [...head, ...tail];
+  }, [given, extra, location.pathname, location.search]);
+
+  // The browser tab title follows the trail on every page.
+  const title = titleForTrail(steps);
+  useEffect(() => { document.title = title; }, [title]);
+
+  // Fold middle levels until the trail fits. Home, the parent and the
+  // current page always stay; the current page's name truncates last.
+  const maxHidden = Math.max(0, steps.length - 3);
+  const baseHidden = narrow ? maxHidden : 0;
+  const [hidden, setHidden] = useState(baseHidden);
+  const [fitKey, setFitKey] = useState(0);
+  const olRef = useRef(null);
+  const navRef = useRef(null);
+
+  useLayoutEffect(() => { setHidden(baseHidden); }, [steps, baseHidden, fitKey]);
+
+  useLayoutEffect(() => {
+    const ol = olRef.current;
+    if (!ol || hidden >= maxHidden) return;
+    if (ol.scrollWidth > ol.clientWidth + 1) setHidden((h) => Math.min(maxHidden, h + 1));
+  }, [hidden, maxHidden, steps, fitKey]);
+
+  // The <ol> remounts on every page, so watch the bar itself for width
+  // changes. Refit once the width settles: while the sidebar animates the bar
+  // changes width every frame, and measuring each one forces extra layouts.
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === "undefined") return undefined;
+    let settle = 0;
+    let lastWidth = nav.clientWidth;
+    let alive = true;
+    const ro = new ResizeObserver(() => {
+      if (nav.clientWidth === lastWidth) return;
+      lastWidth = nav.clientWidth;
+      clearTimeout(settle);
+      settle = setTimeout(() => setFitKey((k) => k + 1), 120);
+    });
+    ro.observe(nav);
+    document.fonts?.ready.then(() => { if (alive) setFitKey((k) => k + 1); });
+    return () => { alive = false; ro.disconnect(); clearTimeout(settle); };
+  }, []);
+
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  const moreRef = useRef(null);
+  const closeMenu = useCallback((refocus) => {
+    setMenuAnchor(null);
+    if (refocus) moreRef.current?.focus();
+  }, []);
+  useEffect(() => { setMenuAnchor(null); }, [location.pathname, location.search]);
+
+  const last = steps.length - 1;
+  const parent = last > 0 ? steps[last - 1] : null;
+  // Clamped: for the one render before the reset effect runs, `hidden` can
+  // still belong to the previous, longer trail.
+  const fold = Math.min(hidden, maxHidden);
+  const folded = fold > 0 ? steps.slice(1, 1 + fold) : [];
+
+  const items = [];
+  steps.forEach((step, i) => {
+    if (fold > 0 && i >= 1 && i < 1 + fold) {
+      if (i === 1) {
+        items.push(
+          <li key="more" style={{ "--i": items.length }}>
+            <button
+              ref={moreRef}
+              type="button"
+              className="bc-step bc-more"
+              aria-haspopup="menu"
+              aria-expanded={!!menuAnchor}
+              aria-controls={menuAnchor ? menuId : undefined}
+              aria-label={`Show ${fold} more level${fold > 1 ? "s" : ""}`}
+              onClick={(e) => (menuAnchor ? closeMenu(false) : setMenuAnchor(e.currentTarget))}
+            >
+              <span aria-hidden="true">…</span>
+            </button>
+          </li>,
+        );
+      }
+      return;
+    }
+    items.push(
+      <li key={`${i}-${step.label}`} className={i === last ? "bc-last" : undefined} style={{ "--i": items.length }}>
+        <Step step={step} />
+      </li>,
+    );
+  });
+
+  return (
+    <nav ref={navRef} className={`bc${below ? " bc-below" : ""}${inline ? " bc-inline" : ""}`} aria-label="Breadcrumb">
+      {parent?.to && (
+        <Link
+          className="bc-back"
+          to={parent.to}
+          onClick={parent.onSelect ? selectHandler(parent) : undefined}
+          aria-label={`Back to ${parent.label}`}
+          title={`Back to ${parent.label}`}
+        >
+          <Icon src={chevronLeft} />
+        </Link>
+      )}
+      {/* Keyed on the page, so the entrance plays on navigation and never on a refit */}
+      <ol ref={olRef} key={`${location.pathname}${location.search}`}>
+        {items}
+      </ol>
+      {menuAnchor && folded.length > 0 && (
+        <MoreMenu id={menuId} steps={folded} anchor={menuAnchor} onClose={closeMenu} />
+      )}
+    </nav>
+  );
+};
+
+export default Breadcrumbs;
