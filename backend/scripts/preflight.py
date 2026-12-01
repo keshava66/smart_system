@@ -35,7 +35,7 @@ EXPECTED = {
     "backend/audit.py": "c0dd9739139c95b7e537f306a3b95951e559a7a001dc7902c9d2130f50a37a05",
     "backend/auth.py": "06769ad13026c823e5fc5bfe0754333c5065e01b76240ed9715b82d0be7c305c",
     "backend/bdc_admin.py": "8dcc48a1f9365a92332c62b4c3e4dca9caa587680c48b7774ca180229a2609cc",
-    "backend/communication_center.py": "d3ce03ad2b735030d03483b137dc4782ef421a311ca8cf79743df430d161bcbb",
+    "backend/communication_center.py": "06689457540bde35ff0c96ce9b4cbe597253d729822c0147585a14a32380727a",
     "backend/consolidated_report.py": "d604bb243fb66b74d145bb17fb5bee23a2072a6db6a33f532413317cbaf8f2ad",
     "backend/data_api.py": "9e8ac64aaffdd4c9f9c5e00ef54a65ee105c44bb9f74b2bd1c046796ad0aadeb",
     "backend/data_api_mcp.py": "1e9338966edbc897ccefe9786814cace1128a81ce9e05ce2021a865937b41852",

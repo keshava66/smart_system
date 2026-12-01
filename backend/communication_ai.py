@@ -49,7 +49,7 @@ MARKUP = """\
 - a blank line between paragraphs"""
 
 SYSTEM = """You write internal announcement emails for GRA-SmartHub, a regulatory \
-data-quality portal at Johnson & Johnson, owned by the RDI AI SQUAD. Your reader is \
+data-quality portal at Johnson & Johnson, owned by Team SmartHub. Your reader is \
 a colleague on the receiving end of a portal-wide notice, not a customer.
 
 Before you write, look things up. You have tools, and a draft built on what they

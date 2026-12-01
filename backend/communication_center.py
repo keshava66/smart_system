@@ -994,8 +994,7 @@ def build_email_html(category: str, body: str,
         <td style="padding:10px 30px 26px 30px;font-family:%s;font-size:15px;
                    line-height:1.6;color:#312c2a;">
           Regards,<br>
-          <strong>GRA SmartHub</strong><br>
-          <span style="color:#6e6259;">RDI - AI Squad</span>
+          <strong>GRA-SmartHub &amp; Team</strong>
         </td>
       </tr>%s
 
