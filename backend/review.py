@@ -68,10 +68,22 @@ def set_review_dependencies(config_manager, connection_manager, write_connection
     if connection_manager and connection_manager.available:
         try:
             sf = connection_manager.get_client()
-            sf.execute(_create_table_sql())
-            logger.info("DQ_REVIEW_REGISTRY ensured")
         except Exception as e:
-            logger.warning(f"Could not ensure DQ_REVIEW_REGISTRY: {e}")
+            logger.warning("Could not ensure DQ_REVIEW_REGISTRY: %s", e)
+            return
+        # Snowflake demands CREATE TABLE even for IF NOT EXISTS, so a role
+        # that may only use an existing table must not try to create it
+        try:
+            sf.execute(f"SELECT 1 FROM {_review_table()} LIMIT 0")
+            return
+        except Exception:
+            pass
+        try:
+            sf.execute(_create_table_sql())
+            logger.info("DQ_REVIEW_REGISTRY created")
+        except Exception as e:
+            logger.warning("Could not create %s (grant CREATE TABLE on its schema or create it once): %s",
+                           _review_table(), e)
 
 
 def _sf():

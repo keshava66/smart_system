@@ -577,7 +577,10 @@ export function Drawer({ onClose, wide, className = '', children, label, busy })
   closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.dax .mbg')) closeRef.current?.();
+      // only the topmost dialog closes: a confirm or an Index Health dialog
+      // opened from the drawer is later in the DOM than the drawer itself
+      const dialogs = document.querySelectorAll('[aria-modal="true"]');
+      if (e.key === 'Escape' && !e.defaultPrevented && dialogs[dialogs.length - 1] === panel.current) closeRef.current?.();
     };
     document.addEventListener('keydown', onKey);
     const prev = document.activeElement;

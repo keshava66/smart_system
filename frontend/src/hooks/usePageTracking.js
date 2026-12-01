@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { logAuditEvent } from '../utils/auditLog';
+import { addBreadcrumb } from '../utils/errorReporter';
 
 const ROUTE_LABELS = {
   '/dashboard':       'Dashboard',
@@ -13,6 +14,7 @@ const ROUTE_LABELS = {
   '/rag':             'RAG',
   '/rag/evaluation':  'RAG Evaluation',
   '/audit':           'Audit Log',
+  '/audit/system':    'System Logs',
   '/unstructured-explorer': 'Unstructured Explorer',
   '/gra-data-domains':      'Structured Explorer',
   '/data-studio':           'Data Studio',
@@ -24,6 +26,11 @@ const ROUTE_LABELS = {
 export function usePageTracking(userEmail) {
   const location = useLocation();
   const lastPathRef = useRef(null);
+
+  // Where the person went, as context for the next error System Logs gets
+  useEffect(() => {
+    addBreadcrumb('navigation', location.pathname + location.search);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     if (!userEmail) return;

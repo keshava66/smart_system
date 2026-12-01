@@ -215,6 +215,9 @@ export const TOOL_CATALOG = [
     description: 'See who is signed in right now and trace every sign-in, page view and role change across the portal, with filters and CSV export.',
     icon: auditIcon, badge: null, path: '/audit',
     permission: 'viewAudit', colorKey: 'orange', category: 'Admin',
+    sections: [
+      { label: 'System Logs', path: '/audit/system', permission: 'viewSystemLogs' },
+    ],
   },
 ];
 
@@ -290,6 +293,7 @@ const CHILD_ROUTES = {
   '/rag/evaluation': { parent: 'rag', label: 'RAG Evaluation' },
   '/audit-edit': { parent: 'audit', label: 'Edit mode' },
   '/audit-edit-force': { parent: 'audit', label: 'Edit mode' },
+  '/audit/system': { parent: 'audit', label: 'System Logs' },
 };
 
 // Pages outside the tool catalogue that still need a trail.

@@ -27,6 +27,7 @@ import editIcon from "/icons/JJ_Icon_Edit_RGB.svg";
 import alertIcon from "/icons/JJ_Icon_Alert_RGB.svg";
 import gearIcon from "/icons/JJ_Icon_Gear_RGB.svg";
 import Arrow from '../components/Arrow';
+import { appHeaders } from '../utils/apiClient';
 
 const Icon = ({ src, alt, className = "w-4 h-4", style = {} }) => (
   <img src={src} alt={alt} className={className} style={style} />
@@ -79,7 +80,7 @@ async function postActionAck(ackId, success, detail, getAccessToken) {
     const token = await getAccessToken();
     await fetch(`${API_BASE_URL}/assistant/action-ack`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...appHeaders() },
       body: JSON.stringify({ ack_id: ackId, success, detail: detail || '' }),
     });
   } catch { /* best-effort — see comment above */ }
@@ -197,7 +198,7 @@ export default function FloatingAssistant() {
       try {
         const token = await getAccessToken();
         const res = await fetch(`${API_BASE_URL}/api/audit/assistant-settings`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${token}`, ...appHeaders() },
         });
         const data = await res.json();
         const s = data?.settings;
@@ -223,7 +224,7 @@ export default function FloatingAssistant() {
         const token = await getAccessToken();
         fetch(`${API_BASE_URL}/api/audit/assistant-settings`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...appHeaders() },
           body: JSON.stringify({
             avatar_id: avatarId,
             appearance,
@@ -565,7 +566,7 @@ export default function FloatingAssistant() {
       const token = await getAccessToken();
       const res = await fetch(`${API_BASE_URL}/assistant/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...appHeaders() },
         body: JSON.stringify({ messages: wire, screen }),
         signal: controller.signal,
       });
@@ -735,7 +736,7 @@ export default function FloatingAssistant() {
       const token = await getAccessToken();
       await fetch(`${API_BASE_URL}/assistant/feedback`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...appHeaders() },
         body: JSON.stringify({ question, correction }),
       });
       setToast('Thanks — saved. It takes effect after the next knowledge rebuild.');

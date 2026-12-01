@@ -1,7 +1,7 @@
 import React, {
   useState, useEffect, useCallback, useMemo, useRef, forwardRef, useImperativeHandle, memo, useInsertionEffect,
 } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useRBAC } from '../context/RBACContext';
 import { useMsal } from '@azure/msal-react';
@@ -74,6 +74,8 @@ const ACTION_META = {
   communication_template_created: ['Template Created', ACCENT.blue],
   communication_template_updated: ['Template Updated', ACCENT.orange],
   communication_template_deleted: ['Template Deleted', ACCENT.maroon],
+  audit_system_log_issue_updated: ['System Log Issue Updated', ACCENT.blue],
+  audit_system_logs_deleted: ['System Logs Deleted', ACCENT.maroon],
 };
 
 const CAT_NAMES = ['Roles', 'Access', 'Data', 'Navigation', 'Admin'];
@@ -105,7 +107,7 @@ const iconOf = (action = '') => ACTION_LOOK[action]?.icon || CATS[categoryOf(act
 
 // Mirrors _SENSITIVE_ACTIONS in backend/audit.py.
 const SENSITIVE = new Set(['role_deleted', 'role_removed', 'streamsets_secret_viewed', 'pipeline_validation_secret_viewed',
-  'data_api_key_regenerated', 'audit_log_deleted', 'audit_edit_mode_accessed']);
+  'data_api_key_regenerated', 'audit_log_deleted', 'audit_edit_mode_accessed', 'audit_system_logs_deleted']);
 
 const ACRONYMS = new Set(['bdc', 'ai', 'api', 'csv', 'dq', 'dqe', 'it', 'id', 'url', 'sql', 's3', 'rag', 'vr', 'epod', 'fda', 'prd', 'qa', 'dev', 'ui', 'pdf', 'rim', 'gra', 'nipo', 'immbot', 'haq', 'mcp']);
 const prettify = (key = '') => key.toLowerCase().split(/[_\-\s]+/).filter(Boolean)
@@ -813,7 +815,8 @@ const CSS = `
 @media (max-width:900px) {
   .al .hero { height:auto; padding:28px 0 210px; }
   .al .hero .veil { width:100%; height:60%; background:linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,0)); }
-  .al .topbar .pill, .al .brand .sep, .al .brand .txt { display:none; }
+  .al .topbar .pill, .al .brand .sep, .al .brand .txt, .al .btn.syslog span { display:none; }
+  .al .btn.syslog { width:34px; padding:0; }
   .al .ev { grid-template-columns:34px minmax(0,1fr) 14px; }
   .al .ev .who { display:none; }
   .al .tl::before { left:79px; }
@@ -1869,7 +1872,8 @@ export default function AuditPage({ editable = false, forceSilent = false }) {
   const { user } = useAuth();
   const email = user?.email || user?.username || 'unknown';
   const { instance, accounts } = useMsal();
-  const { hasRole } = useRBAC();
+  const { hasRole, hasPermission } = useRBAC();
+  const navigate = useNavigate();
   const canDelete = editable && hasRole('admin');
 
   useEffect(() => {
@@ -2624,6 +2628,12 @@ export default function AuditPage({ editable = false, forceSilent = false }) {
             </span>
             <button type="button" className={`switch ${live ? 'on' : ''}`} onClick={toggleLive} aria-pressed={live}
               title="Stream new events as they happen (L)"><span className="knob" />Live</button>
+            {hasPermission('viewSystemLogs') && (
+              <button type="button" className="btn syslog" onClick={() => navigate('/audit/system')}
+                title="Errors and warnings from SmartHub's frontend and backend" aria-label="System logs">
+                <Ic src={alertIcon} size={13} /><span>System logs</span>
+              </button>
+            )}
             <button type="button" className={`btn icon ${refreshing ? 'spinning' : ''}`} onClick={refresh} disabled={refreshing}
               title="Refresh" aria-label="Refresh"><Ic src={refreshIcon} /></button>
             <button type="button" className="btn icon" onClick={() => setShowKeys(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">

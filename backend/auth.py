@@ -75,7 +75,7 @@ ALL_PERMISSIONS = [
     "useAllSnowflakeRoles", "writeSnowflake", "copySnowflakeTables",
     "runPostgresStudio", "runS3Explorer", "runStreamsetsExtractor", "runDataShuttle",
     "viewStreamsetsSecrets", "viewGraDataDomains",
-    "editGraDataDomains", "viewEvidenceFlow", "viewAudit", "viewUserManagement",
+    "editGraDataDomains", "viewEvidenceFlow", "viewAudit", "viewSystemLogs", "manageSystemLogs", "viewUserManagement",
     "manageUsers", "manageRoles", "runBDCOperations", "viewBDCSuperuser",
     "viewBDCExecutive", "viewBDCStandard", "downloadBDCData",
     "viewAssistantAvatar", "manageDataAPIExports", "viewPGindexer", "buildPGindexer",
@@ -155,6 +155,8 @@ PERMISSION_PARENTS: Dict[str, str] = {
     "viewEPodRAG": "viewRAG",
     "viewRimDocsRAG": "viewRAG",
     "viewRimDocsAgentic": "viewRAG",
+    "viewSystemLogs": "viewAudit",
+    "manageSystemLogs": "viewSystemLogs",
     "manageUsers": "viewUserManagement",
     "manageRoles": "viewUserManagement",
 }
@@ -627,6 +629,17 @@ def with_evidence_flow(perms: Dict[str, Any], role: str) -> Dict[str, Any]:
     return {**perms, "viewEvidenceFlow": role == "admin"}
 
 
+def with_system_logs(perms: Dict[str, Any], role: str) -> Dict[str, Any]:
+    """Roles saved before System Logs existed: admin gets it, everyone else
+    needs it ticked in User Management (it shows stack traces)."""
+    if "viewSystemLogs" not in perms:
+        perms = {**perms, "viewSystemLogs": role == "admin" and perms.get("viewAudit") is True}
+    if "manageSystemLogs" not in perms:
+        # Deleting logs: admin only until ticked in User Management
+        perms = {**perms, "manageSystemLogs": role == "admin" and perms.get("viewSystemLogs") is True}
+    return perms
+
+
 def get_role_permissions(role: str, config: Optional[dict] = None) -> Dict[str, bool]:
     """Custom roles (and custom overrides of built-ins) win over defaults."""
     if config is None:
@@ -634,7 +647,7 @@ def get_role_permissions(role: str, config: Optional[dict] = None) -> Dict[str, 
     custom = (config.get("custom_roles") or {}).get(role)
     if custom and isinstance(custom.get("permissions"), dict):
         merged = {p: False for p in ALL_PERMISSIONS}
-        stored = with_evidence_flow(custom["permissions"], role)
+        stored = with_system_logs(with_evidence_flow(custom["permissions"], role), role)
         stored = with_unstructured_downloads(with_snowflake_subperms(
             with_ind_cta_quality(with_bdc_standard(with_bdc_downloads(with_unstructured_tabs(with_data_studio_access(stored)))), role), role), role)
         merged.update({k: bool(v) for k, v in stored.items() if k in merged})

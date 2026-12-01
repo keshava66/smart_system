@@ -204,6 +204,14 @@ _fields_cache = _TTLCache(max_items=4000, max_weight=4000)
 # Denodo calls
 # ---------------------------------------------------------------------------
 
+def _denodo_body(resp) -> str:
+    """Short, one-line view of a failed Denodo answer. An HTML page (wrong
+    base_url or context path) is named, not dumped."""
+    if "html" in resp.headers.get("Content-Type", "").lower() or resp.text.lstrip()[:1] == "<":
+        return "HTML error page (check denodo_service_account.base_url)"
+    return " ".join(resp.text.split())[:300]
+
+
 def _denodo_post(path: str, payload: dict):
     if not is_configured():
         raise HTTPException(status_code=500, detail="Service account not configured")
@@ -228,7 +236,7 @@ def _denodo_post(path: str, payload: dict):
         logger.error(f"Denodo rejected the service account ({resp.status_code}) on {path}")
         raise HTTPException(status_code=502, detail="Denodo rejected the service account")
     if resp.status_code != 200:
-        logger.error(f"Denodo {path} -> {resp.status_code}: {resp.text[:500]}")
+        logger.error("Denodo POST %s%s -> %s: %s", _cfg["base_url"], path, resp.status_code, _denodo_body(resp))
         raise HTTPException(status_code=502, detail=f"Denodo returned {resp.status_code}")
     try:
         return orjson.loads(resp.content)
@@ -915,10 +923,11 @@ def _load_index_names() -> Dict[int, str]:
     # servers are asked at the same time, one slow server shouldn't hold the other up
     def one(sid):
         try:
-            got = _rows_to_names(_denodo_post_get(f"/public/api/indexes/databases?serverId={sid}"),
+            got = _rows_to_names(_denodo_post_get(f"/public/api/indexes/databases?serverId={sid}", quiet=True),
                                  id_keys=("databaseId", "id"), name_keys=("databaseName", "name"))
-        except HTTPException:
-            logger.warning(f"Could not load the indexed databases of Denodo server {sid}")
+        except HTTPException as e:
+            logger.error("Denodo server %s: could not load its indexed databases from %s (%s)",
+                         sid, _cfg["base_url"], e.detail)
             return {}
         return {db_key(sid, i): n for i, n in got.items()}
     out: Dict[int, str] = {}
@@ -940,18 +949,23 @@ def _load_all_names() -> Dict[int, str]:
     out: Dict[int, str] = {}
     for sid in _cfg["server_ids"]:
         names: Dict[int, str] = {}
+        failed = None
         for path in (f"/public/api/database-management/local/databases?serverId={sid}",
                      f"/public/api/database-management/user/databases?serverId={sid}"):
             try:
-                names = _rows_to_names(_denodo_post_get(path))
-            except HTTPException:
+                names = _rows_to_names(_denodo_post_get(path, quiet=True))
+            except HTTPException as e:
+                failed = e.detail
                 continue
             if names:
                 break
         try:
-            vdp = _denodo_post_get(f"/public/api/database-management/vdp/databases?serverId={sid}")
-        except HTTPException:
+            vdp = _denodo_post_get(f"/public/api/database-management/vdp/databases?serverId={sid}", quiet=True)
+        except HTTPException as e:
             vdp = []
+            if not names:
+                logger.error("Denodo server %s: could not list its databases from %s (%s)",
+                             sid, _cfg["base_url"], failed or e.detail)
         for i, n in names.items():
             out[db_key(sid, i)] = n
         known = {n.lower() for n in names.values()}
@@ -1047,7 +1061,8 @@ def metadata_ids() -> List[int]:
     return list(_cfg["metadata_database_ids"] or [])
 
 
-def _denodo_post_get(path: str):
+def _denodo_post_get(path: str, quiet: bool = False):
+    """quiet: the caller has a fallback or sums failures up in one line."""
     if not is_configured():
         raise HTTPException(status_code=500, detail="Service account not configured")
     try:
@@ -1057,7 +1072,9 @@ def _denodo_post_get(path: str):
     except requests.exceptions.RequestException:
         raise HTTPException(status_code=503, detail="Could not reach Denodo. Try again in a moment.")
     if resp.status_code != 200:
-        logger.error(f"Denodo GET {path.split('?')[0]} -> {resp.status_code}: {resp.text[:300]}")
+        # path keeps its ?serverId=, so the log says which Denodo server answered
+        if not quiet:
+            logger.error("Denodo GET %s%s -> %s: %s", _cfg["base_url"], path, resp.status_code, _denodo_body(resp))
         raise HTTPException(status_code=502, detail=f"Denodo returned {resp.status_code}")
     try:
         return orjson.loads(resp.content)

@@ -472,13 +472,13 @@ _CATEGORY_SQL["Data"] = (
 _SENSITIVE_ACTIONS = [
     "role_deleted", "role_removed", "streamsets_secret_viewed",
     "pipeline_validation_secret_viewed", "data_api_key_regenerated",
-    "audit_log_deleted", "audit_edit_mode_accessed",
+    "audit_log_deleted", "audit_edit_mode_accessed", "audit_system_logs_deleted",
 ]
 
 # Actions only the server writes. A browser posting one of these would be
 # forging a security event, so /log refuses them.
 _SERVER_ONLY = re.compile(
-    r"^(role_.*|audit_log_deleted|.*_secret_viewed|data_api_key_.*|api_call)$")
+    r"^(role_.*|audit_log_deleted|audit_system_logs?_.*|.*_secret_viewed|data_api_key_.*|api_call)$")
 
 # The same five buckets as one expression, for counting per category in a
 # single GROUP BY.
@@ -1555,7 +1555,9 @@ def put_preferences(prefs: PreferencesRequest, auth: dict = Depends(require_auth
 
 # The event endpoints themselves, and audit deletes, which log their own
 # event (or, in silent mode, deliberately only the server log).
-_API_CALL_SKIP = {"/api/audit/log", "/api/audit/log/batch", "/api/audit/heartbeat", "/api/audit/logs"}
+# Browser error reports (System Logs) are telemetry, not something a person did.
+_API_CALL_SKIP = {"/api/audit/log", "/api/audit/log/batch", "/api/audit/heartbeat", "/api/audit/logs",
+                  "/api/system-logs/client"}
 
 
 def _caller_email(headers: dict) -> str:

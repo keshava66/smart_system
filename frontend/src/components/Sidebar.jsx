@@ -79,14 +79,15 @@ const ABOUT = { id: "about", label: "About us", icon: infoIcon, path: "/about", 
 
 const catalogFor = (path) => TOOL_CATALOG.find((t) => t.path === path);
 
-// A section is current when its path and every query param it names match the URL.
-const sectionMatches = (sectionPath, location) => {
+// A section is current when its path and every query param it names match
+// the URL. One that is just the tool's own path is never singled out.
+const sectionMatches = (sectionPath, location, toolPath) => {
   const [p, q = ""] = sectionPath.split("?");
   if (p !== location.pathname) return false;
   const want = new URLSearchParams(q);
   const have = new URLSearchParams(location.search);
   for (const [k, v] of want) if (have.get(k) !== v) return false;
-  return [...want.keys()].length > 0;
+  return [...want.keys()].length > 0 || p !== toolPath;
 };
 
 const initialsOf = (name = "") => {
@@ -798,7 +799,7 @@ const Sidebar = ({ showUserMenu = false, showLogo = true, expanded, drawerOpen =
               <>
                 <div className="sb-fly-hr" aria-hidden="true" />
                 {flyItem.subs.map((s, i) => {
-                  const on = sectionMatches(s.path, location);
+                  const on = sectionMatches(s.path, location, flyItem.path);
                   return (
                     <a
                       key={s.path}

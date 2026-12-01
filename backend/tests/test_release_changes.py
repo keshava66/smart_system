@@ -485,3 +485,55 @@ def test_reduce_motion_preference_is_open_to_every_signed_in_user():
     for method in ("GET", "PUT"):
         deps = [d.call for d in routes[("/api/audit/preferences", method)].dependant.dependencies]
         assert audit.require_auth in deps
+
+
+def test_denodo_failures_log_one_short_line():
+    from types import SimpleNamespace
+    from fuzzy_search import _denodo_body
+    page = SimpleNamespace(headers={"Content-Type": "text/html;charset=UTF-8"}, text="<!DOCTYPE html><link href=bootstrap.css>")
+    assert _denodo_body(page).startswith("HTML error page")
+    plain = SimpleNamespace(headers={}, text='{"error":\n  "bad term"}' + "x" * 400)
+    assert "\n" not in _denodo_body(plain) and len(_denodo_body(plain)) == 300
+
+
+def test_review_registry_is_only_created_when_missing():
+    import review
+
+    class Client:
+        def __init__(self, exists):
+            self.exists, self.sql = exists, []
+
+        def execute(self, sql):
+            self.sql.append(sql)
+            if sql.startswith("SELECT") and not self.exists:
+                raise RuntimeError("does not exist")
+
+    for exists, creates in ((True, False), (False, True)):
+        client = Client(exists)
+        manager = type("M", (), {"available": True, "get_client": lambda self: client})()
+        review.set_review_dependencies(None, manager)
+        assert any("CREATE TABLE" in s for s in client.sql) is creates
+    review.set_review_dependencies(None, None)
+
+
+def test_denodo_down_logs_one_line_per_server_and_list(monkeypatch, caplog):
+    from types import SimpleNamespace
+    import fuzzy_search as fs
+    page = SimpleNamespace(status_code=404, headers={"Content-Type": "text/html"}, text="<html>", content=b"<html>")
+    monkeypatch.setattr(fs._session, "get", lambda *a, **k: page)
+    monkeypatch.setitem(fs._cfg, "base_url", "https://denodo.example/dc")
+    monkeypatch.setitem(fs._cfg, "user", "u")
+    monkeypatch.setitem(fs._cfg, "password", "p")
+    monkeypatch.setitem(fs._cfg, "server_ids", [1, 2])
+    with caplog.at_level("WARNING", logger="fuzzy_search"):
+        assert fs._load_index_names() == {} and fs._load_all_names() == {}
+    lines = [r.getMessage() for r in caplog.records if r.name == "fuzzy_search"]
+    assert len(lines) == 4 and all("https://denodo.example/dc" in m and "404" in m for m in lines)
+
+    # first path 404s, the fallback works: nothing logged
+    ok = SimpleNamespace(status_code=200, headers={}, text="", content=b'[{"id": 7, "name": "sales"}]')
+    monkeypatch.setattr(fs._session, "get", lambda url, **k: page if "/local/" in url else ok)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="fuzzy_search"):
+        assert fs._load_all_names()
+    assert not [r for r in caplog.records if r.name == "fuzzy_search"]

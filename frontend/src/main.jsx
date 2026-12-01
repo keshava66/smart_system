@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client'
 import './index.css'
 // Applies the saved motion setting before the first render.
 import './utils/motion'
+// Reports this browser's errors to System Logs from the first line on.
+import './utils/errorReporter'
 import { syncTierToDocument } from './utils/perfTier'
 import App from './App.jsx'
 import { EventType } from '@azure/msal-browser'

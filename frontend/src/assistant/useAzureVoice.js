@@ -1,4 +1,5 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
+import { appHeaders } from '../utils/apiClient';
 
 /*
   Plays neural speech from the backend /assistant/tts endpoint and drives the
@@ -132,7 +133,7 @@ export function useAzureVoice({ apiBase, getToken, onLevel }) {
       try {
         res = await fetch(`${apiBase}/assistant/tts`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...appHeaders() },
           body: JSON.stringify({ text: clean, emotion: emotion || '', voice: voice || '' }),
           signal: controller.signal,
         });

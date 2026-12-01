@@ -16,6 +16,13 @@ if (_os.environ.get("SMARTHUB_OS_TRUSTSTORE") or "true").strip().lower() not in 
 # either default behaves the same here; keep the logs readable.
 _warnings.filterwarnings("ignore", message=r".*enable_server_session_keep_alive_auto_detection was not set.*", category=FutureWarning)
 
+# The Snowflake connector (5.x, Rust core) probes the AWS, Azure and GCP
+# metadata services on every connection, only to report which cloud it runs
+# on. Off those clouds each probe waits for a timeout and logs "failed to load
+# IMDS session token" warnings. Set SNOWFLAKE_DISABLE_PLATFORM_DETECTION=false
+# in the environment to keep the probing.
+_os.environ.setdefault("SNOWFLAKE_DISABLE_PLATFORM_DETECTION", "true")
+
 from fastapi import FastAPI, HTTPException, Body, Query, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, Response
@@ -124,6 +131,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="GRA-SmartHub Backend", version="0.1.0")
+
+# System Logs capture starts here, so warnings from the rest of startup are
+# kept too (routes further down; edit system_logs.py).
+import system_logs
+system_logs.install(app)
+
+# Snowflake's core announces HTTPS_PROXY use as a warning on every connect,
+# and its INFO is per-query chatter.
+logging.getLogger("snowflake.connector").setLevel(logging.WARNING)
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(lambda r: not r.getMessage().startswith("Proxy configuration: using environment variable"))
 
 
 # The portal's own PostgreSQL database (smarthub_core). A database that can't
@@ -604,6 +622,9 @@ app.include_router(
     audit_router,
     dependencies=[Depends(require_auth)],
 )
+
+# ── System logs (Audit Log > System Logs; edit system_logs.py) ───────────────
+app.include_router(system_logs.system_logs_router, dependencies=[Depends(require_auth)])
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── Consolidated report routes (separate file — edit consolidated_report.py) ─
@@ -1014,6 +1035,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Lets the browser tell the backend's own 5xx from a gateway's (System Logs)
+    expose_headers=["X-SmartHub-Backend"],
 )
 
 # Records every authenticated API write as an audit event (audit.py).
@@ -5725,6 +5748,7 @@ def shutdown_event():
     # Queued audit events go in (or to the spool) before the pool closes.
     from audit import flush_audit_queue
     flush_audit_queue()
+    system_logs.flush()
     db.close_pool()
 
 

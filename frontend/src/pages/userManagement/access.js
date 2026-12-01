@@ -312,7 +312,15 @@ export const PERMISSION_GROUPS = [
     ],
   },
   { key: 'sendCommunications', label: 'Communication Center', icon: mailIcon, description: 'Send updates, warnings and notices to users by email', children: [] },
-  { key: 'viewAudit', label: 'Audit Log', icon: timeIcon, description: 'Access to audit log', children: [] },
+  {
+    key: 'viewAudit', label: 'Audit Log', icon: timeIcon, description: 'Access to audit log',
+    children: [
+      { key: 'viewSystemLogs', label: 'System Logs', description: 'See frontend and backend errors with their stack traces, resolve them and ask AI to explain them',
+        children: [
+          { key: 'manageSystemLogs', label: 'Delete System Logs', description: 'Delete issues one by one or in bulk, and clear resolved, muted or all logs' },
+        ] },
+    ],
+  },
   {
     key: 'viewUserManagement', label: 'User Management', icon: shieldIcon, description: 'Access to user management',
     children: [

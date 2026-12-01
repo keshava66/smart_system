@@ -1,8 +1,12 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useAuth } from "./AuthContext";
 import { useRBAC } from "./RBACContext";
+import { appHeaders } from "../utils/apiClient";
 
-const AssistantSettingsContext = createContext(null);
+// One object across hot reloads in development, or the provider and its users
+// end up with different contexts ("must be used within"). Builds have no import.meta.hot.
+const AssistantSettingsContext = import.meta.hot?.data.AssistantSettingsContext ?? createContext(null);
+if (import.meta.hot) import.meta.hot.data.AssistantSettingsContext = AssistantSettingsContext;
 const STORAGE_KEY = "smarthub.assistantEnabled";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -39,7 +43,7 @@ export const AssistantSettingsProvider = ({ children }) => {
       try {
         const token = await getAccessToken();
         const res = await fetch(`${API_BASE_URL}/api/audit/assistant-settings`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${token}`, ...appHeaders() },
         });
         const data = await res.json();
         const serverEnabled = !!data?.settings?.enabled;
@@ -61,7 +65,7 @@ export const AssistantSettingsProvider = ({ children }) => {
       const token = await getAccessToken();
       await fetch(`${API_BASE_URL}/api/audit/assistant-settings`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...appHeaders() },
         body: JSON.stringify({ enabled: value }),
       });
     } catch {

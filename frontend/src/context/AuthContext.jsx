@@ -11,7 +11,10 @@ import {
   saveReturnPath,
 } from '../utils/sessionKeys';
 
-const AuthContext = createContext();
+// One object across hot reloads in development, or the provider and its users
+// end up with different contexts ("must be used within"). Builds have no import.meta.hot.
+const AuthContext = import.meta.hot?.data.AuthContext ?? createContext();
+if (import.meta.hot) import.meta.hot.data.AuthContext = AuthContext;
 
 const LOGIN_AUDITED_KEY = 'dqe_login_audited';
 

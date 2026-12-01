@@ -7,7 +7,10 @@ import chevronLeft from "/icons/JJ_Icon_Chevron_Left.svg";
 
 // Deeper levels a page knows but the URL can't name on its own (a table's
 // display name, say). Set by the page, cleared when it unmounts.
-const ExtraContext = createContext(null);
+// One object across hot reloads in development, or the provider and its users
+// end up with different contexts ("must be used within"). Builds have no import.meta.hot.
+const ExtraContext = import.meta.hot?.data.ExtraContext ?? createContext(null);
+if (import.meta.hot) import.meta.hot.data.ExtraContext = ExtraContext;
 
 export const BreadcrumbProvider = ({ children }) => {
   const [extra, setExtra] = useState(null);

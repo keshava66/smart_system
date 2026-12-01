@@ -208,7 +208,9 @@ function TipLayer() {
   );
 }
 
-const Layer = ({ children }) => createPortal(<div className="ih-scope ih-layer">{children}</div>, document.body);
+// top: dialogs, which must cover whatever opened them, e.g. the Data API
+// drawer that hosts IndexBuilder. Toasts and the build tray stay lower.
+const Layer = ({ children, top }) => createPortal(<div className={`ih-scope ih-layer${top ? ' top' : ''}`}>{children}</div>, document.body);
 
 /* ─────────────────────────────── sql ─────────────────────────────── */
 
@@ -1668,7 +1670,7 @@ function Modal({ children, onClose, label, cls = '' }) {
   const ref = useRef(null);
   useFocusTrap(ref);
   return (
-    <Layer>
+    <Layer top>
       <div className="ih-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div ref={ref} className={`ih-modal ${cls}`} role="dialog" aria-modal="true" aria-label={label}>{children}</div>
       </div>

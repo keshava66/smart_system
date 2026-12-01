@@ -22,6 +22,7 @@ import { NARROW, WIDE, useMediaQuery } from "./hooks/useMediaQuery";
 import logoMark from "/sh_logo_small_black.svg";
 import Dashboard from "./pages/Dashboard";
 import { lazyPage, onPageLoading } from "./utils/lazyPage";
+import { reportError } from "./utils/errorReporter";
 
 // Dashboard is where most people land, so it ships with the app. Everything
 // else is its own file, fetched the first time it's opened.
@@ -34,6 +35,7 @@ const IngestionLab = lazyPage(() => import("./pages/IngestionLab"), "/ingestion-
 const RAGPage = lazyPage(() => import("./pages/RAGPage"), "/rag");
 const RAGEvaluation = lazyPage(() => import("./pages/RAGEvaluation"), "/rag/evaluation");
 const AuditPage = lazyPage(() => import("./pages/AuditPage"), "/audit", "/audit-edit", "/audit-edit-force");
+const SystemLogs = lazyPage(() => import("./pages/SystemLogs"), "/audit/system");
 const Unstructured = lazyPage(() => import("./pages/Unstructured"), "/unstructured-explorer");
 const GraDataDomains = lazyPage(() => import("./pages/GraDataDomains"), "/gra-data-domains");
 const DataStudio = lazyPage(() => import("./pages/dataStudio/DataStudio"), "/data-studio");
@@ -53,6 +55,7 @@ const PREFETCH = [
   ["viewUnstructured", Unstructured],
   ["viewGraDataDomains", GraDataDomains],
   ["viewAudit", AuditPage],
+  ["viewSystemLogs", SystemLogs],
   ["sendCommunications", CommunicationCenter],
   ["manageDataAPIExports", DataAPIExport],
   ["viewFuzzyMatch", FuzzyMatch],
@@ -91,8 +94,9 @@ class PageLoadBoundary extends React.Component {
     return { error };
   }
 
-  componentDidCatch(error) {
+  componentDidCatch(error, info) {
     console.error("Page failed to load:", error);
+    reportError(error, { kind: "react", componentStack: info?.componentStack });
   }
 
   // Moving to another page clears the error. Not a remount: that would throw
@@ -437,6 +441,14 @@ const AppLayoutInner = () => {
               element={
                 <PermissionRoute permission="viewAudit">
                   <AuditPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="/audit/system"
+              element={
+                <PermissionRoute permission="viewSystemLogs">
+                  <SystemLogs />
                 </PermissionRoute>
               }
             />

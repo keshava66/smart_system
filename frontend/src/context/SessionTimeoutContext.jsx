@@ -12,7 +12,10 @@ import {
   saveReturnPath,
 } from '../utils/sessionKeys';
 
-const SessionTimeoutContext = createContext();
+// One object across hot reloads in development, or the provider and its users
+// end up with different contexts ("must be used within"). Builds have no import.meta.hot.
+const SessionTimeoutContext = import.meta.hot?.data.SessionTimeoutContext ?? createContext();
+if (import.meta.hot) import.meta.hot.data.SessionTimeoutContext = SessionTimeoutContext;
 
 // Production Configuration
 const INACTIVITY_TIMEOUT = 15 * 60 * 1000;                        // logout after 15 minutes of inactivity

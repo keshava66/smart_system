@@ -437,6 +437,11 @@ d("audit.analytics", "Analytics", "/audit", {"view": "analytics"}, parent="audit
   aliases=("audit analytics", "analytics", "activity analytics", "usage analytics", "usage charts",
            "portal usage"),
   about="Charts of portal activity.")
+d("syslogs", "System Logs", "/audit/system", perms=("viewAudit", "viewSystemLogs"),
+  aliases=("system logs", "system log", "error logs", "error log", "log checker", "backend errors",
+           "frontend errors", "app errors", "portal errors", "crashes", "exceptions", "stack traces"),
+  about="Warnings and errors from SmartHub's frontend and backend, grouped into issues with counts, "
+        "people affected and stack traces. Explain with AI, resolve or mute each one.")
 # Filtered views of the stream. The page applies these from the URL; the names
 # describe the filter (there's no button with this label to look for).
 for key, label, patch, al, about in (
@@ -493,6 +498,8 @@ ALLOWED_PARAMS = {
     # q runs the search on arrival (with ~0.9 / ~0.8 for typos), m=meta searches the catalog metadata
     "/fuzzy-match": {"q": None, "m": {"meta"}}, "/dashboard": {}, "/ai-assistant": {},
     "/ingestion-lab": {}, "/evidenceflow": {}, "/pipeline-studio": {}, "/about": {}, "/rag/evaluation": {},
+    "/audit/system": {"range": {"24h", "7d", "30d"}, "source": {"backend", "frontend"}, "level": {"error", "warning"},
+                      "status": {"open", "resolved", "muted", "all"}, "sort": {"last", "count", "users", "new"}},
 }
 ROUTES = set(ALLOWED_PARAMS)
 

@@ -67,6 +67,8 @@ const ROLE_DEFINITIONS = {
       viewPGindexer: true,
       buildPGindexer: true,
       viewAudit: true,
+      viewSystemLogs: true,
+      manageSystemLogs: true,
       viewUserManagement: true,
       manageUsers: true,
       manageRoles: true,
@@ -129,6 +131,8 @@ const ROLE_DEFINITIONS = {
       viewPGindexer: false,
       buildPGindexer: false,
       viewAudit: false,
+      viewSystemLogs: false,
+      manageSystemLogs: false,
       viewUserManagement: false,
       manageUsers: false,
       manageRoles: false,
@@ -186,6 +190,8 @@ const ROLE_DEFINITIONS = {
       viewPGindexer: false,
       buildPGindexer: false,
       viewAudit: false,
+      viewSystemLogs: false,
+      manageSystemLogs: false,
       viewUserManagement: false,
       manageUsers: false,
       manageRoles: false,
@@ -238,6 +244,8 @@ const ROLE_DEFINITIONS = {
       viewPGindexer: false,
       buildPGindexer: false,
       viewAudit: false,
+      viewSystemLogs: false,
+      manageSystemLogs: false,
       viewUserManagement: false,
       manageUsers: false,
       manageRoles: false,
@@ -255,7 +263,10 @@ const ROLE_DEFINITIONS = {
   }
 };
 
-const RBACContext = createContext();
+// One object across hot reloads in development, or the provider and its users
+// end up with different contexts ("must be used within"). Builds have no import.meta.hot.
+const RBACContext = import.meta.hot?.data.RBACContext ?? createContext();
+if (import.meta.hot) import.meta.hot.data.RBACContext = RBACContext;
 
 // Error text from an API reply. FastAPI sends `detail` as a string for our own
 // errors and as a list of objects for body validation errors.
@@ -287,6 +298,9 @@ const withDataStudioAccess = (roles) => Object.fromEntries(
     if (!('viewSafetyDQ' in perms)) perms = { ...perms, viewSafetyDQ: id === 'admin' && perms.viewDQE === true };
     // Same as auth.py with_evidence_flow: admin only until ticked in User Management
     if (!('viewEvidenceFlow' in perms)) perms = { ...perms, viewEvidenceFlow: id === 'admin' };
+    // Same as auth.py with_system_logs: admin only until ticked in User Management
+    if (!('viewSystemLogs' in perms)) perms = { ...perms, viewSystemLogs: id === 'admin' && perms.viewAudit === true };
+    if (!('manageSystemLogs' in perms)) perms = { ...perms, manageSystemLogs: id === 'admin' && perms.viewSystemLogs === true };
     // Same as auth.py with_unstructured_tabs: children missing from older roles follow their parent
     TAB_GROUPS.forEach(([parent, kids]) => {
       if (!kids.some(k => k in perms)) perms = { ...perms, ...Object.fromEntries(kids.map(k => [k, perms[parent] === true])) };

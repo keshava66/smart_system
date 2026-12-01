@@ -96,6 +96,7 @@ const ROUTE_ALIASES = {
   '/user-management': ['users', 'user-mgmt', 'roles', 'permissions', 'rbac'],
   '/communication-center': ['communications', 'comms', 'email-users', 'notifications', 'announcements', 'broadcast'],
   '/audit': ['audit-log', 'audit-trail', 'activity-log'],
+  '/audit/system': ['system-logs', 'system-log', 'error-logs', 'log-checker'],
 };
 
 const KNOWN_ROUTES = new Set(Object.keys(ROUTE_ALIASES));

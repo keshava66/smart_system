@@ -28,6 +28,7 @@ import {
 import { Ico, Avatar, RoleBadge, RoleBadges, CustomChip, Gauge, FeatureBars, Switch, Segmented, SearchField, ConfirmDialog, Toasts, EmptyState, Spinner, RoleFilter } from './userManagement/parts';
 import { AccessMap, RolesMatrix, UsersMatrix } from './userManagement/views';
 import { AssignRoleModal, GroupMembersModal, RoleEditor, UserAccessEditor, UserDrawer } from './userManagement/modals';
+import { reportError } from '../utils/errorReporter';
 
 const VALID_TABS = ['groups', 'roles', 'users'];
 const USER_VIEWS = ['list', 'grid', 'matrix'];
@@ -142,6 +143,7 @@ class PageErrorBoundary extends React.Component {
 
   componentDidCatch(error, info) {
     console.error('User Management crashed:', error, info?.componentStack);
+    reportError(error, { kind: 'react', componentStack: info?.componentStack });
   }
 
   render() {

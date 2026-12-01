@@ -4,6 +4,7 @@ import { useGLTF, useAnimations } from '@react-three/drei';
 import * as THREE from 'three';
 import { SkeletonUtils } from 'three-stdlib';
 import { DEFAULT_AVATAR_ID, avatarById } from './avatarOptions';
+import { reportError } from '../utils/errorReporter';
 
 // Delete this block
 // once @react-three/fiber ships the Timer migration in a stable release.
@@ -332,7 +333,10 @@ function AvatarPlaceholder() {
 class AvatarErrorBoundary extends Component {
   constructor(props) { super(props); this.state = { failed: false }; }
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(err) { console.error('[AssistantAvatar3D] failed to render 3D avatar, falling back to placeholder:', err); }
+  componentDidCatch(err, info) {
+    console.error('[AssistantAvatar3D] failed to render 3D avatar, falling back to placeholder:', err);
+    reportError(err, { kind: 'react', componentStack: info?.componentStack });
+  }
   render() { return this.state.failed ? <AvatarPlaceholder /> : this.props.children; }
 }
 
