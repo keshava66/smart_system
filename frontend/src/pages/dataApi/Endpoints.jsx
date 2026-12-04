@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronRight, Copy, ExternalLink, Plus, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronRight, Copy, ExternalLink, Maximize2, Minimize2, Plus, X } from 'lucide-react';
 import { apiFetch } from '../../utils/apiClient';
 import { tableUiUrl } from './dataApiDocs';
 import { API_BASE_URL, bytes, copyText, FILTER_OPS, KEY_PLACEHOLDER, NO_VALUE_OPS, request, usePage, useResource, useToast } from './lib';
@@ -197,6 +197,23 @@ function RequestPreview({ method, path, params = [], apiKey, body, sending }) {
 
 /* The dark panel on the right. Same look for every endpoint. */
 function ResponsePanel({ res, stats, tools, children, onRetry, preview, idleTitle = 'No request sent yet' }) {
+  // Expanded: the panel fills the window for long responses. Esc or a click
+  // outside shrinks it back, and focus returns to the button.
+  const [big, setBig] = useState(false);
+  const bigBtn = useRef(null);
+  const wasBig = useRef(false);
+  useEffect(() => {
+    if (!big) {
+      if (wasBig.current) bigBtn.current?.focus();
+      wasBig.current = false;
+      return undefined;
+    }
+    wasBig.current = true;
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setBig(false); } };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [big]);
+
   let label = preview ? 'Not sent yet' : 'Waiting';
   let tone = 'idle';
   if (res.status === 'loading') { label = 'Sending…'; tone = 'busy'; }
@@ -204,13 +221,19 @@ function ResponsePanel({ res, stats, tools, children, onRetry, preview, idleTitl
   else if (res.status === 'done') { label = `${res.http} ${res.ok ? 'OK' : 'Error'}`; tone = res.ok ? 'good' : 'bad'; }
 
   return (
-    <div className="ex-out">
+    <>
+      {big && <div className="ex-scrim" onClick={() => setBig(false)} aria-hidden="true" />}
+      <div className={`ex-out${big ? ' big' : ''}`} role={big ? 'dialog' : undefined} aria-modal={big || undefined} aria-label={big ? 'Request and response, expanded' : undefined}>
       <div className="ex-outbar">
         <span className="ex-outtitle">{preview && res.status === 'idle' ? 'Request' : 'Response'}</span>
         <span className={`ex-chipstat ${tone}`}><i />{label}</span>
         {stats && <span className="ex-outstats">{stats}</span>}
         <span className="ex-grow" />
         {tools}
+        <button type="button" ref={bigBtn} className="ex-iconbtn ex-bigbtn" onClick={() => setBig((b) => !b)}
+          aria-label={big ? 'Shrink back' : 'Expand'} data-tip={big ? 'Shrink back (Esc)' : 'Expand to read more'} aria-pressed={big}>
+          {big ? <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" /> : <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />}
+        </button>
       </div>
       <div className="ex-outbody">
         {preview && (res.status === 'idle' || res.status === 'loading') && React.cloneElement(preview, { sending: res.status === 'loading' })}
@@ -227,7 +250,8 @@ function ResponsePanel({ res, stats, tools, children, onRetry, preview, idleTitl
         {res.status === 'error' && <div className="ex-outerr"><InlineError error={{ message: res.message }} onRetry={onRetry} /></div>}
         {res.status === 'done' && children}
       </div>
-    </div>
+      </div>
+    </>
   );
 }
 
