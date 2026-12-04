@@ -6,6 +6,7 @@ import chevronRight  from "/icons/JJ_Icon_Chevron_Right.svg";
 import recordsSrc    from "/icons/JJ_Icon_Unfold_All_More.svg";
 import closeSrc      from "/icons/JJ_Icon_Close.svg";
 import refreshSrc    from "/icons/JJ_Icon_Refresh_RGB.svg";
+import dashboardSrc  from "/icons/JJ_Icon_Dashboard_RGB.svg";
 import backgroundSrc from "/background.png";
 
 import { apiFetch } from '../utils/apiClient';
@@ -425,6 +426,17 @@ const RefreshIcon = ({ spin }) => (
       animation: spin ? 'exec-spin .7s linear infinite' : 'none',
     }}
   />
+);
+
+// Header buttons in the breadcrumb bar, same shapes as the standard view's bar
+const HEAD_BTN = 'inline-flex items-center justify-center gap-2 h-9 rounded-[10px] font-johnson-text text-[12.5px] font-bold whitespace-nowrap transition-colors';
+const MaskIcon = ({ src }) => (
+  <span aria-hidden="true" style={{ display: 'block', width: 15, height: 15, flexShrink: 0, backgroundColor: 'currentColor', WebkitMask: `url("${src}") center/contain no-repeat`, mask: `url("${src}") center/contain no-repeat` }} />
+);
+const SwapIcon = () => (
+  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+    <path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />
+  </svg>
 );
 
 const PILL = 'flex items-center gap-2 transition-colors px-3.5 py-1.5 rounded-full border border-jj-gray-03 bg-white hover:border-jj-red hover:text-jj-red font-johnson-text text-[12.5px] text-jj-gray-08';
@@ -1306,26 +1318,39 @@ export default function ExecutiveView({
       </BreadcrumbSlot>
       <BreadcrumbSlot at="end">
         <div className="flex items-center gap-2">
-          <button type="button" onClick={handleRefresh} className={`${PILL} whitespace-nowrap`} aria-label="Refresh">
-            <RefreshIcon spin={refreshing} />
-            <span className="hidden lg:inline">Refresh</span>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            aria-label="Refresh"
+            title="Refresh"
+            className={`${HEAD_BTN} w-9 bg-white border border-[rgba(110,98,89,.16)] text-jj-gray-07 hover:text-jj-red hover:border-[rgba(235,23,0,.4)]`}
+          >
+            <span style={{ display: 'block', width: 15, height: 15, backgroundColor: 'currentColor', WebkitMask: `url("${refreshSrc}") center/contain no-repeat`, mask: `url("${refreshSrc}") center/contain no-repeat`, animation: refreshing ? 'exec-spin .7s linear infinite' : 'none' }} aria-hidden="true" />
           </button>
 
           {onExitExec && (
             <button
               type="button"
               onClick={onExitExec}
+              aria-label="Standard view"
               title="Back to the full Business Defined Checks workspace"
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full font-johnson-text text-[12.5px] font-bold text-white whitespace-nowrap"
-              style={{ backgroundColor: '#8c3bbb', transition: 'opacity .18s ease' }}
+              className={`${HEAD_BTN} w-9 lg:w-auto lg:px-3.5 bg-jj-red text-white border border-jj-red hover:bg-[#c51300] hover:border-[#c51300]`}
             >
-              Standard View
+              <MaskIcon src={dashboardSrc} />
+              <span className="hidden lg:inline">Standard view</span>
             </button>
           )}
 
           {onBack && (
-            <button type="button" onClick={onBack} className={`${PILL} whitespace-nowrap hidden md:flex`}>
-              Switch Check Type
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Switch check"
+              title="Switch check type"
+              className={`${HEAD_BTN} w-9 lg:w-auto lg:px-3.5 bg-[#fdeeeb] text-[#c51300] border border-[rgba(235,23,0,.3)] hover:bg-[#fbdcd6]`}
+            >
+              <SwapIcon />
+              <span className="hidden lg:inline">Switch check</span>
             </button>
           )}
         </div>
