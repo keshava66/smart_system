@@ -337,6 +337,13 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
       crowded = !!lead && (ol.getBoundingClientRect().right + GAP > lead.left || (!!end?.width && lead.right + GAP > end.left));
     }
     const tight = ol.scrollWidth > ol.clientWidth + 1 || squeezed || crowded;
+    // A step cut off at its own max width (small screens cap each step) has
+    // its short name to show instead.
+    if (!tight && canShorten && !shorten
+      && [...ol.querySelectorAll(".bc-txt[data-short]")].some((t) => t.scrollWidth > t.clientWidth + 1)) {
+      setShorten(true);
+      return;
+    }
     if (!tight) return;
     // Give the trail room in this order: uncenter, short names, fold levels.
     if (center) setCenter(false);
