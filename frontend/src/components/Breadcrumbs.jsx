@@ -297,6 +297,11 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
     return [...head, ...tail];
   }, [given, extra, location.pathname, location.search]);
 
+  // What the fit depends on: the names on screen, not the links behind them.
+  // A filter typed on the page changes the URL (and the links) every
+  // keystroke; measuring the bar again for each one forced a full layout.
+  const fitSig = steps.map((s) => `${s.label}|${s.short || ""}|${s.to ? 1 : 0}`).join(">");
+
   // The browser tab title follows the trail on every page.
   const title = titleForTrail(steps);
   useEffect(() => { document.title = title; }, [title]);
@@ -310,6 +315,7 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   const [hidden, setHidden] = useState(baseHidden);
   const [shorten, setShorten] = useState(false);
   const [center, setCenter] = useState(false);
+  const [wrap, setWrap] = useState(false);
   const [fitKey, setFitKey] = useState(0);
   const olRef = useRef(null);
   const navRef = useRef(null);
@@ -317,8 +323,9 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   useLayoutEffect(() => {
     setHidden(baseHidden);
     setShorten(false);
+    setWrap(false);
     setCenter(!narrow && !!navRef.current?.querySelector(".bc-lead [data-bc-center]"));
-  }, [steps, baseHidden, narrow, fitKey]);
+  }, [fitSig, baseHidden, narrow, fitKey]);
 
   useLayoutEffect(() => {
     const ol = olRef.current;
@@ -336,7 +343,9 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
       const GAP = 16;
       crowded = !!lead && (ol.getBoundingClientRect().right + GAP > lead.left || (!!end?.width && lead.right + GAP > end.left));
     }
-    const tight = ol.scrollWidth > ol.clientWidth + 1 || squeezed || crowded;
+    const nav = navRef.current;
+    const tight = ol.scrollWidth > ol.clientWidth + 1 || squeezed || crowded
+      || (!wrap && !!nav && nav.scrollWidth > nav.clientWidth + 1);
     // A step cut off at its own max width (small screens cap each step) has
     // its short name to show instead.
     if (!tight && canShorten && !shorten
@@ -345,11 +354,13 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
       return;
     }
     if (!tight) return;
-    // Give the trail room in this order: uncenter, short names, fold levels.
+    // Give the trail room in this order: uncenter, short names, fold levels,
+    // then put the page's controls on a row of their own (phones).
     if (center) setCenter(false);
     else if (canShorten && !shorten) setShorten(true);
     else if (hidden < maxHidden) setHidden((h) => Math.min(maxHidden, h + 1));
-  }, [hidden, maxHidden, steps, fitKey, shorten, canShorten, center]);
+    else if (!wrap && nav?.querySelector(".bc-lead > *, .bc-end > *")) setWrap(true);
+  }, [hidden, maxHidden, fitSig, fitKey, shorten, canShorten, center, wrap]);
 
   // The <ol> remounts on every page, so watch the bar itself, and the page's
   // header slots (they fill in after the trail), for width changes. Refit
@@ -426,7 +437,7 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   });
 
   return (
-    <nav ref={navRef} className={`bc${below ? " bc-below" : ""}${inline ? " bc-inline" : ""}${shorten ? " bc-shorten" : ""}`} aria-label="Breadcrumb">
+    <nav ref={navRef} className={`bc${below ? " bc-below" : ""}${inline ? " bc-inline" : ""}${shorten ? " bc-shorten" : ""}${wrap ? " bc-wrap" : ""}`} aria-label="Breadcrumb">
       {parent?.to && (
         <Link
           className="bc-back"

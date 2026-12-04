@@ -387,8 +387,22 @@ const qs = (params) => Object.entries(params)
   .map(([k, v]) => `${k}=${enc(v)}`)
   .join('&');
 
+// Reads (the calls that pass a signal) give up after this long, so a stuck
+// query ends in an error with a retry instead of a skeleton forever. Writes
+// keep waiting: stopping early could get a save submitted twice.
+const READ_TIMEOUT = 120000;
+const withTimeout = (signal) => (signal && AbortSignal.any && AbortSignal.timeout
+  ? AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT)])
+  : signal);
+
 async function request(path, { method = 'GET', body, signal } = {}) {
-  const res = await apiFetch(path, { method, body, signal });
+  let res;
+  try {
+    res = await apiFetch(path, { method, body, signal: withTimeout(signal) });
+  } catch (e) {
+    if (e?.name === 'TimeoutError') throw new HttpError('The server took too long to answer. Try again in a moment.', 504);
+    throw e;
+  }
   if (!res.ok) {
     let detail = res.statusText || `Request failed (${res.status})`;
     try {
@@ -980,7 +994,7 @@ function Modal({ open, wide, title, sub, actions, onClose, foot, footClass = '',
                   </svg>
                 </button>
               )}
-              <button type="button" className="icon-btn m-x" onClick={onClose} aria-label="Close dialog"><I n="close" /></button>
+              <button type="button" className="icon-btn m-x" onClick={onClose} aria-label="Close dialog" data-tip="Close (Esc)" data-tip-always=""><I n="close" /></button>
             </div>
           </div>
           {shown.bare ? shown.children : <div className="m-b">{shown.children}</div>}
@@ -1037,7 +1051,8 @@ function ToastHost({ children }) {
 
 // One styled tooltip for every truncated label on the page. Elements opt in
 // with data-tip (full text). It only shows when the text is actually cut off,
-// unless data-tip-always is set (icon buttons).
+// unless data-tip-always is set (icon buttons), or data-tip-icon is set and
+// the element's label is hidden (buttons that drop to an icon on small screens).
 function TruncationTip() {
   const ref = useRef(null);
   useEffect(() => {
@@ -1063,7 +1078,7 @@ function TruncationTip() {
       clearInterval(watch);
       const text = el.getAttribute('data-tip');
       if (!text) return;
-      const always = el.hasAttribute('data-tip-always');
+      const always = el.hasAttribute('data-tip-always') || (el.hasAttribute('data-tip-icon') && !el.innerText.trim());
       const cut = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
       if (!always && !cut) return;
       current = el;
@@ -2878,7 +2893,7 @@ function Trends({ model, loading, error, onRetry, selected, setSelected, filter,
               ['Change over period', !ch ? '-' : <span style={{ color: ch.dir === 'up' ? 'var(--green-t)' : ch.dir === 'down' ? 'var(--red-t)' : undefined }}>{ch.signed} pts</span>,
                 `${fmtShortDay(t[0].date, true)} to ${fmtShortDay(t[t.length - 1].date, true)}`],
             ].map(([k, v, s]) => (
-              <div className="stat" key={k}><span className="lbl">{k} · {first.id}</span><div className="v">{v}</div><div className="s">{s}</div></div>
+              <div className="stat" key={k}><span className="lbl trunc" data-tip={`${k} · ${first.id}`}>{k} · {first.id}</span><div className="v">{v}</div><div className="s">{s}</div></div>
             ))}
           </div>
         )}
@@ -4393,8 +4408,8 @@ function TopBar({
         <div className="bdx bdx-bar" data-bc-center="">
           <div className="cad" ref={setCadEl} data-tour="bdc-cadence" role="radiogroup" aria-label="Cadence">
             <span className="cad-pill" ref={pill} />
-            <button type="button" role="radio" aria-checked={!delta} aria-label="Quarterly" className={!delta ? 'on' : ''} onClick={() => onCadence(false)}><I n="calendar" style={{ width: 13, height: 13 }} /><span className="cad-t">Quarterly</span></button>
-            <button type="button" role="radio" aria-checked={delta} aria-label="Semi-Monthly" className={delta ? 'on' : ''} onClick={() => onCadence(true)}><I n="time" style={{ width: 13, height: 13 }} /><span className="cad-t">Semi-Monthly</span><span className="live" /></button>
+            <button type="button" role="radio" aria-checked={!delta} aria-label="Quarterly" data-tip="Quarterly" data-tip-icon="" className={!delta ? 'on' : ''} onClick={() => onCadence(false)}><I n="calendar" style={{ width: 13, height: 13 }} /><span className="cad-t">Quarterly</span></button>
+            <button type="button" role="radio" aria-checked={delta} aria-label="Semi-Monthly" data-tip="Semi-Monthly" data-tip-icon="" className={delta ? 'on' : ''} onClick={() => onCadence(true)}><I n="time" style={{ width: 13, height: 13 }} /><span className="cad-t">Semi-Monthly</span><span className="live" /></button>
           </div>
           {run && (
             <button type="button" className="runpill" onClick={onShowRun} aria-label={`${run.label}: ${busy ? `${run.pct}%` : run.status}. Show progress`}>
@@ -4406,12 +4421,12 @@ function TopBar({
       </BreadcrumbSlot>
       <BreadcrumbSlot at="end">
         <div className="bdx bdx-bar top-r" data-tour="bdc-actions">
-          <button type="button" className="search-btn" onClick={onPalette} aria-label={`Search rules and actions (${MOD_KEY} K)`} data-tip={`Search rules and actions (${MOD_KEY} K)`} data-tip-always=""><I n="search" /><span>Search rules and actions</span><kbd>{MOD_KEY} K</kbd></button>
-          {canRun && !limited && <button type="button" className="btn ghost" onClick={onCompile} disabled={busy} aria-label="Compile" data-tip="Compile rules" data-tip-always=""><I n="network" /><span className="bt">Compile</span></button>}
+          <button type="button" className="search-btn" onClick={onPalette} aria-label={`Search rules and actions (${MOD_KEY} K)`} data-tip={`Search rules and actions (${MOD_KEY} K)`} data-tip-icon=""><I n="search" /><span>Search rules and actions</span><kbd>{MOD_KEY} K</kbd></button>
+          {canRun && !limited && <button type="button" className="btn ghost" onClick={onCompile} disabled={busy} aria-label="Compile" data-tip="Compile rules" data-tip-icon=""><I n="network" /><span className="bt">Compile</span></button>}
           {canRun && (
             <div className="split" ref={split}>
-              <button type="button" className="btn primary" onClick={onValidate} disabled={busy} aria-label={current.button}><I n="play" /><span>{current.button}</span></button>
-              <button type="button" className="btn primary caret" onClick={() => setMenu((m) => !m)} aria-label="Validation options" aria-expanded={menu} aria-haspopup="menu" disabled={busy}><I n="chevD" /></button>
+              <button type="button" className="btn primary" onClick={onValidate} disabled={busy} aria-label={current.button} data-tip={current.button} data-tip-icon=""><I n="play" /><span>{current.button}</span></button>
+              <button type="button" className="btn primary caret" onClick={() => setMenu((m) => !m)} aria-label="Validation options" data-tip="Validation options" data-tip-always="" aria-expanded={menu} aria-haspopup="menu" disabled={busy}><I n="chevD" /></button>
               <div className={`menu ${menu ? 'open' : ''}`} role="menu" aria-hidden={!menu}>
                 {modes.map((m) => (
                   <button type="button" role="menuitem" key={m.mode} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); onValPick(m.mode); }}>
@@ -4421,7 +4436,7 @@ function TopBar({
               </div>
             </div>
           )}
-          {canExec && <button type="button" className="btn ghost" onClick={onExec} aria-label="Executive View" data-tip="Executive View" data-tip-always=""><I n="dashboard" /><span className="bt">Executive View</span></button>}
+          {canExec && <button type="button" className="btn ghost" onClick={onExec} aria-label="Executive View" data-tip="Executive View" data-tip-icon=""><I n="dashboard" /><span className="bt">Executive View</span></button>}
           <button type="button" className={`icon-btn ${spin || refreshing ? 'spin' : ''}`} onClick={() => { setSpin(true); onRefresh(); }}
             onAnimationEnd={() => setSpin(false)} aria-label="Refresh data" data-tip="Refresh data" data-tip-always=""><I n="refresh" /></button>
           <button type="button" className="icon-btn tour-btn" onClick={onTour} aria-label="Take a tour" data-tip="Take a tour" data-tip-always=""><I n="help" /></button>
@@ -4431,7 +4446,7 @@ function TopBar({
   );
 }
 
-function TabBar({ tabs, active, onTab, badge, synced }) {
+function TabBar({ tabs, active, onTab, badge, synced, syncFailed }) {
   const nav = useRef(null);
   const ind = useRef(null);
   useIndicator(nav, ind, '.tab.on', `${active}:${tabs.length}:${badge > 0}`);
@@ -4473,8 +4488,8 @@ function TabBar({ tabs, active, onTab, badge, synced }) {
           ))}
         </nav>
         <div className="tabs-meta">
-          <span className="dot" style={{ background: 'var(--green)', boxShadow: '0 0 8px rgba(50,135,20,.6)' }} />
-          Synced {synced ? <Ago v={synced} /> : '…'} · press <kbd>1</kbd>-<kbd>{tabs.length}</kbd> to switch tabs
+          <span className="dot" style={syncFailed ? { background: 'var(--red)' } : { background: 'var(--green)', boxShadow: '0 0 8px rgba(50,135,20,.6)' }} />
+          {synced ? <>Synced <Ago v={synced} /></> : syncFailed ? 'Not synced' : 'Syncing…'} · press <kbd>1</kbd>-<kbd>{tabs.length}</kbd> to switch tabs
         </div>
       </div>
     </div>
@@ -4688,7 +4703,7 @@ function RuleDrawer({ rule, review, canRun, onClose, onPreview, onTrend, onValid
   return (
     <>
       <div className="dr-h">
-        <button type="button" className="icon-btn dr-x" onClick={onClose} aria-label="Close details"><I n="close" /></button>
+        <button type="button" className="icon-btn dr-x" onClick={onClose} aria-label="Close details" data-tip="Close (Esc)" data-tip-always=""><I n="close" /></button>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', position: 'relative' }}>
           <span className="rid">{id}</span><SevBadge s={rule.severity} /><HealthBadge p={rule.pass_percentage} h={rule.h} />
           {review && review.status !== 'ACCEPTED' && <span className="hb new">{review.status === 'REJECTED' ? 'Rejected' : 'Awaiting review'}</span>}
@@ -4735,7 +4750,7 @@ function DatasetDrawer({ ds, onClose, onRule, onFilter }) {
   return (
     <>
       <div className="dr-h">
-        <button type="button" className="icon-btn dr-x" onClick={onClose} aria-label="Close details"><I n="close" /></button>
+        <button type="button" className="icon-btn dr-x" onClick={onClose} aria-label="Close details" data-tip="Close (Esc)" data-tip-always=""><I n="close" /></button>
         <span className="lbl" style={{ position: 'relative' }}>Dataset</span>
         <h2>{ds.name}</h2>
         <p>{plural(ds.rules.length, 'rule')} across {plural(ds.tables.size, 'table')} · average {ds.pass == null ? 'no result' : pct(ds.pass)}</p>
@@ -4786,6 +4801,7 @@ const scrollBehavior = () => (reducedMotion() ? 'auto' : 'smooth');
 // control back to the reader. Returns a canceller.
 const SCROLL_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
 function scrollToAnchor(anchor, behavior) {
+  if (typeof anchor.scrollIntoView !== 'function') return undefined; // test DOMs
   anchor.scrollIntoView({ block: 'start', behavior });
   if (behavior !== 'smooth') return undefined;
   let timer = 0;
@@ -5089,6 +5105,41 @@ function Page({ onBack }) {
       || (modalParam === 'runpick' && !canRun);
     if (badDrawer || badModal) update(CLEAR_LAYERS, { clearLayer: true });
   }, [model, reviewSettled, drawerParam, drawerRule, drawerDs, modalParam, modalRule, mrow, searchParams, isAdmin, canRun, update]);
+
+  // Values the page can't use (a typo in a shared link, an old bookmark) fall
+  // back to the default on screen; take them out of the address bar too, so
+  // the link people copy matches what they see.
+  useEffect(() => {
+    const p = searchParams;
+    const fix = {};
+    const drop = (k, ok) => { if (p.has(k) && !ok(p.get(k))) fix[k] = null; };
+    drop('mode', (v) => v === 'delta');
+    drop('view', (v) => v === 'standard');
+    drop('layout', (v) => v === 'cards');
+    drop('sort', (v) => SORT_KEYS.includes(v.split('.')[0]) && ['asc', 'desc', undefined].includes(v.split('.')[1]));
+    drop('health', (v) => Object.keys(HEALTH).includes(v));
+    drop('dqtab', (v) => SU_SECTIONS.some((x) => x.id === v));
+    drop('dsort', (v) => !!DS_SORTS[v]);
+    drop('rv', (v) => REVIEW_FILTERS.some(([f]) => f === v));
+    drop('cf', (v) => COLOR_FILTERS.has(v));
+    drop('sheet', (v) => DELTA_SHEETS.includes(v));
+    drop('org', (v) => v === 'review' || v === 'delta');
+    if (model) {
+      if (p.has('sev')) {
+        const known = new Set([...SEVS, ...model.rules.map((r) => r.severity)]);
+        const raw = p.get('sev').split(',');
+        const kept = raw.filter((x) => known.has(x));
+        if (kept.length !== raw.length) fix.sev = kept.join(',') || null;
+      }
+      drop('rule', (v) => model.byId.has(v));
+      if (p.has('cmp')) {
+        const raw = p.get('cmp').split(',');
+        const kept = [...new Set(raw.filter((id) => model.byId.has(id)))].slice(0, 3);
+        if (kept.join(',') !== raw.join(',')) fix.cmp = kept.join(',') || null;
+      }
+    }
+    if (Object.keys(fix).length) update(fix);
+  }, [searchParams, model, update]);
 
   // ── refresh ────────────────────────────────────────────────────────────────
   // Resolves true when the summary came back; a failure leaves the last good
@@ -5397,6 +5448,15 @@ function Page({ onBack }) {
     return prev.tab === tab ? undefined : scrollToAnchor(anchor, scrollBehavior());
   }, [tab, panelKey]);
 
+  // A link that names a tab (shared, bookmarked, or a reload) opens on that
+  // tab's content, not the hero above it. Once, when the data is in.
+  const deepLink = useRef(!!rawTab);
+  useLayoutEffect(() => {
+    if (!deepLink.current || !model || isExec) return undefined;
+    deepLink.current = false;
+    return panelTop.current ? scrollToAnchor(panelTop.current, 'auto') : undefined;
+  }, [model, isExec]);
+
   const exportCsv = useCallback(() => {
     if (!model) return;
     const list = filterRules(model.rules, filters, filters.sort);
@@ -5602,7 +5662,7 @@ function Page({ onBack }) {
           </div>
         )}
         <Kpis model={model} loading={modelLoading} pending={badge.data?.pending ?? null} pendingLoading={badge.loading} isAdmin={isAdmin} onQueue={openQueue} />
-        <TabBar tabs={tabs} active={tab} onTab={setTab} badge={isAdmin ? badge.data?.pending ?? 0 : 0} synced={model?.generatedAt} />
+        <TabBar tabs={tabs} active={tab} onTab={setTab} badge={isAdmin ? badge.data?.pending ?? 0 : 0} synced={model?.generatedAt} syncFailed={!!summary.error && !model} />
         <div className="panel-top" ref={panelTop} aria-hidden="true" />
         <div role="tabpanel" id="bdx-panel" aria-labelledby={`bdx-tab-${tab}`} key={panelKey} className="panel">{panel}</div>
       </div>

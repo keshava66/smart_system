@@ -87,6 +87,25 @@ describe('BDC history', () => {
     expect(loc.search).toBe(BASE);
   });
 
+  it('takes values it cannot use out of the address bar', async () => {
+    await open([`/dqe${BASE}&mode=garbage&sort=evil.desc&layout=weird&cmp=NOPE,R1&rule=NOPE&sev=HIGH,BOGUS&tab=trends`]);
+    const p = new URLSearchParams(loc.search);
+    expect(p.get('mode')).toBeNull();
+    expect(p.get('sort')).toBeNull();
+    expect(p.get('layout')).toBeNull();
+    expect(p.get('rule')).toBeNull();
+    expect(p.get('cmp')).toBe('R1');
+    expect(p.get('sev')).toBe('HIGH');
+    expect(p.get('tab')).toBe('trends');
+  });
+
+  it('says the data is not synced when the summary fails', async () => {
+    summaryFails = true;
+    await open([`/dqe${BASE}&mode=delta&tab=trends`]);
+    expect(host.textContent).toContain('Not synced');
+    expect(host.textContent).not.toContain('Synced …');
+  });
+
   it('shows an error with a retry when the summary fails', async () => {
     summaryFails = true;
     // Semi-Monthly: a cadence the earlier tests have not cached

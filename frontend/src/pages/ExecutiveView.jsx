@@ -7,6 +7,7 @@ import recordsSrc    from "/icons/JJ_Icon_Unfold_All_More.svg";
 import closeSrc      from "/icons/JJ_Icon_Close.svg";
 import refreshSrc    from "/icons/JJ_Icon_Refresh_RGB.svg";
 import dashboardSrc  from "/icons/JJ_Icon_Dashboard_RGB.svg";
+import alertSrc      from "/icons/JJ_Icon_Alert_RGB.svg";
 import backgroundSrc from "/background.png";
 
 import { apiFetch } from '../utils/apiClient';
@@ -186,7 +187,15 @@ async function errorText(res) {
 // Rules, empty domains and every rule's run history in one call. The server
 // caches it for 30 s (shared with everyone); `refresh` skips that cache.
 async function fetchExecutive(deltaMode, refresh, signal) {
-  const res = await apiFetch(`/api/bdc/executive?delta_mode=${deltaMode}${refresh ? '&refresh=true' : ''}`, { signal });
+  // Gives up after 2 minutes, so a stuck query shows an error instead of a skeleton forever
+  const timed = AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : signal;
+  let res;
+  try {
+    res = await apiFetch(`/api/bdc/executive?delta_mode=${deltaMode}${refresh ? '&refresh=true' : ''}`, { signal: timed });
+  } catch (e) {
+    if (e?.name === 'TimeoutError') throw new Error('The server took too long to answer. Try again in a moment.', { cause: e });
+    throw e;
+  }
   if (!res.ok) throw new Error(await errorText(res));
   return res.json();
 }
@@ -444,7 +453,7 @@ const PILL = 'flex items-center gap-2 transition-colors px-3.5 py-1.5 rounded-fu
 function EmptyState({ title, message, tone = 'gray', onRetry, retrying }) {
   const red = tone === 'red';
   return (
-    <div className="h-full flex items-center justify-center px-6 py-16">
+    <div className="h-full flex items-center justify-center px-6 py-16" role={red ? 'alert' : undefined}>
       <div
         className="w-full max-w-[440px] bg-white border border-jj-gray-03 rounded-2xl px-8 py-10 text-center"
         style={{ boxShadow: '0 24px 48px -28px rgba(49,44,42,.35)', animation: 'exec-rise .45s ease both' }}
@@ -453,7 +462,7 @@ function EmptyState({ title, message, tone = 'gray', onRetry, retrying }) {
           className="mx-auto mb-5 w-16 h-16 rounded-full grid place-items-center"
           style={{ background: red ? 'rgba(235,23,0,.08)' : 'rgba(110,98,89,.08)', boxShadow: `0 0 0 8px ${red ? 'rgba(235,23,0,.04)' : 'rgba(110,98,89,.04)'}` }}
         >
-          <Ic src={recordsSrc} className="w-7 h-7" filter={F.gray06} />
+          <Ic src={red ? alertSrc : recordsSrc} className="w-7 h-7" filter={red ? F.red : F.gray06} />
         </div>
         <p className="m-0 font-johnson-display text-lg font-bold text-jj-gray-08">{title}</p>
         <p className="m-0 mt-2 font-johnson-text text-sm leading-relaxed text-jj-gray-06">{message}</p>
@@ -1043,7 +1052,8 @@ function ScopePanel({ rule, scoped, scopeTitle, scopeDelta, series, seriesLoadin
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <SeverityChip severity={r.severity} compact />
-                    <span className="exv-dim-title flex-1 min-w-0 font-johnson-text text-sm font-bold text-jj-gray-08">
+                    <span className="exv-dim-title flex-1 min-w-0 font-johnson-text text-sm font-bold text-jj-gray-08"
+                      title={mdmRuleDisplayName(r) || `${dimensionOf(r)} · ${r.domain || 'Unassigned'}`}>
                       {mdmRuleDisplayName(r) || `${dimensionOf(r)} · ${r.domain || 'Unassigned'}`}
                     </span>
                     <span className="font-johnson-display text-base font-bold flex-shrink-0" style={{ color: passColor(Number(r.pass_percentage)) }}>
@@ -1201,6 +1211,20 @@ export default function ExecutiveView({
 
   const clearAll = () => setDrill({ edim: null, edom: null, erule: null });
 
+  // A drill link to a domain or rule that isn't there (renamed, retired, a
+  // typo) would show an empty page; drop it once the rules are in.
+  useEffect(() => {
+    if (loading || error || !rules.length) return;
+    const fix = {};
+    if (dom && !rules.some((r) => (r.domain || 'Unassigned') === dom) && !(emptyDomains || []).includes(dom)) fix.edom = null;
+    if (ruleId && !rules.some((r) => r.rule_id === ruleId)) fix.erule = null;
+    if (Object.keys(fix).length) setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      Object.keys(fix).forEach((k) => next.delete(k));
+      return next;
+    }, { replace: true });
+  }, [loading, error, rules, emptyDomains, dom, ruleId, setParams]);
+
   /* Scoping ------------------------------------------------------------- */
   const byDim = useMemo(() => rules.filter(r => !dim || dimensionOf(r) === dim), [rules, dim]);
   const byDom  = useMemo(() => byDim.filter(r => !dom || (r.domain || 'Unassigned') === dom), [byDim, dom]);
@@ -1269,14 +1293,6 @@ export default function ExecutiveView({
     ? dayLabel(enterpriseSeries[enterpriseSeries.length - 1].date)
     : null;
 
-  if (loading && !rules.length) {
-    return (
-      <div ref={fitRef} style={fitStyle} className={`exv-root ${embedded ? 'flex-1 min-h-0' : 'h-full'} bg-jj-gray-01 overflow-hidden`}>
-        <style>{KEYFRAMES}</style>
-        <PageSkeleton />
-      </div>
-    );
-  }
   // The header lives in the portal's breadcrumb bar, no second bar here.
   const header = showHeader && (
     <>
@@ -1358,6 +1374,16 @@ export default function ExecutiveView({
     </>
   );
 
+  // The header shows while loading too, so the bar doesn't fill in late.
+  if (loading && !rules.length) {
+    return (
+      <div ref={fitRef} style={fitStyle} className={`exv-root ${embedded ? 'flex-1 min-h-0' : 'h-full'} bg-jj-gray-01 overflow-hidden`}>
+        <style>{KEYFRAMES}</style>
+        {header}
+        <PageSkeleton />
+      </div>
+    );
+  }
   // Header + scroll body. Empty/error states use it too, so Refresh stays reachable.
   const shell = (body) => (
     <div ref={fitRef} style={fitStyle} className={`exv-root flex flex-col ${embedded ? 'flex-1 min-h-0' : 'h-full'} bg-jj-gray-01`}>
@@ -1366,7 +1392,8 @@ export default function ExecutiveView({
       <div className="exv-body flex-1 min-h-0 overflow-auto">{body}</div>
     </div>
   );
-  const retry = showHeader ? null : handleRefresh;
+  // The header has a refresh button too, but the error card is where people look.
+  const retry = handleRefresh;
   if (error) return shell(
     <EmptyState tone="red" title="Couldn't load the checks" message={error} onRetry={retry} retrying={refreshing} />
   );
