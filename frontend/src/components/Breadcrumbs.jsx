@@ -407,6 +407,8 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
               aria-expanded={!!menuAnchor}
               aria-controls={menuAnchor ? menuId : undefined}
               aria-label={`Show ${fold} more level${fold > 1 ? "s" : ""}`}
+              data-bc-tip={folded.map((f) => f.label).join(" › ")}
+              data-bc-tip-always=""
               onClick={(e) => (menuAnchor ? closeMenu(false) : setMenuAnchor(e.currentTarget))}
             >
               <span aria-hidden="true">…</span>
