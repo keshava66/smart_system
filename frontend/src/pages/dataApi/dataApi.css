@@ -125,7 +125,8 @@
 .dax-bar .capsule .cs b{font-size:15px}
 .dax-bar .capsule .ok{padding:6px 12px}
 .dax-bar .jump{height:36px;padding:0 10px 0 12px;min-width:0}
-.dax-bar .dh2r{padding-top:0}
+/* .dax.dax-bar: stronger than the page's own .dax .dh2r padding further down */
+.dax.dax-bar .dh2r{padding-top:0}
 @media (max-width:1600px){
   .dax-bar .jump{width:36px;padding:0;justify-content:center}
   .dax-bar .jump .jl,.dax-bar .jump .kbd{display:none}
