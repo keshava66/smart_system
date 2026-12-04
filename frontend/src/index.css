@@ -223,9 +223,16 @@ html:has(.route-progress) { cursor:progress; }
   position:relative; z-index:20; display:flex; align-items:center; gap:8px; flex-shrink:0; height:60px; padding:0 24px;
   background:#fff; border-bottom:1px solid #e8e6e3; font-family:'JohnsonText', Arial, sans-serif; }
 .bc.bc-below { height:48px; }
-.bc ol { display:flex; align-items:center; flex:1; min-width:0; margin:0; padding:0; list-style:none; overflow:hidden; }
+.bc-tip { position:fixed; left:-9999px; top:-9999px; z-index:500; pointer-events:none; padding:6px 10px; border-radius:8px; background:#312c2a; color:#fff;
+  font-size:12px; font-weight:500; line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:0; transform:translateY(-3px);
+  transition:opacity .14s ease, transform .14s ease; box-shadow:0 6px 18px rgba(49,44,42,.18); }
+.bc-tip.show { opacity:1; transform:none; }
+.bc-lead, .bc-end { display:flex; align-items:center; gap:8px; flex-shrink:0; min-width:0; }
+.bc-end { margin-left:auto; }
+.bc-lead:empty, .bc-end:empty { display:none; }
+.bc ol { display:flex; align-items:center; flex:0 1 auto; min-width:0; margin:0; padding:0; list-style:none; overflow:hidden; }
 .bc li { display:flex; min-width:0; flex-shrink:0; margin-right:-4px; animation:bc-in .55s var(--bc-spring) both; animation-delay:calc(var(--i, 0) * 70ms); }
-.bc li.bc-last { flex-shrink:1; }
+.bc li.bc-last { flex-shrink:1; margin-right:0; }
 .bc-step { position:relative; display:inline-flex; align-items:center; gap:7px; min-width:0; height:32px; padding:0 16px 0 22px;
   border:0; background:#f1efed; color:#4a433e; font:inherit; font-size:13px; line-height:1; white-space:nowrap; text-decoration:none; cursor:pointer;
   clip-path:polygon(0 0, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, 0 100%, 11px 50%);
@@ -293,5 +300,6 @@ html:has(.route-progress) { cursor:progress; }
 html:is([data-perf="lite"], [data-perf="min"]) .bc-step { transition-property:background-color, color, transform; }
 /* Reduce motion (account setting): steps appear in place, no sheen */
 html.reduce-motion .bc li, html.reduce-motion .bc-cur, html.reduce-motion .bc-menu { animation:none; }
+html.reduce-motion .bc-tip { transform:none; }
 html.reduce-motion .bc-cur::after { display:none; }
 html.reduce-motion .bc-step { transition:none; }

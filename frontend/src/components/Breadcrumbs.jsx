@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import { breadcrumbFor, titleForTrail } from "../config/tools";
 import { NARROW, useMediaQuery } from "../hooks/useMediaQuery";
@@ -14,7 +15,8 @@ if (import.meta.hot) import.meta.hot.data.ExtraContext = ExtraContext;
 
 export const BreadcrumbProvider = ({ children }) => {
   const [extra, setExtra] = useState(null);
-  const value = useMemo(() => ({ extra, setExtra }), [extra]);
+  const [slots, setSlots] = useState({ lead: null, end: null });
+  const value = useMemo(() => ({ extra, setExtra, slots, setSlots }), [extra, slots]);
   return <ExtraContext.Provider value={value}>{children}</ExtraContext.Provider>;
 };
 
@@ -37,6 +39,15 @@ export const useBreadcrumbExtra = (steps, { after = null } = {}) => {
     setExtra(steps && steps.length ? { steps, after, pathname } : null);
     return () => setExtra(null);
   }, [setExtra, steps, after, pathname]);
+};
+
+// Lets a page put its own header into the breadcrumb bar instead of a second
+// bar under it. at="lead": right after the trail (a status pill, say).
+// at="end": the bar's right edge (the page's buttons). Rendered through a
+// portal, so the children keep the page's state, handlers and context.
+export const BreadcrumbSlot = ({ at = "end", children }) => {
+  const el = useContext(ExtraContext)?.slots?.[at];
+  return el ? createPortal(children, el) : null;
 };
 
 const Icon = ({ src, className = "" }) => (
@@ -71,7 +82,7 @@ const Current = ({ step }) => {
   const ref = useRef(null);
   useSheen(ref);
   return (
-    <span ref={ref} className={`bc-step bc-cur${step.home ? " bc-home-cur" : ""}`} aria-current="page" title={step.label}>
+    <span ref={ref} className={`bc-step bc-cur${step.home ? " bc-home-cur" : ""}`} aria-current="page" data-bc-tip={step.label}>
       {step.home && <Icon src={homeIcon} />}
       <span className="bc-txt">{step.label}</span>
     </span>
@@ -92,17 +103,87 @@ const Step = ({ step }) => {
   if (!step.to) return <Current step={step} />;
   if (step.home) {
     return (
-      <Link className="bc-step bc-link bc-home" to={step.to} title="SmartHub dashboard" aria-label="SmartHub dashboard">
+      <Link className="bc-step bc-link bc-home" to={step.to} data-bc-tip="GRA-SmartHub dashboard" data-bc-tip-always="" aria-label="GRA-SmartHub dashboard">
         <Icon src={homeIcon} />
         <span className="bc-txt bc-home-lbl">{step.label}</span>
       </Link>
     );
   }
   return (
-    <Link className="bc-step bc-link" to={step.to} title={step.label} onClick={step.onSelect ? selectHandler(step) : undefined}>
+    <Link className="bc-step bc-link" to={step.to} data-bc-tip={step.label} onClick={step.onSelect ? selectHandler(step) : undefined}>
       <span className="bc-txt">{step.label}</span>
     </Link>
   );
+};
+
+// Our own tooltip for the bar, in place of the browser's: that one can't be
+// styled and lands wherever the OS puts it. Shown under the step, kept inside
+// the content column (never under the sidebar or past the window edge). A
+// step's label only gets a tip when it's cut off; the home and back buttons
+// (data-bc-tip-always) always say where they go.
+const TIP_DELAY = 350;
+const tipTarget = (el) => {
+  const t = el?.closest?.("[data-bc-tip]");
+  if (!t) return null;
+  if (t.hasAttribute("data-bc-tip-always")) return t;
+  const txt = t.querySelector(".bc-txt");
+  return txt && txt.scrollWidth > txt.clientWidth + 1 ? t : null;
+};
+
+const useBarTip = (navRef) => {
+  const [tip, setTip] = useState(null);
+  const { pathname, search } = useLocation();
+  useEffect(() => { setTip(null); }, [pathname, search]);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return undefined;
+    let timer = 0;
+    let shownFor = null;
+    const hide = () => { clearTimeout(timer); shownFor = null; setTip(null); };
+    const show = (t, now) => {
+      clearTimeout(timer);
+      if (t === shownFor) return;
+      const open = () => { shownFor = t; setTip({ text: t.getAttribute("data-bc-tip"), rect: t.getBoundingClientRect(), area: (nav.parentElement || document.body).getBoundingClientRect() }); };
+      if (now) open(); else timer = setTimeout(open, TIP_DELAY);
+    };
+    const over = (e) => { const t = tipTarget(e.target); if (t) show(t, !!shownFor); else hide(); };
+    const leave = (e) => { if (!nav.contains(e.relatedTarget)) hide(); };
+    const focus = (e) => { const t = tipTarget(e.target); if (t && e.target.matches(":focus-visible")) show(t, true); };
+    nav.addEventListener("pointerover", over);
+    nav.addEventListener("pointerleave", leave);
+    nav.addEventListener("pointerdown", hide);
+    nav.addEventListener("focusin", focus);
+    nav.addEventListener("focusout", hide);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      clearTimeout(timer);
+      nav.removeEventListener("pointerover", over);
+      nav.removeEventListener("pointerleave", leave);
+      nav.removeEventListener("pointerdown", hide);
+      nav.removeEventListener("focusin", focus);
+      nav.removeEventListener("focusout", hide);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [navRef]);
+  return tip;
+};
+
+const BarTip = ({ tip }) => {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { rect, area } = tip;
+    const minX = Math.max(area.left, 0) + 8;
+    const maxX = Math.min(area.right, window.innerWidth) - 8;
+    el.style.maxWidth = `${Math.max(120, maxX - minX)}px`;
+    const w = el.offsetWidth;
+    const left = Math.max(minX, Math.min(maxX - w, rect.left + rect.width / 2 - w / 2));
+    el.style.left = `${left}px`;
+    el.style.top = `${rect.bottom + 8}px`;
+    el.classList.add("show");
+  }, [tip]);
+  return createPortal(<div ref={ref} className="bc-tip" role="tooltip">{tip.text}</div>, document.body);
 };
 
 // Hidden middle levels, opened from the "…" step.
@@ -182,6 +263,10 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   const location = useLocation();
   const ctx = useContext(ExtraContext);
   const extra = ctx?.extra?.pathname === location.pathname ? ctx.extra : null;
+  // Only the portal-wide bar takes page slots; a bar a page draws itself doesn't.
+  const setSlots = given ? null : ctx?.setSlots;
+  const leadRef = useCallback((el) => setSlots?.((s) => (s.lead === el ? s : { ...s, lead: el })), [setSlots]);
+  const endRef = useCallback((el) => setSlots?.((s) => (s.end === el ? s : { ...s, end: el })), [setSlots]);
   const narrow = useMediaQuery(NARROW);
   const menuId = useId();
 
@@ -240,6 +325,8 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
     return () => { alive = false; ro.disconnect(); clearTimeout(settle); };
   }, []);
 
+  const tip = useBarTip(navRef);
+
   const [menuAnchor, setMenuAnchor] = useState(null);
   const moreRef = useRef(null);
   const closeMenu = useCallback((refocus) => {
@@ -293,18 +380,23 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
           to={parent.to}
           onClick={parent.onSelect ? selectHandler(parent) : undefined}
           aria-label={`Back to ${parent.label}`}
-          title={`Back to ${parent.label}`}
+          data-bc-tip={`Back to ${parent.label}`}
+          data-bc-tip-always=""
         >
           <Icon src={chevronLeft} />
         </Link>
       )}
-      {/* Keyed on the page, so the entrance plays on navigation and never on a refit */}
-      <ol ref={olRef} key={`${location.pathname}${location.search}`}>
+      {/* Keyed on the trail itself, so the entrance plays when the trail changes,
+          not on a refit or a query change that keeps the same trail (a filter, say) */}
+      <ol ref={olRef} key={`${location.pathname}|${steps.map((s) => s.label).join("|")}`}>
         {items}
       </ol>
+      {setSlots && <div ref={leadRef} className="bc-lead" />}
+      {setSlots && <div ref={endRef} className="bc-end" />}
       {menuAnchor && folded.length > 0 && (
         <MoreMenu id={menuId} steps={folded} anchor={menuAnchor} onClose={closeMenu} />
       )}
+      {tip && !menuAnchor && <BarTip tip={tip} />}
     </nav>
   );
 };

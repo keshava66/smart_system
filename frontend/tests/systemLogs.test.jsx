@@ -40,7 +40,7 @@ const flushAll = async () => {
 
 describe('System Logs trail', () => {
   it('sits under Audit Log', () => {
-    expect(breadcrumbFor('/audit/system', '').map((s) => s.label)).toEqual(['SmartHub', 'Audit Log', 'System Logs']);
+    expect(breadcrumbFor('/audit/system', '').map((s) => s.label)).toEqual(['GRA-SmartHub', 'Audit Log', 'System Logs']);
     expect(titleForTrail(breadcrumbFor('/audit/system', ''))).toBe('System Logs · Audit Log · SmartHub');
   });
 });

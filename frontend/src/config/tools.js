@@ -306,7 +306,7 @@ const STANDALONE_ROUTES = {
 // Pages add deeper levels the URL can't name (a table's display name), or
 // replace levels the page overrides, with useBreadcrumbExtra.
 export const breadcrumbFor = (pathname, search) => {
-  const home = { label: 'SmartHub', to: HOME_PATH, home: true };
+  const home = { label: 'GRA-SmartHub', to: HOME_PATH, home: true };
   if (pathname === HOME_PATH || pathname === '/') return [{ label: 'Dashboard', home: true }];
   if (STANDALONE_ROUTES[pathname]) return [home, { label: STANDALONE_ROUTES[pathname] }];
 

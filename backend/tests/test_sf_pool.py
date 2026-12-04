@@ -700,3 +700,51 @@ def test_profile_just_the_asked_columns():
     with pytest.raises(HTTPException) as e:
         _profile_capped(cols, ["Z"], "T")
     assert e.value.status_code == 400 and "Z is not a column of T" in e.value.detail
+
+
+def test_sweep_closes_idle_connections_before_their_session_expires(clock):
+    pool = make(clock, max_idle=600, sweep_every=None)
+    with pool.connection() as a:
+        pass
+    clock.t += 601
+    pool.sweep()  # no request needed: the connection is closed while Snowflake still knows it
+    assert a.closed
+    with pool.connection() as b:
+        assert b is not a
+
+
+def test_sweep_keeps_connections_still_in_their_window(clock):
+    pool = make(clock, max_idle=600, sweep_every=None)
+    with pool.connection() as a:
+        pass
+    clock.t += 300
+    pool.sweep()
+    assert not a.closed
+
+
+def test_a_snowflake_outage_is_one_warning_and_tells_people_to_wait(caplog):
+    import logging
+    from sf_pool import SNOWFLAKE_UNAVAILABLE, internal_error_message, snowflake_unavailable
+
+    class OperationalError(Exception):
+        errno = 4
+    outage = OperationalError("000004: HTTP request failed after retries: query request. max attempts (6) reached; "
+                              "last status 503 Service Unavailable (request_id=x)")
+    assert snowflake_unavailable(outage)
+    with caplog.at_level(logging.WARNING):
+        msg = internal_error_message("Could not load the executive view", outage)
+    assert msg.endswith(SNOWFLAKE_UNAVAILABLE)
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert caplog.records[0].exc_info is None  # no stack trace for an outage
+
+
+def test_a_real_failure_keeps_its_stack_and_a_reference(caplog):
+    import logging
+    from sf_pool import internal_error_message, snowflake_unavailable
+
+    bug = KeyError("ROWS_EVALUATED")
+    assert not snowflake_unavailable(bug)
+    with caplog.at_level(logging.WARNING):
+        msg = internal_error_message("Could not load the executive view", bug)
+    assert "quote reference" in msg and "ROWS_EVALUATED" not in msg
+    assert caplog.records[0].levelname == "ERROR" and caplog.records[0].exc_info

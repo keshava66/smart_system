@@ -3,7 +3,7 @@ import React, { act, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import Breadcrumbs, { BreadcrumbProvider, useBreadcrumbExtra } from '../src/components/Breadcrumbs';
+import Breadcrumbs, { BreadcrumbProvider, BreadcrumbSlot, useBreadcrumbExtra } from '../src/components/Breadcrumbs';
 import { breadcrumbFor, describeLocation, pageTitle, titleForTrail } from '../src/config/tools';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,7 +19,7 @@ describe('breadcrumbFor', () => {
 
   it('walks a tool trail in table order, each step linking to its own level', () => {
     const steps = breadcrumbFor('/dqe', '?tab=failed-rows&check=Business_defined_checks&unrelated=1');
-    expect(labels(steps)).toEqual(['SmartHub', 'Data Quality Engine', 'Business Defined Checks', 'Failed Rows']);
+    expect(labels(steps)).toEqual(['GRA-SmartHub', 'Data Quality Engine', 'Business Defined Checks', 'Failed Rows']);
     expect(steps[0]).toMatchObject({ to: '/dashboard', home: true });
     expect(steps[1].to).toBe('/dqe');
     expect(steps[2].to).toBe('/dqe?check=Business_defined_checks');
@@ -28,40 +28,40 @@ describe('breadcrumbFor', () => {
   });
 
   it('skips values it has no label for, and shows user data verbatim', () => {
-    expect(labels(breadcrumbFor('/dqe', '?check=nope&tab=trends'))).toEqual(['SmartHub', 'Data Quality Engine']);
+    expect(labels(breadcrumbFor('/dqe', '?check=nope&tab=trends'))).toEqual(['GRA-SmartHub', 'Data Quality Engine']);
     const api = breadcrumbFor('/data-api', '?api=clinical-sites&tab=tables');
-    expect(labels(api)).toEqual(['SmartHub', 'Data API Export', 'clinical-sites', 'Tables']);
+    expect(labels(api)).toEqual(['GRA-SmartHub', 'Data API Export', 'clinical-sites', 'Tables']);
     expect(api[2].to).toBe('/data-api?api=clinical-sites');
   });
 
   it('counts a level only while the view it belongs to is open', () => {
     // Unstructured keeps Virtual Regulator's scope in the URL after switching set
     expect(labels(breadcrumbFor('/unstructured-explorer', '?doctype=immbot&vrscope=external')))
-      .toEqual(['SmartHub', 'Unstructured Explorer', 'IMMBOT']);
+      .toEqual(['GRA-SmartHub', 'Unstructured Explorer', 'IMMBOT']);
     expect(labels(breadcrumbFor('/unstructured-explorer', '?doctype=vr&vrscope=external')))
-      .toEqual(['SmartHub', 'Unstructured Explorer', 'Virtual Regulator', 'External']);
+      .toEqual(['GRA-SmartHub', 'Unstructured Explorer', 'Virtual Regulator', 'External']);
     // IT Checks uses ?tab for an opened table's tabs, not a page level
-    expect(labels(breadcrumbFor('/dqe', '?check=IT_Checks&tab=overview'))).toEqual(['SmartHub', 'Data Quality Engine', 'IT Checks']);
-    expect(labels(breadcrumbFor('/dqe', '?check=Data_Validation&indctatab=issues'))).toEqual(['SmartHub', 'Data Quality Engine', 'Data Validation']);
+    expect(labels(breadcrumbFor('/dqe', '?check=IT_Checks&tab=overview'))).toEqual(['GRA-SmartHub', 'Data Quality Engine', 'IT Checks']);
+    expect(labels(breadcrumbFor('/dqe', '?check=Data_Validation&indctatab=issues'))).toEqual(['GRA-SmartHub', 'Data Quality Engine', 'Data Validation']);
     // a Data API tab needs an API, a Pipeline Studio view needs a pipeline
-    expect(labels(breadcrumbFor('/data-api', '?tab=tables'))).toEqual(['SmartHub', 'Data API Export']);
-    expect(labels(breadcrumbFor('/pipeline-studio', '?ssview=validate'))).toEqual(['SmartHub', 'Pipeline Studio']);
+    expect(labels(breadcrumbFor('/data-api', '?tab=tables'))).toEqual(['GRA-SmartHub', 'Data API Export']);
+    expect(labels(breadcrumbFor('/pipeline-studio', '?ssview=validate'))).toEqual(['GRA-SmartHub', 'Pipeline Studio']);
   });
 
   it('uses the short crumb label when a tool has one', () => {
-    expect(labels(breadcrumbFor('/rag', '?tab=epod'))).toEqual(['SmartHub', 'RAG', 'EPOD RAG']);
+    expect(labels(breadcrumbFor('/rag', '?tab=epod'))).toEqual(['GRA-SmartHub', 'RAG', 'EPOD RAG']);
   });
 
   it('covers child routes and pages outside the catalogue', () => {
-    expect(labels(breadcrumbFor('/rag/evaluation', ''))).toEqual(['SmartHub', 'RAG', 'RAG Evaluation']);
-    expect(labels(breadcrumbFor('/audit-edit-force', ''))).toEqual(['SmartHub', 'Audit Log', 'Edit mode']);
-    expect(labels(breadcrumbFor('/about', ''))).toEqual(['SmartHub', 'About us']);
-    expect(labels(breadcrumbFor('/nowhere', ''))).toEqual(['SmartHub', 'Page not found']);
+    expect(labels(breadcrumbFor('/rag/evaluation', ''))).toEqual(['GRA-SmartHub', 'RAG', 'RAG Evaluation']);
+    expect(labels(breadcrumbFor('/audit-edit-force', ''))).toEqual(['GRA-SmartHub', 'Audit Log', 'Edit mode']);
+    expect(labels(breadcrumbFor('/about', ''))).toEqual(['GRA-SmartHub', 'About us']);
+    expect(labels(breadcrumbFor('/nowhere', ''))).toEqual(['GRA-SmartHub', 'Page not found']);
   });
 
   it('builds the standalone Data API table view trail', () => {
     const steps = breadcrumbFor('/data-api-view/clinical%20sites/sites', '');
-    expect(labels(steps)).toEqual(['SmartHub', 'Data API Export', 'clinical sites', 'sites']);
+    expect(labels(steps)).toEqual(['GRA-SmartHub', 'Data API Export', 'clinical sites', 'sites']);
     expect(steps[2].to).toBe('/data-api?api=clinical%20sites');
   });
 
@@ -155,7 +155,7 @@ const app = (url, page = null) => (
 describe('Breadcrumbs', () => {
   it('renders the URL trail with one link per level and the page as current', () => {
     render(app('/dqe?check=Business_defined_checks&tab=trends'));
-    expect(trail()).toEqual(['SmartHub', 'Data Quality Engine', 'Business Defined Checks', 'Trends']);
+    expect(trail()).toEqual(['GRA-SmartHub', 'Data Quality Engine', 'Business Defined Checks', 'Trends']);
     expect(links()).toEqual(['/dashboard', '/dqe', '/dqe?check=Business_defined_checks']);
     expect(current()).toBe('Trends');
     expect(document.title).toBe('Trends · Business Defined Checks · Data Quality Engine · SmartHub');
@@ -164,14 +164,14 @@ describe('Breadcrumbs', () => {
   it('appends page levels and turns the URL level above them into a link', () => {
     const steps = [{ label: 'Health authorities', to: '/x?ha=*' }, { label: 'FDA' }];
     render(app('/unstructured-explorer?doctype=vr&vrscope=external', <Extra steps={steps} />));
-    expect(trail()).toEqual(['SmartHub', 'Unstructured Explorer', 'Virtual Regulator', 'External', 'Health authorities', 'FDA']);
+    expect(trail()).toEqual(['GRA-SmartHub', 'Unstructured Explorer', 'Virtual Regulator', 'External', 'Health authorities', 'FDA']);
     expect(links()).toContain('/unstructured-explorer?doctype=vr&vrscope=external');
     expect(current()).toBe('FDA');
   });
 
   it('replaces the URL levels after the one a page names', () => {
     render(app('/dqe?check=Business_defined_checks&tab=failed-rows', <Extra steps={[{ label: 'Executive View' }]} after="check" />));
-    expect(trail()).toEqual(['SmartHub', 'Data Quality Engine', 'Business Defined Checks', 'Executive View']);
+    expect(trail()).toEqual(['GRA-SmartHub', 'Data Quality Engine', 'Business Defined Checks', 'Executive View']);
     expect(links()).toEqual(['/dashboard', '/dqe', '/dqe?check=Business_defined_checks']);
     expect(document.title).toBe('Executive View · Business Defined Checks · Data Quality Engine · SmartHub');
   });
@@ -191,15 +191,48 @@ describe('Breadcrumbs', () => {
         </BreadcrumbProvider>
       </MemoryRouter>,
     );
-    expect(trail()).toEqual(['SmartHub', 'Pipeline Studio', 'Nightly load']);
+    expect(trail()).toEqual(['GRA-SmartHub', 'Pipeline Studio', 'Nightly load']);
     act(() => go('/data-studio?pane=s3'));
-    expect(trail()).toEqual(['SmartHub', 'Data Studio', 'S3 Explorer']);
+    expect(trail()).toEqual(['GRA-SmartHub', 'Data Studio', 'S3 Explorer']);
+  });
+
+  it('puts a page\'s header pieces into the bar and drops them when the page is left', () => {
+    let go;
+    const Nav = () => { go = useNavigate(); return null; };
+    const Page = () => {
+      const [n, setN] = React.useState(0);
+      return (
+        <>
+          <BreadcrumbSlot at="lead"><span>Up to date</span></BreadcrumbSlot>
+          <BreadcrumbSlot><button type="button" onClick={() => setN(n + 1)}>Clicked {n}</button></BreadcrumbSlot>
+        </>
+      );
+    };
+    render(
+      <MemoryRouter initialEntries={['/dqe']}>
+        <BreadcrumbProvider>
+          <Breadcrumbs />
+          <Nav />
+          <Routes>
+            <Route path="/dqe" element={<Page />} />
+            <Route path="*" element={null} />
+          </Routes>
+        </BreadcrumbProvider>
+      </MemoryRouter>,
+    );
+    expect(host.querySelector('nav.bc .bc-lead')?.textContent).toBe('Up to date');
+    const btn = host.querySelector('nav.bc .bc-end button');
+    act(() => btn.click());
+    expect(btn.textContent).toBe('Clicked 1');
+    act(() => go('/about'));
+    expect(host.querySelector('nav.bc .bc-lead').textContent).toBe('');
+    expect(host.querySelector('nav.bc .bc-end').textContent).toBe('');
   });
 
   it('folds the middle levels on a phone and offers a back link to the parent', () => {
     narrow = true;
     render(app('/dqe?check=Business_defined_checks&tab=trends'));
-    expect(trail()).toEqual(['SmartHub', '…', 'Business Defined Checks', 'Trends']);
+    expect(trail()).toEqual(['GRA-SmartHub', '…', 'Business Defined Checks', 'Trends']);
     expect(host.querySelector('.bc-back').getAttribute('href')).toBe('/dqe?check=Business_defined_checks');
     act(() => host.querySelector('.bc-more').click());
     const menu = [...document.querySelectorAll('.bc-menu a')].map((a) => [a.textContent, a.getAttribute('href')]);

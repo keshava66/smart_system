@@ -1,8 +1,10 @@
-import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useDeferredValue } from 'react';
+import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { apiEventSource, apiFetch, apiJson, downloadFile } from '../utils/apiClient';
 import './ITChecks.css';
 import Arrow from '../components/Arrow';
+import { BreadcrumbSlot } from '../components/Breadcrumbs';
+import { reducedMotion } from '../utils/motion';
 
 // Icon sprite. Paths are the J&J icon set (same art as /public/icons) inlined so they
 // can take currentColor. Rendered once at the top of the page.
@@ -43,21 +45,27 @@ const SPRITE = `
 const Ico = ({ n, className = '', style }) => (
   <svg className={`i ${className}`} style={style} aria-hidden="true"><use href={`#itc-${n}`} /></svg>
 );
-const Tick = ({ on, onClick, label }) => (
-  <span className={`check${on ? ' on' : ''}`} onClick={onClick} role="checkbox" aria-checked={!!on} aria-label={label}
-    tabIndex={onClick ? 0 : undefined}
-    onKeyDown={onClick ? (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); onClick(e); } } : undefined}>
+// A checkbox when it has its own onClick; otherwise only the mark inside a
+// button that carries the state (aria-pressed) itself.
+const Tick = ({ on, onClick, label }) => (onClick ? (
+  <span className={`check${on ? ' on' : ''}`} onClick={onClick} role="checkbox" aria-checked={!!on} aria-label={label} tabIndex={0}
+    onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); onClick(e); } }}>
     <svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></svg>
   </span>
-);
+) : (
+  <span className={`check${on ? ' on' : ''}`} aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></svg></span>
+));
 
 // ─── floating boxes (tooltips) ────────────────────────────────────────────────
 // Everything that floats is placed in JS against the visible page area (.itc on screen),
 // not the window: the app sidebar covers anything that pokes out to the left, and scroll
 // boxes clip anything drawn with CSS ::after. Above the anchor by default, below when there
 // is no room, always nudged sideways to stay fully on screen.
+// In the header bar (.itc-bar) the area is the bar plus the page under it, so a tip
+// there drops below its button instead of being squeezed on top of it.
 function visibleArea(el) {
-  const r = (el?.closest('.itc') || document.body).getBoundingClientRect();
+  const host = el?.closest('.itc:not(.itc-bar)') || el?.closest('.bc')?.parentElement || document.body;
+  const r = host.getBoundingClientRect();
   return {
     left: Math.max(r.left, 0) + 8, right: Math.min(r.right, window.innerWidth) - 8,
     top: Math.max(r.top, 0) + 8, bottom: Math.min(r.bottom, window.innerHeight) - 8,
@@ -182,17 +190,20 @@ const shortDate = (s) => (s ? new Date(toTime(s)).toLocaleDateString('en-US', { 
 const uniq = (a) => [...new Set(a.filter(Boolean))].sort();
 
 // One card per source database, never per environment: Insight7_DEV and Insight7_PROD are both
-// "Insight7", PIPE_RIMDocs_PROD (a Pipeline Studio run) is "RIMDocs", HAQ_DEV/HAQ_PROD are "HAQ".
+// "Insight7", PIPE_RIMDocs_PROD (a Pipeline Studio run) is "RIMDocs", HAQ_DEV/HAQ_PROD are "HAQ",
+// Lift_DEV/Lift_PROD are "Lift".
 function sourceOf(raw) {
   const s = (raw || '').toLowerCase();
   if (s.includes('rim')) return 'RIMDocs';
   if (s.includes('insight')) return 'Insight7';
   if (s.includes('haq')) return 'HAQ';
+  if (s.includes('lift')) return 'Lift';
   return raw || 'Unknown';
 }
 // ponytail: old report rows don't carry the source engine, so map by name. Add here if more sources show up.
 const engineOf = (src) => (/^haq/i.test(src || '') ? 'MariaDB' : /lift/i.test(src || '') ? 'SQL Server' : 'Oracle');
-// ponytail: logos load from public/icons/oracle.svg and mariadb.svg
+// Logos per engine, from public/: oracle.png, mariadb.png, sqlserver.png (Lift).
+// A missing file falls back to the plain database icon.
 function SrcIco({ src }) {
   const e = engineOf(src); const k = e.toLowerCase().replace(/\s/g, '');
   const [img, setImg] = useState(true); // falls back to the plain icon until the logo file exists
@@ -227,6 +238,9 @@ function cleanIssue(s = '') {
 // TABLE_NOT_FOUND only comes from the Snowflake existence check; the Oracle side was read fine
 const sfPath = (t) => [t.target_database, t.target_schema, t.snowflake_table].filter((v) => v && v !== 'Unknown').join('.');
 const srcPath = (t) => [t.source_schema, t.table_name].filter((v) => v && v !== 'Unknown').join('.');
+// Why a table can't be re-validated from here (canRefreshTable's answer), or undefined.
+const refreshBlocked = (t, state) => (state === 'unsupported' ? `${t._engine} sources are re-run from Pipeline Studio`
+  : state === 'no-connection' ? `No ${t._engine} connection is configured for ${t.source_db || 'this database'}` : undefined);
 const issuesOf = (t) => (t.validation_issues?.length ? t.validation_issues : t.error ? [t.error] : []);
 
 function csvCell(v) {
@@ -279,6 +293,11 @@ function prune(f, tables, db) {
 }
 
 // ─── URL helpers ───
+// ?db= as a source name; an older link may name an environment (db=Lift_PROD)
+const readDb = (p) => (p.get('db') && p.get('db') !== 'all' ? sourceOf(p.get('db')) : 'all');
+const SORT_KEYS = ['table_name', 'snowflake_table', 'status', 'rows', 'drift', 'checked'];
+const PAGE_SIZES = [25, 50, 100, 200];
+const DRAWER_TABS = ['overview', 'columns', 'quality', 'constraints', 'issues'];
 const put = (p, key, v, dflt) => { if (v == null || v === '' || v === dflt) p.delete(key); else p.set(key, String(v)); };
 const val = (v, cur) => (typeof v === 'function' ? v(cur) : v);
 const readF = (p) => Object.fromEntries(F_ORDER.map((k) => [k, p.getAll(k)]));
@@ -293,7 +312,8 @@ function useCountUp(value, decimals = 0) {
     const a = from.current;
     let raf;
     const tick = (now) => {
-      const p = Math.min(1, (now - start) / 700);
+      // a frame's timestamp can be a little before the effect ran: never step backwards (a "-0" flash)
+      const p = Math.max(0, Math.min(1, (now - start) / 700));
       const v = a + (value - a) * (1 - Math.pow(1 - p, 3));
       from.current = v;
       setShown(v);
@@ -347,7 +367,7 @@ function Orb({ counts, total, pct, loading, failed }) {
         <div className="sub">{failed ? 'no data' : loading ? 'loading' : 'in sync'}</div>
         {total > 0 && (
           <div className={`delta ${counts.PASSED === total ? 'up' : 'down'}`}>
-            {counts.PASSED === total ? 'All passing' : `${fmt(total - counts.PASSED)} need attention`}
+            {counts.PASSED === total ? 'All passing' : `${fmt(total - counts.PASSED)} need${total - counts.PASSED === 1 ? 's' : ''} attention`}
           </div>
         )}
       </div>
@@ -368,34 +388,126 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
     const cv = canvasRef.current;
     if (!zone || !cv) return undefined;
     const ctx = cv.getContext('2d');
+    // No 2D canvas (blocked by a browser policy, or none left): the flow is decoration,
+    // so the cards and the orb show without it, with the CSS glow and halo.
+    if (!ctx) return undefined;
     let W = 0, H = 0, lanes = [], raf = 0, onScreen = true, last = 0;
     const parts = [], bursts = [];
 
-    // Glow dots are drawn once into tiny sprites and stamped with drawImage.
-    // Building a radial gradient per particle per frame is what kills CPU-only machines.
-    const sprite = (col) => {
+    // Each travelling dot is a crisp solid core, drawn as a vector circle so it's
+    // sharp at any screen density, over a faint glow. The glow is a small cached
+    // sprite (a radial gradient per dot per frame is what kills CPU-only
+    // machines), made at the screen's density and only ever drawn smaller than
+    // it was made, so it never blurs from being stretched.
+    const GLOW = 2.6;           // glow radius, as a multiple of the core's
+    const GLOW_MAX = 4.5 * GLOW; // largest glow drawn (the halo's dot), in CSS px
+    const COLORS = { bad: '235,23,0', src: '47,138,20', sf: '15,104,178' };
+    const SPR = {};
+    let sprDpr = 0;
+    const buildSprites = (d) => {
+      if (d === sprDpr) return;
+      sprDpr = d;
+      const size = Math.ceil(GLOW_MAX * 2 * d);
+      const R = size / 2;
+      Object.entries(COLORS).forEach(([k, col]) => {
+        const c = document.createElement('canvas');
+        c.width = c.height = size;
+        const g = c.getContext('2d');
+        if (!g) return;
+        const gr = g.createRadialGradient(R, R, R / GLOW, R, R, R);
+        gr.addColorStop(0, `rgba(${col},.26)`); gr.addColorStop(1, `rgba(${col},0)`);
+        g.fillStyle = gr; g.fillRect(0, 0, size, size);
+        SPR[k] = c;
+      });
+    };
+    const dot = (k, x, y, r) => {
+      const g = r * GLOW;
+      if (SPR[k]) ctx.drawImage(SPR[k], x - g, y - g, g * 2, g * 2);
+      ctx.fillStyle = `rgb(${COLORS[k]})`;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill();
+    };
+
+    // The orb's breathing glow and its slow dashed halo used to be CSS layers.
+    // With no GPU every one of those is re-composited on the CPU each frame, on
+    // top of this canvas that is redrawn anyway, so they're drawn here instead.
+    // Same look, same timing. The glow is a cached sprite, rebuilt only when
+    // its colour changes.
+    let orbC = null, glowKey = '', glowSpr = null, glowAt = 0, dpr = 1, drawnNow = true;
+    const glowSprite = (col) => {
+      const R = 145; // CSS: inset -30px around the 230px orb
       const c = document.createElement('canvas');
-      c.width = c.height = 32;
+      c.width = c.height = Math.ceil(R * 2 * dpr);
       const g = c.getContext('2d');
-      const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-      gr.addColorStop(0, `rgba(${col},.55)`); gr.addColorStop(1, `rgba(${col},0)`);
-      g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
-      g.fillStyle = `rgb(${col})`; g.beginPath(); g.arc(16, 16, 4, 0, 7); g.fill();
+      g.scale(dpr, dpr);
+      // radial-gradient(circle, glow, transparent 65%) sizes to the far corner: R * sqrt 2
+      const gr = g.createRadialGradient(R, R, 0, R, R, R * Math.SQRT2 * 0.65);
+      gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(R, R, R, 0, 7); g.fill();
       return c;
     };
-    const SPR = { bad: sprite('235,23,0'), src: sprite('47,138,20'), sf: sprite('15,104,178') };
+    const readGlow = (time) => {
+      if (time - glowAt < 500 && glowSpr) return;
+      glowAt = time;
+      const orb = zone.querySelector('.orb');
+      const col = orb ? getComputedStyle(orb).getPropertyValue('--orb-glow').trim() || 'rgba(50,135,20,.22)' : '';
+      const key = `${col}@${dpr}`;
+      if (key !== glowKey) { glowKey = key; glowSpr = col ? glowSprite(col) : null; }
+    };
+    const drawOrb = (time) => {
+      if (!orbC) return;
+      const still = reducedMotion();
+      readGlow(time);
+      // breathe: 4s ease-in-out, scale 1 -> 1.08 and opacity 1 -> .7 at the midpoint
+      const ph = still ? 0 : (time % 4000) / 4000;
+      const k = (1 - Math.cos(ph * 2 * Math.PI)) / 2;
+      if (glowSpr) {
+        const R = 145 * (1 + 0.08 * k);
+        ctx.globalAlpha = 1 - 0.3 * k;
+        ctx.drawImage(glowSpr, orbC.x - R, orbC.y - R, R * 2, R * 2);
+        ctx.globalAlpha = 1;
+      }
+      // halo: 1.5px dashed ring 12px outside the orb, one turn every 40s, red dot riding on it
+      const a = still ? 0 : ((time % 40000) / 40000) * 2 * Math.PI;
+      const hr = orbC.w / 2 + 12 - 0.75;
+      ctx.save();
+      ctx.translate(orbC.x, orbC.y); ctx.rotate(a);
+      ctx.strokeStyle = 'rgba(42,38,36,.14)'; ctx.lineWidth = 1.5; ctx.setLineDash([4.5, 4.5]);
+      ctx.beginPath(); ctx.arc(0, 0, hr, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+      dot('bad', 0, -hr - 0.5, 4.5);
+      ctx.restore();
+    };
 
     const measure = () => {
       const box = zone.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      // The screen's own pixel density, so one canvas pixel is one screen pixel.
+      dpr = Math.min(window.devicePixelRatio || 1, 3);
+      buildSprites(dpr);
       W = box.width; H = box.height;
-      cv.width = W * dpr; cv.height = H * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // The zone's edges rarely fall on whole screen pixels (fractional layout widths,
+      // 125%/150% scaling). A canvas stretched over that is resampled as a whole, which
+      // softens every dot and line on it. So the canvas covers whole screen pixels
+      // inside the zone, is exactly as big as its pixel buffer, and the drawing is
+      // shifted back by the same fraction.
+      const x0 = Math.ceil(box.left * dpr), y0 = Math.ceil(box.top * dpr);
+      const bw = Math.max(1, Math.floor(box.right * dpr) - x0), bh = Math.max(1, Math.floor(box.bottom * dpr) - y0);
+      const dx = x0 / dpr - box.left, dy = y0 / dpr - box.top;
+      cv.width = bw; cv.height = bh;
+      Object.assign(cv.style, { left: `${dx}px`, top: `${dy}px`, width: `${bw / dpr}px`, height: `${bh / dpr}px` });
+      ctx.setTransform(dpr, 0, 0, dpr, -x0 + box.left * dpr, -y0 + box.top * dpr);
+      glowKey = '';
+      // small screens hide the canvas; the CSS glow and halo take over there
+      const drawn = getComputedStyle(cv).display !== 'none' && W > 0;
+      // a data attribute, not a class: React rewrites className on every render
+      if (drawn) zone.dataset.cv = ''; else delete zone.dataset.cv;
+      drawnNow = drawn;
+      if (!drawn) { orbC = null; lanes = []; return; }
       const rel = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - box.left, r: r.right - box.left, cy: r.top - box.top + r.height / 2 }; };
       const orb = zone.querySelector('.orb');
       if (!orb || !sfRef.current) return;
       const ob = orb.getBoundingClientRect();
       const oc = { x: ob.left - box.left + ob.width / 2, y: ob.top - box.top + ob.height / 2, r: ob.width / 2 - 14 };
+      orbC = { x: oc.x, y: oc.y, w: orb.offsetWidth };
+      const ringR = (ob.width / 2) * (109 / 115); // the ring's outer edge (r 103 + half its 12px stroke, in a 230 box)
       const sf = rel(sfRef.current);
       const n = sources.length;
       lanes = sources.map((src, i) => {
@@ -403,9 +515,11 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
         if (!el) return null;
         const a = rel(el);
         const spread = n > 1 ? (i / (n - 1) - 0.5) * 1.1 : 0; // fan into the orb
-        return { db: src, a: [a.r, a.cy], b: [oc.x - oc.r * 0.75, oc.y + oc.r * spread] };
+        // end on the ring's outer edge, not under the orb where it would show at the ring's edges
+        const dy = ringR * spread;
+        return { db: src, a: [a.r, a.cy], b: [oc.x - Math.sqrt(ringR * ringR - dy * dy), oc.y + dy] };
       }).filter(Boolean);
-      lanes.push({ db: null, a: [oc.x + oc.r, oc.y], b: [sf.l, sf.cy] });
+      lanes.push({ db: null, a: [oc.x + ringR, oc.y], b: [sf.l, sf.cy] });
     };
 
     // cubic with both control points at the horizontal midpoint
@@ -417,7 +531,24 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
       ];
     };
 
+    // Frame governor. If the machine keeps missing 60fps (a Cloud PC with no
+    // GPU, say), draw a steady 30 instead: even frames read smoother than
+    // uneven ones, and every skipped frame is a whole canvas the CPU doesn't
+    // have to composite. The first seconds (mount, fonts) aren't judged.
+    const gov = { from: performance.now() + 2500, n: 0, sum: 0, cap: 0, prev: 0 };
+    const govern = (time) => {
+      if (gov.cap || time < gov.from) { gov.prev = time; return; }
+      if (gov.prev) { gov.sum += Math.min(100, time - gov.prev); gov.n += 1; }
+      gov.prev = time;
+      if (gov.n >= 60) {
+        if (gov.sum / gov.n > 21) gov.cap = 1000 / 30 - 2;
+        gov.n = 0; gov.sum = 0;
+      }
+    };
+
     const tick = (time = 0) => {
+      govern(time);
+      if (gov.cap && last && time - last < gov.cap) { raf = requestAnimationFrame(tick); return; }
       // frame-rate independent: 1 = one 60fps frame
       const dt = last ? Math.min(3, (time - last) / 16.67) : 1;
       last = time;
@@ -446,8 +577,7 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
           continue;
         }
         const [x, y] = at(p.l, p.t);
-        const r = p.size * 4;
-        ctx.drawImage(p.bad ? SPR.bad : p.l.db ? SPR.src : SPR.sf, x - r, y - r, r * 2, r * 2);
+        dot(p.bad ? 'bad' : p.l.db ? 'src' : 'sf', x, y, p.size);
       }
       ctx.lineWidth = 1.5;
       for (let i = bursts.length - 1; i >= 0; i--) {
@@ -457,24 +587,35 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
         ctx.strokeStyle = `rgba(235,23,0,${b.a})`;
         ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.stroke();
       }
-      raf = onScreen && !document.hidden ? requestAnimationFrame(tick) : 0;
+      drawOrb(time);
+      raf = drawnNow && onScreen && !document.hidden ? requestAnimationFrame(tick) : 0;
     };
 
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => { measure(); wake(); });
     ro.observe(zone);
     measure();
+    // Scrolling moves the zone by fractions of a screen pixel at 125%/150%: line the
+    // canvas up again once the scroll settles.
+    const scroller = zone.closest('.scroll');
+    let settle = 0;
+    const onScroll = () => { clearTimeout(settle); settle = setTimeout(() => { if (onScreen) measure(); }, 150); };
+    scroller?.addEventListener('scroll', onScroll, { passive: true });
     // only animate while the hero is on screen and the tab is visible
-    const wake = () => { if (!raf && onScreen && !document.hidden) { last = 0; raf = requestAnimationFrame(tick); } };
+    const wake = () => { if (!raf && drawnNow && onScreen && !document.hidden) { last = 0; raf = requestAnimationFrame(tick); } };
     const io = new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; wake(); });
     io.observe(zone);
     document.addEventListener('visibilitychange', wake);
     wake();
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); document.removeEventListener('visibilitychange', wake); };
+    return () => {
+      cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); clearTimeout(settle);
+      scroller?.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', wake);
+    };
   }, [sources.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const n = sources.length;
   return (
-    <div className="flowzone" ref={zoneRef}>
+    <div className={`flowzone${activeDb !== 'all' && sources.includes(activeDb) ? ' picking' : ''}`} ref={zoneRef}>
       <canvas ref={canvasRef} />
       {sources.map((src, i) => {
         const p = health[src] ?? 1;
@@ -485,10 +626,12 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
             className={`node${activeDb === src ? ' active' : ''}`}
             style={{ left: 0, top: `${top}%`, transform: 'translateY(-50%)' }}
             onClick={() => onPickDb(activeDb === src ? 'all' : src)}
-            title={activeDb === src ? 'Show all sources' : `Show only ${src}`}>
+            aria-pressed={activeDb === src}
+            title={activeDb === src ? 'Showing only this source. Click to show all' : `Show only ${src}`}>
             <SrcIco src={src} />
-            <div><b>{src}</b><small>{engineOf(src)} · {fmt(srcCounts[src] || 0)} tables</small></div>
+            <div><b>{src}</b><small>{engineOf(src)} · {fmt(srcCounts[src] || 0)} table{srcCounts[src] === 1 ? '' : 's'}</small></div>
             <span className="npct" style={{ color: tone[0], background: tone[1] }}>{srcCounts[src] ? `${Math.round(p * 100)}%` : '–'}</span>
+            {activeDb === src && <span className="npick" aria-hidden="true"><Ico n="check" /></span>}
           </button>
         );
       })}
@@ -501,7 +644,7 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
   );
 }
 
-function Tile({ def, n, total, active, onClick, loading }) {
+function Tile({ def, n, total, active, onClick, loading, failed }) {
   const shown = useCountUp(n);
   const mounted = useMounted();
   const share = total ? (n / total) * 100 : 0;
@@ -510,10 +653,10 @@ function Tile({ def, n, total, active, onClick, loading }) {
       data-k={def.k} onClick={onClick} aria-pressed={active}>
       <div className="top"><span className="ico"><Ico n={def.ic} /></span><span className="name">{def.name}</span></div>
       <div className="row">
-        {loading ? <span className="sk sk-num" /> : <div className="num">{shown}</div>}
+        {loading ? <span className="sk sk-num" /> : <div className="num">{failed ? '–' : shown}</div>}
         {def.k !== 'ALL' && <div className="bar"><i style={{ width: mounted ? `${share}%` : 0 }} /></div>}
       </div>
-      <div className="share">{loading ? <span className="sk" style={{ width: 70, height: 8 }} /> : def.k === 'ALL' ? 'click any tile to filter' : `${share.toFixed(1)}% of tables`}</div>
+      <div className="share">{loading ? <span className="sk" style={{ width: 70, height: 8 }} /> : failed ? 'no results' : def.k === 'ALL' ? 'click any tile to filter' : `${share.toFixed(1)}% of tables`}</div>
     </button>
   );
 }
@@ -544,16 +687,16 @@ function MultiSelect({ id, label, options, selected, onChange, disabled, blocked
         <div className="ms-pop">
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${label.toLowerCase()}…`} />
           {options.length > 1 && (
-            <div className="ms-all" onClick={() => onChange(all ? [] : options)}>{all ? '− Deselect all' : '+ Select all'}</div>
+            <button type="button" className="ms-all" onClick={() => onChange(all ? [] : options)}>{all ? '− Deselect all' : '+ Select all'}</button>
           )}
           <div className="ms-list">
             {shown.length ? shown.map((o) => {
               const on = selected.includes(o);
               return (
-                <div key={o} className={`ms-opt${on ? ' on' : ''}`}
+                <button type="button" key={o} className={`ms-opt${on ? ' on' : ''}`} aria-pressed={on}
                   onClick={() => onChange(on ? selected.filter((x) => x !== o) : [...selected, o])}>
                   <Tick on={on} />{o}
-                </div>
+                </button>
               );
             }) : <div className="ms-empty">Nothing matches</div>}
           </div>
@@ -890,7 +1033,7 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
           <button type="button" className="btn sm" onClick={() => onCopy(t.snowflake_table)}><Ico n="copy" />Copy name</button>
           {canRefresh !== 'hidden' && (
             <button type="button" className="btn sm primary" disabled={busy || canRefresh !== 'active'} onClick={() => onRevalidate([t])}
-              title={canRefresh === 'no-connection' ? `No ${t._engine} connection configured for this database` : undefined}>
+              title={refreshBlocked(t, canRefresh)}>
               <Ico n="refresh" className={busy ? 'spin' : ''} />{busy ? 'Validating…' : 'Re-validate'}
             </button>
           )}
@@ -989,7 +1132,7 @@ function parseLog(logs) {
 
 const LOG_FILTERS = [['all', 'All'], ['bad', 'Errors'], ['warn', 'Warnings'], ['row', 'Tables']];
 
-function LogView({ logs, open }) {
+function LogView({ logs, open, done }) {
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
   const [unfolded, setUnfolded] = useState(() => new Set());
@@ -1061,7 +1204,7 @@ function LogView({ logs, open }) {
         </div>
       )}
       <div className={`log${open ? ' open' : ''}`} ref={boxRef} onScroll={onScroll}>
-        {logs.length === 0 && <div className="lg"><span className="ts">Connecting…</span></div>}
+        {logs.length === 0 && <div className="lg"><span className="ts">{done ? 'This run wrote no log.' : 'Connecting…'}</span></div>}
         {logs.length > 0 && shown.length === 0 && <div className="lg"><span className="dim">Nothing matches.</span></div>}
         {shown.map((it) => {
           if (it.kind === 'sep') return <hr key={it.key} />;
@@ -1229,7 +1372,7 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
       <button type="button" className={`log-toggle${logOpen ? ' open' : ''}`} onClick={() => setLogOpen((o) => !o)}>
         <Ico n="right" />{logOpen ? 'Hide' : 'Show'} log
       </button>
-      <LogView logs={logs} open={logOpen} />
+      <LogView logs={logs} open={logOpen} done={!running} />
     </div>
   );
 }
@@ -1238,8 +1381,8 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
 // Main view
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function ITChecksView({
-  reportData, availableRuns = [], runsMerged, newestDate, oldestDate, runsLoading, isLoading, loadError,
-  onLoadRuns, onRevalidateTable, canRefreshTable, canRun, canSwitch, onSwitch,
+  reportData, reportKey, availableRuns = [], runsMerged, newestDate, oldestDate, runsLoading, isLoading, loadError,
+  onLoadRuns, onRevalidateTable, canRun, canSwitch, onSwitch,
 }) {
   // ── table data ──
   const allTables = useMemo(() => {
@@ -1285,19 +1428,26 @@ export default function ITChecksView({
   //        &page=2&size=100&table=<source_db>|<schema>|<pipeline>|<table>&tab=columns&run=<load_date>&run=<load_date>
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
+  // The router's location, not window.location: they're the same in the app, but
+  // only the router's is right under any other router (tests, embedding).
+  const location = useLocation();
+  const locRef = useRef(location);
+  locRef.current = location;
   const search = sp.toString();
   const urlState = useMemo(() => {
     const p = new URLSearchParams(search);
     return {
       q: p.get('q') || '',
-      statusKey: p.get('status') || 'ALL',
-      db: p.get('db') || 'all',
-      f: Object.fromEntries(F_ORDER.map((k) => [k, p.getAll(k)])),
-      sort: { key: p.get('sort') || 'table_name', dir: p.get('dir') === 'desc' ? 'desc' : 'asc' },
+      // a hand-edited or outdated link falls back to the default instead of an empty page
+      statusKey: TILE_NAME[p.get('status')] ? p.get('status') : 'ALL',
+      // an older link may name an environment (db=Lift_PROD): read it as its source
+      db: readDb(p),
+      f: readF(p),
+      sort: { key: SORT_KEYS.includes(p.get('sort')) ? p.get('sort') : 'table_name', dir: p.get('dir') === 'desc' ? 'desc' : 'asc' },
       page: Math.max(1, parseInt(p.get('page'), 10) || 1),
-      size: [25, 50, 100, 200].includes(+p.get('size')) ? +p.get('size') : 50,
+      size: PAGE_SIZES.includes(+p.get('size')) ? +p.get('size') : 50,
       openKey: p.get('table'),
-      tab: p.get('tab') || 'overview',
+      tab: DRAWER_TABS.includes(p.get('tab')) ? p.get('tab') : 'overview',
       appliedRuns: p.getAll('run'),
     };
   }, [search]);
@@ -1308,12 +1458,12 @@ export default function ITChecksView({
   const pending = useRef(null);
   const write = useCallback((mutate, { push = false, state } = {}) => {
     if (!pending.current) {
-      pending.current = { p: new URLSearchParams(window.location.search), push: false, state: undefined };
+      pending.current = { p: new URLSearchParams(locRef.current.search), push: false, state: undefined };
       queueMicrotask(() => {
         const { p, push: doPush, state: st } = pending.current;
         pending.current = null;
-        if (p.toString() === new URLSearchParams(window.location.search).toString()) return;
-        setSp(p, { replace: !doPush, state: st ?? window.history.state?.usr });
+        if (p.toString() === new URLSearchParams(locRef.current.search).toString()) return;
+        setSp(p, { replace: !doPush, state: st ?? locRef.current.state });
       });
     }
     mutate(pending.current.p);
@@ -1323,7 +1473,7 @@ export default function ITChecksView({
   const { setQ, setStatusKey, setDbState, setF, setSort, setPage, setSize, setAppliedRuns, setTab } = useMemo(() => ({
     setQ: (v) => write((p) => put(p, 'q', val(v, p.get('q') || ''), '')),
     setStatusKey: (v) => write((p) => put(p, 'status', val(v, p.get('status') || 'ALL'), 'ALL'), { push: true }),
-    setDbState: (v) => write((p) => put(p, 'db', val(v, p.get('db') || 'all'), 'all'), { push: true }),
+    setDbState: (v) => write((p) => put(p, 'db', val(v, readDb(p)), 'all'), { push: true }),
     setF: (v) => write((p) => writeF(p, val(v, readF(p))), { push: true }),
     setSort: (v) => write((p) => {
       const nx = val(v, { key: p.get('sort') || 'table_name', dir: p.get('dir') || 'asc' });
@@ -1336,15 +1486,36 @@ export default function ITChecksView({
   }), [write]);
   // Opening the drawer pushes a history entry (so Back closes it); closing pops that entry.
   const setOpenKey = useCallback((v) => {
-    const cur = new URLSearchParams(window.location.search).get('table');
+    const cur = new URLSearchParams(locRef.current.search).get('table');
     if (!v) {
       if (!cur) return;
-      if (window.history.state?.usr?.itcDrawer) { navigate(-1); return; }
+      if (locRef.current.state?.itcDrawer) { navigate(-1); return; }
       write((p) => { p.delete('table'); p.delete('tab'); });
       return;
     }
     write((p) => { p.set('table', v); p.delete('tab'); }, cur ? {} : { push: true, state: { itcDrawer: true } });
   }, [navigate, write]);
+  // ── which tables can be re-validated ──
+  // Re-validate only speaks Oracle (HAQ is MariaDB, Lift is SQL Server: Pipeline Studio
+  // re-runs those), and only for a source whose connection this server has configured.
+  // Until the list arrives the server's default connection is assumed.
+  const [oracle, setOracle] = useState({ configured: [], has_default: true });
+  useEffect(() => {
+    if (!canRun) return undefined;
+    let alive = true;
+    apiJson('/dq/oracle_connections')
+      .then((d) => { if (alive && d) setOracle({ configured: Array.isArray(d.configured) ? d.configured : [], has_default: !!d.has_default }); })
+      .catch((err) => console.error('IT Checks oracle connections:', err)); // keep the default: a re-validate then says what's wrong
+    return () => { alive = false; };
+  }, [canRun]);
+  const canRefreshTable = useCallback((t) => {
+    if (!canRun) return 'hidden';
+    if (!/^oracle$/i.test(t._engine || '')) return 'unsupported';
+    if (oracle.has_default) return 'active';
+    const key = (t.source_db || t.target_database || '').toUpperCase();
+    return key && oracle.configured.some((k) => key.includes(String(k).toUpperCase())) ? 'active' : 'no-connection';
+  }, [canRun, oracle]);
+
   const [selected, setSelected] = useState(() => new Set());
   const [busy, setBusy] = useState(() => new Set());
   const [flash, setFlash] = useState({});
@@ -1378,29 +1549,25 @@ export default function ITChecksView({
     setTimeout(() => dismissToast(id), 5000);
   }, [dismissToast]);
 
-  // a failed reload leaves the old data on screen, so say what happened
-  useEffect(() => { if (loadError) toast('bad', "Couldn't load results", loadError); }, [loadError, toast]);
+  // A failed reload leaves the old data on screen, so say what happened. With
+  // nothing on screen the page itself shows the error, so no toast as well.
+  useEffect(() => { if (loadError && reportData) toast('bad', "Couldn't load results", loadError); }, [loadError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSearch = useCallback((v) => { setQ(v); setPage(1); setFocus(-1); }, [setQ, setPage]);
 
-  // re-prune filters when data loads (a shared link may name tables that are gone)
+  // re-prune filters when data loads (a shared link may name tables that are gone),
+  // against results for the runs the URL names only
   useEffect(() => {
-    if (!allTables.length) return;
+    if (!allTables.length || reportKey !== appliedRuns.join('|')) return;
     write((p) => {
       const cur = readF(p);
-      const nx = prune(cur, allTables, p.get('db') || 'all');
+      const nx = prune(cur, allTables, readDb(p));
       if (F_ORDER.some((k) => nx[k].length !== cur[k].length)) writeF(p, nx);
     });
-  }, [allTables]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [allTables, reportKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Back/Forward (or a pasted link) can change the selected runs: load them.
-  const runsKey = appliedRuns.join('|');
-  const loadedRuns = useRef(runsKey);
-  useEffect(() => {
-    if (runsKey === loadedRuns.current) return;
-    loadedRuns.current = runsKey;
-    onLoadRuns(appliedRuns.length ? appliedRuns : null);
-  }, [runsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Picked runs (?run=) are loaded by the engine page, which follows the URL:
+  // picking runs, Back/Forward and a pasted link all go through it.
 
   const setFilter = (key, v) => { setF((cur) => prune({ ...cur, [key]: v }, allTables, db)); setPage(1); };
   const setDb = (next) => { setDbState(next); setF((cur) => prune(cur, allTables, next)); setPage(1); setFocus(-1); };
@@ -1414,10 +1581,11 @@ export default function ITChecksView({
   };
 
   // ── filtering ──
-  const base = useMemo(() => {
+  // Every filter but the source one. The flow diagram's source cards count from
+  // this, so picking a source doesn't zero out the others.
+  const baseAnySource = useMemo(() => {
     const s = q.toLowerCase();
     return allTables.filter((t) => {
-      if (db !== 'all' && t._src !== db) return false;
       if (f.srcSchema.length && !f.srcSchema.includes(t.source_schema)) return false;
       if (f.srcTable.length && !f.srcTable.includes(t.table_name)) return false;
       if (f.tgtDb.length && !f.tgtDb.includes(t.target_database)) return false;
@@ -1431,7 +1599,8 @@ export default function ITChecksView({
       if (s && !t.table_name.toLowerCase().includes(s) && !t.snowflake_table.toLowerCase().includes(s) && !t.source_schema.toLowerCase().includes(s)) return false;
       return true;
     });
-  }, [allTables, db, f, q]);
+  }, [allTables, f, q]);
+  const base = useMemo(() => (db === 'all' ? baseAnySource : baseAnySource.filter((t) => t._src === db)), [baseAnySource, db]);
 
   const visible = useMemo(() => {
     const list = statusKey === 'ALL' ? base : base.filter((t) => tileOf(t.status) === statusKey);
@@ -1455,11 +1624,42 @@ export default function ITChecksView({
     });
   }, [base, statusKey, sort]);
 
-  const pages = Math.max(1, Math.ceil(visible.length / size));
+  // The hero, tiles and source cards answer a source pick at once; the table
+  // map and the table list (hundreds of cells and rows) follow a moment later
+  // in a render React can interrupt, so the top of the page never stalls.
+  const listView = useDeferredValue(visible);
+  const mapDb = useDeferredValue(db);
+  // Once results are in, a link naming what isn't there (a source with no tables
+  // in these runs, a table that's gone, a page past the end) is corrected in
+  // place rather than showing an empty page or a drawer that never opens.
+  // Only against results for the runs the URL names: right after a run change the
+  // old results are still up for a moment and would wrongly prune the link.
+  const runsInUrl = appliedRuns.join('|');
+  useEffect(() => {
+    if (booting || isLoading || reportKey !== runsInUrl) return;
+    let gone = null;
+    write((p) => {
+      // values the page ignored when reading the link (see urlState) go too
+      if (p.has('status') && !TILE_NAME[p.get('status')]) p.delete('status');
+      if (p.has('sort') && !SORT_KEYS.includes(p.get('sort'))) { p.delete('sort'); p.delete('dir'); }
+      if (p.has('size') && !PAGE_SIZES.includes(+p.get('size'))) p.delete('size');
+      if (p.has('tab') && !DRAWER_TABS.includes(p.get('tab'))) p.delete('tab');
+      const d = p.get('db');
+      if (d && !sources.includes(sourceOf(d))) p.delete('db');
+      else if (d && d !== sourceOf(d)) p.set('db', sourceOf(d));
+      const k = p.get('table');
+      if (k && !byKey.has(k)) { gone = k.split('|').pop(); p.delete('table'); p.delete('tab'); }
+      const last = Math.max(1, Math.ceil(visible.length / size));
+      if (+p.get('page') > last) put(p, 'page', last, 1);
+    });
+    if (gone) toast('info', `${gone} isn't in these results`, 'It may be in other runs, or it was renamed.');
+  }, [booting, isLoading, reportKey, runsInUrl, sources, byKey, visible.length, size]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pages = Math.max(1, Math.ceil(listView.length / size));
   const curPage = Math.min(page, pages);
   const start = (curPage - 1) * size;
-  const rows = visible.slice(start, start + size);
-  const visibleKeys = useMemo(() => new Set(visible.map((t) => t._key)), [visible]);
+  const rows = useMemo(() => listView.slice(start, start + size), [listView, start, size]);
+  const visibleKeys = useMemo(() => new Set(listView.map((t) => t._key)), [listView]);
 
   // ── summary ──
   const counts = useMemo(() => {
@@ -1473,16 +1673,16 @@ export default function ITChecksView({
   const health = useMemo(() => {
     const h = {};
     sources.forEach((s) => {
-      const own = base.filter((t) => t._src === s);
+      const own = baseAnySource.filter((t) => t._src === s);
       h[s] = own.length ? own.filter((t) => t.status === 'PASSED').length / own.length : 1;
     });
     return h;
-  }, [base, sources]);
+  }, [baseAnySource, sources]);
   const srcCounts = useMemo(() => {
     const c = {};
-    base.forEach((t) => { c[t._src] = (c[t._src] || 0) + 1; });
+    baseAnySource.forEach((t) => { c[t._src] = (c[t._src] || 0) + 1; });
     return c;
-  }, [base]);
+  }, [baseAnySource]);
   // Tables in the newest run of each database started from this page (Pipeline Studio runs,
   // PIPE_*, are a different job). availableRuns is newest first.
   const lastRunTables = useMemo(() => {
@@ -1578,7 +1778,12 @@ export default function ITChecksView({
   });
 
   // ── reload / runs ──
-  const reload = () => { loadedRuns.current = ''; setAppliedRuns([]); setPendingRuns([]); onLoadRuns(null); };
+  // Back to all runs; the engine page loads them when ?run= goes. Already there: load again.
+  // Same runs again, with a fresh run list (the refresh button, R, Try again).
+  const retry = () => onLoadRuns(appliedRuns.length ? appliedRuns : null, true);
+  // Back to all runs combined, e.g. after a run finishes. The engine page loads
+  // them when ?run= goes; already there, load them again.
+  const showAllRuns = () => { setPendingRuns([]); if (appliedRuns.length) setAppliedRuns([]); else onLoadRuns(null); };
   const applyRuns = () => { setPickerOpen(false); setAppliedRuns(pendingRuns); }; // the runs effect does the load
   const runLabel = (r) => (r?.load_date ? new Date(toTime(r.load_date)).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Run');
   const pickerLabel = !appliedRuns.length ? `All runs combined (${availableRuns.length})`
@@ -1720,7 +1925,7 @@ export default function ITChecksView({
     else if (e.key === 'v') {
       const t = openKey ? byKey.get(openKey) : rows[focus];
       if (t && canRun) revalidate([t]);
-    } else if (e.key === 'r' && !isLoading) reload();
+    } else if (e.key === 'r' && !isLoading) retry();
     else if (e.key === 'ArrowRight' && !openKey) { setPage(Math.min(pages, curPage + 1)); setFocus(-1); }
     else if (e.key === 'ArrowLeft' && !openKey) { setPage(Math.max(1, curPage - 1)); setFocus(-1); }
   };
@@ -1773,6 +1978,18 @@ export default function ITChecksView({
   };
 
   const failingRefreshable = useMemo(() => base.filter((t) => t.status !== 'PASSED' && canRefreshTable(t) === 'active'), [base, canRefreshTable]);
+  // What the re-validate button says. "Nothing failing" only when nothing is; failing
+  // tables that can't be re-validated from here (HAQ, Lift, no connection) say so.
+  const revalidateCta = useMemo(() => {
+    const n = failingRefreshable.length;
+    const blocked = failing - n;
+    if (!failing) return { label: 'Nothing failing' };
+    if (!n) {
+      const why = [...new Set(base.filter((t) => t.status !== 'PASSED').map((t) => refreshBlocked(t, canRefreshTable(t))).filter(Boolean))];
+      return { label: `Re-validate ${fmt(failing)} failing`, tip: why.length === 1 ? why[0] : `These can't be re-validated here: ${why.join('; ')}` };
+    }
+    return { label: `Re-validate ${fmt(n)} failing`, tip: blocked > 0 ? `${fmt(blocked)} other failing table${blocked > 1 ? 's' : ''} can't be re-validated here` : undefined };
+  }, [failing, failingRefreshable, base, canRefreshTable]);
   const selectedTables = useMemo(() => [...selected].map((k) => byKey.get(k)).filter(Boolean), [selected, byKey]);
   const sfDbs = useMemo(() => new Set(base.map((t) => t.target_database)).size, [base]);
   const sfRows = useMemo(() => base.reduce((a, t) => a + t._rt, 0), [base]);
@@ -1792,30 +2009,57 @@ export default function ITChecksView({
   const rowSlot = `${Math.max(2, ...rows.map((t) => compact(Math.max(t._rs, t._rt)).length))}ch`;
   const rowExact = `${2 * Math.max(2, ...rows.map((t) => fmt(Math.max(t._rs, t._rt)).length)) + 3}ch`;
 
+  // While the page scrolls: rows sliding under a still mouse don't fire their
+  // hover effects, and the background drift holds still. Both would repaint
+  // on every scroll frame, which a GPU-less Cloud PC can't keep up with.
+  // A class on the scroller, not state, so scrolling never re-renders.
+  const scrollRef = useRef(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const root = el.parentElement;
+    let t = 0;
+    const onScroll = () => {
+      if (!t) root.classList.add('is-scrolling');
+      clearTimeout(t);
+      t = setTimeout(() => { t = 0; root.classList.remove('is-scrolling'); }, 160);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => { el.removeEventListener('scroll', onScroll); clearTimeout(t); root.classList.remove('is-scrolling'); };
+  }, []);
+
+  // While the drawer, a modal or run history is open (and while it slides away)
+  // the page sits above the header bar, so the scrim covers the bar's buttons too.
+  const overlayOpen = !!(openTable || runModal || hist);
+  const [layerUp, setLayerUp] = useState(false);
+  useEffect(() => {
+    if (overlayOpen) { setLayerUp(true); return undefined; }
+    const t = setTimeout(() => setLayerUp(false), 400);
+    return () => clearTimeout(t);
+  }, [overlayOpen]);
+
   const runFooterDone = run && !runActive;
   const runBad = run ? run.dbs.filter((d) => run.codes[d] !== null && run.codes[d] !== 0).length : 0;
 
   return (
-    <div className={`itc${compactRows ? ' compact' : ''}${selected.size || run ? ' has-float' : ''}`}>
+    <div className={`itc${compactRows ? ' compact' : ''}${selected.size || run ? ' has-float' : ''}${layerUp ? ' layer-up' : ''}`}>
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: SPRITE }} />
       <div className="itc-bg" />
       <HoverTips />
 
-      <div className="scroll">
-        {/* ── header ── */}
-        <header className="topbar">
-          <div className="topbar-inner">
-            <div className="brand">
-              <div className="brand-mark"><Ico n="shield" /></div>
-              <div>
-                <div className="crumbs"><b>Source → Snowflake</b></div>
-                <h1>IT Checks</h1>
-              </div>
-              <span className={`live${busy.size || runActive || isLoading ? ' running' : loadError && !isLoading ? ' bad' : ''}`}>
-                <i /><span>{runActive ? 'Validation running' : isLoading ? 'Loading results' : busy.size ? `Validating ${busy.size} table${busy.size > 1 ? 's' : ''}` : loadError ? "Couldn't load" : 'Up to date'}</span>
-              </span>
-            </div>
-            <div className="spacer" />
+      <div className="scroll" ref={scrollRef}>
+        {/* ── header: lives in the portal's breadcrumb bar, no second bar here ── */}
+        <BreadcrumbSlot at="lead">
+          <div className="itc itc-bar">
+            <span className={`live${busy.size || runActive || isLoading ? ' running' : loadError && !isLoading ? ' bad' : ''}`}>
+              <i /><span>{runActive ? 'Validation running' : isLoading ? 'Loading results' : busy.size ? `Validating ${busy.size} table${busy.size > 1 ? 's' : ''}` : loadError ? "Couldn't load" : 'Up to date'}</span>
+            </span>
+            <span className="bar-sub">Source → Snowflake</span>
+          </div>
+        </BreadcrumbSlot>
+        <BreadcrumbSlot at="end">
+          <div className="itc itc-bar">
+            <HoverTips />
             <div className="actions">
               {availableRuns.length > 0 && (
                 <div className="picker">
@@ -1826,21 +2070,21 @@ export default function ITChecksView({
                     <div className="pop">
                       <div className="pop-head">Validation runs</div>
                       <div className="run-list">
-                        <div className={`run-item${!pendingRuns.length ? ' on' : ''}`} onClick={() => setPendingRuns([])}>
+                        <button type="button" className={`run-item${!pendingRuns.length ? ' on' : ''}`} aria-pressed={!pendingRuns.length} onClick={() => setPendingRuns([])}>
                           <Tick on={!pendingRuns.length} />
-                          <div className="meta"><div className="t">All runs combined</div><div className="s">{availableRuns.length} runs merged · newest result wins</div></div>
-                        </div>
+                          <span className="meta"><span className="t">All runs combined</span><span className="s">{availableRuns.length} runs merged · newest result wins</span></span>
+                        </button>
                         {availableRuns.map((r, i) => {
                           const on = pendingRuns.includes(r.load_date);
                           return (
-                            <div key={r.load_date || i} className={`run-item${on ? ' on' : ''}`}
+                            <button type="button" key={r.load_date || i} className={`run-item${on ? ' on' : ''}`} aria-pressed={on}
                               onClick={() => setPendingRuns((p) => (p.includes(r.load_date) ? p.filter((d) => d !== r.load_date) : [...p, r.load_date]))}>
                               <Tick on={on} />
-                              <div className="meta">
-                                <div className="t">{runLabel(r)}{i === 0 && <em> · latest</em>}</div>
-                                <div className="s">{r.database || 'Run'} · {ago(toTime(r.load_date))}</div>
-                              </div>
-                            </div>
+                              <span className="meta">
+                                <span className="t">{runLabel(r)}{i === 0 && <em> · latest</em>}</span>
+                                <span className="s">{r.database || 'Run'} · {ago(toTime(r.load_date))}</span>
+                              </span>
+                            </button>
                           );
                         })}
                       </div>
@@ -1855,10 +2099,10 @@ export default function ITChecksView({
                   )}
                 </div>
               )}
-              <button type="button" className="btn icon" onClick={reload} disabled={isLoading} data-tip="Reload results (R)" aria-label="Reload results">
+              <button type="button" className="btn icon" onClick={retry} disabled={isLoading} data-tip="Reload results (R)" aria-label="Reload results">
                 <Ico n="refresh" className={isLoading || runsLoading ? 'spin' : ''} />
               </button>
-              <button type="button" className="btn icon" onClick={() => exportCsv(visible)} data-tip="Export current view (CSV)" aria-label="Export CSV">
+              <button type="button" className="btn icon" onClick={() => exportCsv(visible)} disabled={booting} data-tip="Export current view (CSV)" aria-label="Export CSV">
                 <Ico n="download" />
               </button>
               {canSwitch && (
@@ -1869,13 +2113,13 @@ export default function ITChecksView({
               )}
             </div>
           </div>
-        </header>
+        </BreadcrumbSlot>
 
         <main className="page">
           {/* ── hero ── */}
           <section className="stage reveal">
             {/* the summary line spans the whole hero, so it stays on one line when there's room */}
-            {booting ? <div className="eyebrow"><span className="sk" style={{ width: 260 }} /></div> : (
+            {bootFailed ? <div className="eyebrow"><span>No results loaded</span></div> : booting ? <div className="eyebrow"><span className="sk" style={{ width: 260 }} /></div> : (
               <div className="eyebrow">
                 <span>{runsMerged > 1 ? `${runsMerged} runs merged` : 'Single run'}</span>
                 {oldestDate && newestDate && runsMerged > 1 && (<><span className="dotsep" /><span>{shortDate(oldestDate)} → {shortDate(newestDate)}</span></>)}
@@ -1886,23 +2130,31 @@ export default function ITChecksView({
             )}
             {booting ? (
               <div>
-                <h2 className="headline" aria-busy="true">
-                  <span className="sk sk-h" style={{ width: '82%' }} /><br />
-                  <span className="sk sk-h red" style={{ width: '64%' }} />
-                </h2>
-                <p className="lede">
-                  {bootFailed ? <><b>Couldn&apos;t load results.</b> {loadError}</> : <><span className="sk" style={{ width: '90%' }} /><br /><span className="sk" style={{ width: '60%' }} /></>}
-                </p>
-                <div className="spectrum"><div className="spectrum-bar sk-bar" /></div>
+                {bootFailed ? (
+                  <>
+                    <h2 className="headline">Couldn&apos;t load<br /><span className="grad warn">the results.</span></h2>
+                    <p className="lede" role="alert">{loadError}</p>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="headline" aria-busy="true">
+                      <span className="sk sk-h" style={{ width: '82%' }} /><br />
+                      <span className="sk sk-h red" style={{ width: '64%' }} />
+                    </h2>
+                    <p className="lede"><span className="sk" style={{ width: '90%' }} /><br /><span className="sk" style={{ width: '60%' }} /></p>
+                    <div className="spectrum"><div className="spectrum-bar sk-bar" /></div>
+                  </>
+                )}
                 <div className="cta">
-                  {bootFailed && <button type="button" className="btn primary xl" onClick={() => onLoadRuns(appliedRuns.length ? appliedRuns : null)}><Ico n="refresh" />Try again</button>}
+                  {bootFailed && <button type="button" className="btn primary xl" onClick={retry}><Ico n="refresh" />Try again</button>}
+                  {bootFailed && appliedRuns.length > 0 && <button type="button" className="btn xl" onClick={showAllRuns}><Ico n="clock" />Show all runs</button>}
                   {!bootFailed && canRun && <button type="button" className="btn primary xl" onClick={() => setRunModal(true)}><Ico n="play" />Run validation</button>}
                 </div>
               </div>
             ) : (
             <div>
               <h2 className="headline">
-                <CountText n={total} /> tables watched.<br />
+                <CountText n={total} /> table{total === 1 ? '' : 's'} watched.<br />
                 <span className={`grad${pct < 80 ? ' warn' : ''}`}>
                   {!allTables.length ? 'No results yet.' : !total ? 'Nothing in view.' : failing === 0 ? 'All in perfect sync.' : `${fmt(counts.PASSED)} in perfect sync.`}
                 </span>
@@ -1911,7 +2163,7 @@ export default function ITChecksView({
                 {!allTables.length ? 'Run a validation to compare your source tables with Snowflake.'
                   : !total ? 'Loosen a filter to bring tables back into view.'
                   : failing === 0 ? 'Every source table matches Snowflake on rows, columns, nulls, duplicates and distinct counts.'
-                    : <><b>{fmt(failing)} table{failing > 1 ? 's' : ''}</b> need attention: {counts.CRITICAL} critical, {counts.WARNING} with warnings, {counts.ERROR} erroring, {counts.FAULTY} faulty and {counts.MISSING} missing or timed out.</>}
+                    : <><b>{fmt(failing)} table{failing > 1 ? 's' : ''}</b> {failing > 1 ? 'need' : 'needs'} attention: {counts.CRITICAL} critical, {counts.WARNING} with warnings, {counts.ERROR} erroring, {counts.FAULTY} faulty and {counts.MISSING} missing or timed out.</>}
               </p>
               <Spectrum counts={counts} total={total} onPick={pickStatus} />
               <div className="cta">
@@ -1920,9 +2172,9 @@ export default function ITChecksView({
                     <button type="button" className="btn primary xl" onClick={() => (runActive ? setRun((r) => ({ ...r, min: false })) : setRunModal(true))}>
                       {runActive ? <><Ico n="refresh" className="spin" />Running…</> : <><Ico n="play" />Run validation</>}
                     </button>
-                    <button type="button" className="btn xl" disabled={!failingRefreshable.length}
+                    <button type="button" className="btn xl" disabled={!failingRefreshable.length} data-tip={revalidateCta.tip}
                       onClick={() => revalidateMany(failingRefreshable, 'failing tables')}>
-                      <Ico n="refresh" /><span>{failingRefreshable.length ? `Re-validate ${fmt(failingRefreshable.length)} failing` : 'Nothing failing'}</span>
+                      <Ico n="refresh" /><span>{revalidateCta.label}</span>
                     </button>
                   </>
                 )}
@@ -1940,7 +2192,7 @@ export default function ITChecksView({
           <div className="tiles">
             {TILES.map((d, i) => (
               <div key={d.k} style={{ display: 'contents', '--d': `${120 + i * 60}ms` }}>
-                <Tile def={d} n={counts[d.k]} total={total} active={statusKey === d.k} onClick={() => pickStatus(d.k)} loading={booting} />
+                <Tile def={d} n={counts[d.k]} total={total} active={statusKey === d.k} onClick={() => pickStatus(d.k)} loading={booting && !bootFailed} failed={bootFailed} />
               </div>
             ))}
           </div>
@@ -1980,7 +2232,7 @@ export default function ITChecksView({
           {allTables.length > 0 && (
             <section className="card reveal" style={{ '--d': '350ms' }}>
               <div className="map-head">
-                <div><h3>Table map</h3><p>Every table at a glance. Hover to peek, click to open.</p></div>
+                <div><h3>Table map</h3><p>{db === 'all' ? 'Every table at a glance.' : `Showing ${db}.`} Hover to peek, click to open.</p></div>
                 <span className="sp" />
                 <div className="legend">
                   <span><i style={{ background: 'var(--green-light)' }} />Passed</span>
@@ -1991,7 +2243,7 @@ export default function ITChecksView({
                   <span><i style={{ background: 'var(--slate-light)' }} />Not found</span>
                 </div>
               </div>
-              <TableMap groups={groups} visibleKeys={visibleKeys} busy={busy} openKey={openKey} onOpen={setOpenKey} />
+              <TableMap groups={groups} visibleKeys={visibleKeys} busy={busy} openKey={openKey} onOpen={setOpenKey} activeDb={mapDb} onPickDb={setDb} />
             </section>
           )}
 
@@ -2094,12 +2346,11 @@ export default function ITChecksView({
             {bootFailed && (
               <div className="empty">
                 <div className="art bad"><Ico n="alert" /></div>
-                <h3>Couldn&apos;t load results</h3>
-                <p>{loadError}</p>
-                <button type="button" className="btn" onClick={() => onLoadRuns(appliedRuns.length ? appliedRuns : null)}><Ico n="refresh" />Try again</button>
+                <h3>No results to show</h3>
+                <p>They&apos;ll appear here once they load. See the message at the top of the page.</p>
               </div>
             )}
-            {!isLoading && !booting && !visible.length && (
+            {!isLoading && !booting && !listView.length && (
               <div className="empty">
                 <div className="art"><Ico n="search" /></div>
                 <h3>{q ? `Nothing matches “${q}”` : 'No tables in this view'}</h3>
@@ -2109,10 +2360,10 @@ export default function ITChecksView({
             )}
 
             <div className="table-foot">
-              <div>{visible.length > 0 && <>Showing <b>{fmt(start + 1)}–{fmt(Math.min(start + size, visible.length))}</b> of <b>{fmt(visible.length)}</b> tables</>}</div>
+              <div>{listView.length > 0 && <>Showing <b>{fmt(start + 1)}–{fmt(Math.min(start + size, listView.length))}</b> of <b>{fmt(listView.length)}</b> table{listView.length === 1 ? '' : 's'}</>}</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <select className="pgsize" value={size} onChange={(e) => { setSize(+e.target.value); setPage(1); }} aria-label="Rows per page">
-                  {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                  {PAGE_SIZES.map((n) => <option key={n} value={n}>{n} / page</option>)}
                 </select>
                 <div className="pager">
                   <button type="button" disabled={curPage === 1} onClick={() => { setPage(curPage - 1); setFocus(-1); }} aria-label="Previous page"><Ico n="left" /></button>
@@ -2287,7 +2538,7 @@ export default function ITChecksView({
               {runFooterDone ? (
                 <>
                   <button type="button" className="btn sm" onClick={() => setRun(null)}>Dismiss</button>
-                  <button type="button" className="btn sm primary" onClick={() => { setRun(null); reload(); }}><Ico n="refresh" />Load new results</button>
+                  <button type="button" className="btn sm primary" onClick={() => { setRun(null); showAllRuns(); }}><Ico n="refresh" />Load new results</button>
                 </>
               ) : (
                 <>
@@ -2367,7 +2618,7 @@ const Row = React.memo(function Row({ t, i, sel, focused, flash, isBusy, refresh
         <div className={`row-acts${isBusy ? ' busy' : ''}`}>
           {refresh !== 'hidden' && (
             <button type="button" className="iconbtn go" disabled={isBusy || refresh !== 'active'} onClick={() => onRevalidate([t])}
-              data-tip={refresh === 'no-connection' ? `No ${t._engine} connection` : isBusy ? 'Validating…' : 'Re-validate (V)'} aria-label="Re-validate">
+              data-tip={refreshBlocked(t, refresh) || (isBusy ? 'Validating…' : 'Re-validate (V)')} aria-label="Re-validate">
               <Ico n="refresh" className={isBusy ? 'spin' : ''} />
             </button>
           )}
@@ -2382,56 +2633,131 @@ const Row = React.memo(function Row({ t, i, sel, focused, flash, isBusy, refresh
 
 // Map + its hover tooltip live in their own component so hovering cells
 // doesn't re-render the whole page.
-const TableMap = React.memo(function TableMap({ groups, visibleKeys, busy, openKey, onOpen }) {
+// With one source picked, the other sources fold into a single row of chips
+// (name, health bar, pass rate). A chip switches the source; "Show" opens the
+// rest of the map underneath, greyed out. Open/closed is kept for the session.
+const OTHERS_KEY = 'itc.map.othersOpen';
+const readOthersOpen = () => { try { return sessionStorage.getItem(OTHERS_KEY) === '1'; } catch { return false; } };
+const writeOthersOpen = (v) => { try { sessionStorage.setItem(OTHERS_KEY, v ? '1' : '0'); } catch { /* storage off */ } };
+
+const bandsOf = (list) => {
+  const bands = {};
+  list.forEach((t) => { (bands[t.status] ||= []).push(t); });
+  const order = Object.keys(bands).sort((a, b) => (SEVERITY[a] ?? 9) - (SEVERITY[b] ?? 9));
+  const ok = bands.PASSED?.length || 0;
+  const pct = list.length ? Math.round((ok / list.length) * 100) : 0;
+  return { bands, order, ok, pct, tone: pct === 100 ? 'ok' : pct >= 85 ? 'mid' : 'bad' };
+};
+
+const HealthBar = ({ list, bands, order }) => (
+  <span className="mg-bar">
+    {order.map((st) => <i key={st} style={{ width: `${(bands[st].length / list.length) * 100}%`, background: CELL[st] || 'var(--line-2)' }} />)}
+  </span>
+);
+
+const TableMap = React.memo(function TableMap({ groups, visibleKeys, busy, openKey, onOpen, activeDb = 'all', onPickDb }) {
   const [tip, setTip] = useState(null);
   const tipRef = useRef(null);
   useFloating(tipRef, tip?.rect, 10);
   const showTip = (e, t) => setTip({ t, rect: e.currentTarget.getBoundingClientRect() });
+  const showSrcTip = (e, s) => setTip({ s, rect: e.currentTarget.getBoundingClientRect() });
   useEffect(() => {
     if (!tip) return undefined;
     const hide = () => setTip(null);
     window.addEventListener('scroll', hide, true);
     return () => window.removeEventListener('scroll', hide, true);
   }, [tip]);
+  const [othersOpen, setOthersOpen] = useState(readOthersOpen);
+  // The cells pop in once, when the map first shows. After that a source
+  // switch or Show/Hide must not replay it: 500+ cells animating for over a
+  // second is what made the page feel stuck after picking a source.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(true), 2000);
+    return () => clearTimeout(t);
+  }, []);
+  const toggleOthers = () => setOthersOpen((o) => { writeOthersOpen(!o); return !o; });
+
+  const [mine, rest] = useMemo(() => {
+    const own = ([name]) => name.startsWith(`${activeDb} · `);
+    if (activeDb === 'all' || !groups.some(own)) return [groups, []];
+    return [groups.filter(own), groups.filter((g) => !own(g))];
+  }, [groups, activeDb]);
+  // one chip per other source, all its schemas together
+  const restSources = useMemo(() => {
+    const by = new Map();
+    rest.forEach(([name, list]) => {
+      const src = name.split(' · ')[0];
+      by.set(src, [...(by.get(src) || []), ...list]);
+    });
+    return [...by.entries()].map(([src, list]) => ({ src, list, engine: list[0]?._engine, ...bandsOf(list) }));
+  }, [rest]);
+
   let n = 0;
+  const groupCard = ([name, list], dimmed) => {
+    const { bands, order, ok, pct, tone } = bandsOf(list);
+    const [src, schema] = name.split(' · ');
+    return (
+      <div className={`mg${list.length > 48 ? ' wide' : ''}${dimmed ? ' mg-other' : ''}`} key={name}>
+        <div className="mg-head">
+          <span className="mg-src">{src}</span>
+          <b className="mg-name" title={schema}>{schema}</b>
+          <HealthBar list={list} bands={bands} order={order} />
+          <span className="sp" />
+          <span className="mg-count">{fmt(ok)} / {fmt(list.length)} passed</span>
+          <span className={`mg-pct ${tone}`}>{pct}%</span>
+        </div>
+        <div className="cells">
+          {list.map((t) => ( // report order, unsorted, so it reads like a heat map
+            <button type="button" key={t._key} aria-label={`${t.table_name}: ${LABEL[t.status] || t.status}`}
+              className={`cell${visibleKeys.has(t._key) ? '' : ' dim'}${busy.has(t._key) ? ' busy' : ''}${openKey === t._key ? ' hot' : ''}`}
+              style={{ '--cc': CELL[t.status] || 'var(--line-2)', animationDelay: `${Math.min(1400, 400 + (n++) * 4)}ms` }}
+              onClick={() => onOpen(t._key)}
+              onMouseEnter={(e) => showTip(e, t)} onMouseLeave={() => setTip(null)} />
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
-      <div className="map">
-        {groups.map(([name, list]) => {
-          // status counts for the header bar
-          const bands = {};
-          list.forEach((t) => { (bands[t.status] ||= []).push(t); });
-          const order = Object.keys(bands).sort((a, b) => (SEVERITY[a] ?? 9) - (SEVERITY[b] ?? 9));
-          const ok = bands.PASSED?.length || 0;
-          const pct = Math.round((ok / list.length) * 100);
-          const tone = pct === 100 ? 'ok' : pct >= 85 ? 'mid' : 'bad';
-          const [src, schema] = name.split(' · ');
-          return (
-            <div className={`mg${list.length > 48 ? ' wide' : ''}`} key={name}>
-              <div className="mg-head">
-                <span className="mg-src">{src}</span>
-                <b className="mg-name" title={schema}>{schema}</b>
-                <span className="mg-bar">
-                  {order.map((st) => <i key={st} style={{ width: `${(bands[st].length / list.length) * 100}%`, background: CELL[st] || 'var(--line-2)' }} />)}
-                </span>
-                <span className="sp" />
-                <span className="mg-count">{fmt(ok)} / {fmt(list.length)} passed</span>
-                <span className={`mg-pct ${tone}`}>{pct}%</span>
-              </div>
-              <div className="cells">
-                {list.map((t) => ( // report order, unsorted, so it reads like a heat map
-                  <button type="button" key={t._key} aria-label={`${t.table_name}: ${LABEL[t.status] || t.status}`}
-                    className={`cell${visibleKeys.has(t._key) ? '' : ' dim'}${busy.has(t._key) ? ' busy' : ''}${openKey === t._key ? ' hot' : ''}`}
-                    style={{ '--cc': CELL[t.status] || 'var(--line-2)', animationDelay: `${Math.min(1400, 400 + (n++) * 4)}ms` }}
-                    onClick={() => onOpen(t._key)}
-                    onMouseEnter={(e) => showTip(e, t)} onMouseLeave={() => setTip(null)} />
-                ))}
-              </div>
+      <div className={`map${settled ? ' settled' : ''}`}>
+        {mine.map((g) => groupCard(g, false))}
+        {restSources.length > 0 && (
+          <div className="map-others">
+            <span className="mo-lbl">{restSources.length} other source{restSources.length > 1 ? 's' : ''}</span>
+            <div className="mo-chips">
+              {restSources.map((r) => (
+                <button type="button" key={r.src} className="mo-chip" onClick={() => onPickDb?.(r.src)}
+                  aria-label={`Show only ${r.src}: ${r.ok} of ${r.list.length} passed`}
+                  onMouseEnter={(e) => showSrcTip(e, r)} onMouseLeave={() => setTip(null)}
+                  onFocus={(e) => showSrcTip(e, r)} onBlur={() => setTip(null)}>
+                  <b>{r.src}</b>
+                  <HealthBar list={r.list} bands={r.bands} order={r.order} />
+                  <span className={`mg-pct ${r.tone}`}>{r.pct}%</span>
+                </button>
+              ))}
             </div>
-          );
-        })}
+            <button type="button" className="btn sm mo-toggle" onClick={toggleOthers} aria-expanded={othersOpen}>
+              {othersOpen ? 'Hide' : 'Show'}<Ico n="down" />
+            </button>
+          </div>
+        )}
+        {/* kept mounted while folded, so switching sources doesn't rebuild hundreds of cells */}
+        <div style={{ display: othersOpen ? 'contents' : 'none' }}>{rest.map((g) => groupCard(g, true))}</div>
       </div>
-      {tip && (
+      {tip?.s && (
+        <div className="tip" ref={tipRef}>
+          <b>{tip.s.src}</b>
+          <div className="r"><span>{tip.s.engine}</span><span>{fmt(tip.s.list.length)} table{tip.s.list.length === 1 ? '' : 's'}</span></div>
+          {tip.s.order.map((st) => (
+            <div className="r" key={st}><span><i className="tip-dot" style={{ background: CELL[st] || 'var(--line-2)' }} />{LABEL[st] || st}</span><span>{fmt(tip.s.bands[st].length)}</span></div>
+          ))}
+          <div className="r tip-hint"><span>Click to show only {tip.s.src}</span></div>
+        </div>
+      )}
+      {tip?.t && (
         <div className="tip" ref={tipRef}>
           <b>{tip.t.table_name}</b>
           <Status s={busy.has(tip.t._key) ? 'RUNNING' : tip.t.status} />

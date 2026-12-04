@@ -194,7 +194,7 @@ function renderColName(col) {
 // fetched from the backend and null until it resolves; the raw id stands in.
 function Breadcrumb({ apiId, apiName, alias }) {
   const steps = useMemo(() => [
-    { label: 'SmartHub', to: '/dashboard', home: true },
+    { label: 'GRA-SmartHub', to: '/dashboard', home: true },
     { label: 'Data API Export', to: '/data-api' },
     { label: apiName || apiId, to: `/data-api?api=${encodeURIComponent(apiId)}` },
     { label: alias },

@@ -15,7 +15,8 @@ import analysisIcon from "/icons/JJ_Icon_Analysis_RGB.svg";
 import recordsIcon from "/icons/JJ_Icon_Records_Information_RGB.svg";
 import shieldCheckIcon from "/icons/JJ_Icon_Safety.svg";
 import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
-import { apiFetch } from '../utils/apiClient';
+import { apiFetch, apiJson } from '../utils/apiClient';
+import { BreadcrumbSlot } from '../components/Breadcrumbs';
 
 // Each suite is its own download, fetched the first time it's needed (or ahead of
 // time from the picker), so opening one suite doesn't pay for the other four.
@@ -242,8 +243,30 @@ const ENGINE_STATUS = {
   offline:  { label: 'Engine offline',   color: '#eb1700', pulse: false },
 };
 
+const EngineBadge = ({ status }) => (
+  <div className="inline-flex items-center" style={{ gap: 8, padding: '7px 14px', borderRadius: 999, background: '#f7f5f2', border: '1px solid #e8e6e3' }}>
+    <span className="relative block flex-none rounded-full" style={{ width: 7, height: 7, background: status.color }}>
+      {status.pulse && (
+        <span className="absolute inset-0 block rounded-full" style={{ background: status.color, animation: 'dqe-pulse 2.6s ease-out infinite' }} />
+      )}
+    </span>
+    <span role="status" aria-live="polite" className="font-johnson-text font-bold uppercase whitespace-nowrap" style={{ fontSize: '10.5px', letterSpacing: '.08em', color: '#6e6259' }}>
+      {status.label}
+    </span>
+  </div>
+);
+
 // The picker scrolls instead of shrinking below lg width or on short windows.
 const COMPACT = `${NARROW}, (max-height: 559.98px)`;
+
+// What the IT Checks page says when its results can't be loaded.
+function reportErrorText(err) {
+  if (err?.status === 404) return "The selected runs aren't saved anymore.";
+  if (err?.status === 401 || err?.status === 403) return "You don't have access to IT Checks results.";
+  // fetch rejects with a TypeError when the server can't be reached at all
+  if (err instanceof TypeError) return "Can't reach the server. Check your connection, then try again.";
+  return err?.detail || err?.message || "Couldn't load results. Try again in a moment.";
+}
 
 const VALID_CHECKS = ['IT_Checks', 'Data_Validation', 'Business_defined_checks', 'IND_CTA_DQ', 'Safety_DQ'];
 
@@ -423,6 +446,7 @@ function DataQualityEngine() {
   const engineStatus = ENGINE_STATUS[useEngineHealth(!activeCheck)];
   const runsKey = searchParams.getAll('run').join('|');
   const [reportData, setReportData] = useState(null);
+  const [reportKey, setReportKey] = useState(null); // the runs reportData is for ('' = all)
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [availableRuns, setAvailableRuns] = useState([]);
@@ -430,7 +454,6 @@ function DataQualityEngine() {
   const [newestDate, setNewestDate]   = useState(null);
   const [oldestDate, setOldestDate]   = useState(null);
   const [runsLoading, setRunsLoading] = useState(false);
-  const [oracleConnections, setOracleConnections] = useState({ configured: [], has_default: true });
 
   // Stops async callbacks writing state after the page is gone.
   const isMountedRef = useRef(true);
@@ -453,22 +476,6 @@ function DataQualityEngine() {
   const suitesKey = availableCheckTypes.join(',');
 
 
-  // ── Which Oracle connections are configured (decides the re-validate buttons) ──
-  // Only IT Checks needs it, so it's fetched once, the first time IT Checks opens.
-  const oracleFetched = useRef(false);
-  useEffect(() => {
-    if (activeCheck !== 'IT_Checks' || oracleFetched.current || !canViewIT) return undefined;
-    oracleFetched.current = true;
-    let alive = true, settled = false;
-    apiFetch(`/dq/oracle_connections`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => { settled = !!data; if (alive && data) setOracleConnections(data); })
-      .catch(() => {})
-      .finally(() => { if (!settled) oracleFetched.current = false; }); // failed: try again next time
-    // Left before it answered: fetch again next time instead of keeping nothing.
-    return () => { alive = false; if (!settled) oracleFetched.current = false; };
-  }, [activeCheck, canViewIT]);
-
   // On the picker, download the suites in the background so opening one is instant.
   useEffect(() => {
     if (activeCheck) return undefined;
@@ -489,65 +496,61 @@ function DataQualityEngine() {
   const availableRunsRef = useRef(availableRuns);
   availableRunsRef.current = availableRuns;
 
-  // A table can be refreshed only if its source Oracle connection is configured.
-  const canRefreshTable = useCallback((table) => {
-    if (!hasPermission('runITChecks')) return 'hidden';
-    // Re-validate only speaks Oracle; MariaDB sources (HAQ) would hit the Oracle default and fail.
-    if (/^haq/i.test(table.source_db || '')) return 'no-connection';
-    // same for SQL Server (LIFT): validate those again from Pipeline Studio
-    if ((table._source_type || table.source_type) === 'SQL Server' || /lift/i.test(table.source_db || '')) return 'no-connection';
-    if (oracleConnections.configured.length === 0 && !oracleConnections.has_default) return 'no-connection';
-    if (oracleConnections.has_default) return 'active';
-    const key = (table.source_db || table.target_database || '').toUpperCase();
-    const connected = !!key && oracleConnections.configured.some(k => key.includes(k.toUpperCase()));
-    return connected ? 'active' : 'no-connection';
-  }, [hasPermission, oracleConnections]);
-
   // Opening a suite or going back to the picker is just a URL change (a new history entry).
   const openCheckType = useCallback((t) => setSearchParams({ check: t }), [setSearchParams]);
   const resetState = useCallback(() => setSearchParams({}), [setSearchParams]);
 
+  // Which runs the report on screen belongs to (null = none). A failed load for
+  // other runs must not leave this one up under a URL that names different runs.
+  const shownKeyRef = useRef(null);
+
   // Loads IT Checks results. loadDates: null = all runs, string[] = those runs.
+  // refreshRuns: fetch the run list too even when picked runs are loading.
   const loadReport = useCallback(async (loadDates = null, refreshRuns = false) => {
     const dates = Array.isArray(loadDates) ? loadDates : loadDates ? [loadDates] : [];
-    loadedKeyRef.current = dates.join('|');
+    const key = dates.join('|');
+    loadedKeyRef.current = key;
     const seq = ++loadSeq.current;
     const stale = () => seq !== loadSeq.current || !isMountedRef.current;
     setIsLoading(true); setLoadError('');
     // The run list and the report don't depend on each other, so fetch both at once.
-    // The run list is best-effort: if it fails the report still shows.
+    // The run list is best-effort: if it fails the report still shows, without the picker.
     if (!dates.length || refreshRuns || !availableRunsRef.current.length) {
       setRunsLoading(true);
-      apiFetch(`/dq/validation_report_dates`)
-        .then(r => (r.ok ? r.json() : null))
-        .then(d => { if (d && !stale()) setAvailableRuns(d.runs || []); })
-        .catch(err => { if (!stale()) console.error(err); })
+      apiJson('/dq/validation_report_dates')
+        .then((d) => { if (!stale()) setAvailableRuns(Array.isArray(d?.runs) ? d.runs : []); })
+        .catch((err) => { if (!stale()) console.error('IT Checks run list:', err); })
         .finally(() => { if (!stale()) setRunsLoading(false); });
     }
+    const query = dates.length === 1 ? `?load_date=${encodeURIComponent(dates[0])}`
+      : dates.length > 1 ? `?load_dates=${encodeURIComponent(dates.join(','))}` : '';
     try {
-      let url = `/dq/validation_report`;
-      if (dates.length === 1) url += `?load_date=${encodeURIComponent(dates[0])}`;
-      else if (dates.length > 1) url += `?load_dates=${encodeURIComponent(dates.join(','))}`;
-
-      const res = await apiFetch(url);
-      // 404 = no runs saved yet (fresh install / all runs trimmed): show the empty page, not an error
-      const data = res.status === 404 && !dates.length ? { report_data: { pipeline_results: [] }, runs_merged: 0 } : null;
-      if (!data && !res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || res.statusText || `HTTP ${res.status}`);
+      let payload;
+      try {
+        payload = await apiJson(`/dq/validation_report${query}`);
+      } catch (err) {
+        // 404 for all runs = nothing saved yet (fresh install, every run trimmed): an empty page, not an error
+        if (err?.status === 404 && !dates.length) payload = { report_data: { pipeline_results: [] }, runs_merged: 0 };
+        else throw err;
       }
-      const payload = data || await res.json();
       if (stale()) return;
-      if (!payload.report_data) throw new Error('Invalid data format from server');
-
+      if (!Array.isArray(payload?.report_data?.pipeline_results)) throw new Error('The server sent results this page can\'t read.');
+      shownKeyRef.current = key;
+      setReportKey(key);
       setReportData(payload.report_data);
       setRunsMerged(payload.runs_merged ?? 1);
       setNewestDate(payload.newest_date || null);
       setOldestDate(payload.oldest_date || null);
     } catch (err) {
-      if (stale()) return;
-      console.error(err);
-      setLoadError(`Failed to load data: ${err.message}`);
+      if (stale() || err?.redirecting) return; // signing in again: the page reloads anyway
+      console.error('IT Checks report:', err);
+      setLoadError(reportErrorText(err));
+      // Results for other runs would be mislabelled by the URL and run picker: drop them.
+      if (shownKeyRef.current !== key) {
+        shownKeyRef.current = null;
+        setReportKey(null);
+        setReportData(null);
+      }
     } finally { if (!stale()) setIsLoading(false); }
   }, []);
 
@@ -564,6 +567,8 @@ function DataQualityEngine() {
     if (loadedKeyRef.current === null) return;
     loadSeq.current++;
     loadedKeyRef.current = null;
+    shownKeyRef.current = null;
+    setReportKey(null);
     setReportData(null);
     setAvailableRuns([]);
     setRunsMerged(null);
@@ -577,9 +582,9 @@ function DataQualityEngine() {
   // Re-validate one table and patch it into reportData. Returns the new
   // validation_result; throws on failure so the caller can report it.
   const handleRevalidateTable = useCallback(async (table) => {
-    const res = await apiFetch(`/dq/validate_single_table`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const data = await apiJson('/dq/validate_single_table', {
+      method: 'POST',
+      body: {
         pipeline_name:   table.pipeline_name,
         table_name:      table.table_name,
         source_schema:   table.source_schema,
@@ -587,11 +592,9 @@ function DataQualityEngine() {
         target_schema:   table.target_schema,
         snowflake_table: table.snowflake_table,
         source_db:       table.source_db || '',
-      })
+      },
     });
-    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.detail || 'Validation failed'); }
-    const data = await res.json();
-    if (!data.success || !data.validation_result) throw new Error(data.message || data.detail || 'Validation failed');
+    if (!data?.success || !data.validation_result) throw new Error(data?.message || data?.detail || 'Validation failed');
     if (isMountedRef.current) {
       setReportData(prev => {
         if (!prev?.pipeline_results) return prev;
@@ -675,6 +678,8 @@ function DataQualityEngine() {
         // page grows and <main> scrolls, instead of shrinking to undo the zoom.
         style={{ height: zoom > 1 ? `${zoom * 100}%` : '100%', fontFamily: "'JohnsonText', Arial, sans-serif" }}
       >
+        {/* Engine status at the right edge of the breadcrumb bar. Wide screens only, as before */}
+        {!narrow && <BreadcrumbSlot><EngineBadge status={engineStatus} /></BreadcrumbSlot>}
 
         {/* ═══ LEFT PANEL ═══ */}
         <div className="hidden lg:flex relative overflow-hidden flex-col" style={{ flex: '0 0 58%' }}>
@@ -750,27 +755,13 @@ function DataQualityEngine() {
           {/* ── Content layer ── */}
           <div className="relative flex flex-col h-full" style={{ zIndex: 2, padding: 'clamp(18px,4vh,36px) 52px' }}>
 
-            {/* Engine status */}
-            <div className="flex items-center justify-between flex-wrap" style={{ gap: 16 }}>
-              <div className="inline-flex items-center" style={{ gap: 8, padding: '7px 14px', borderRadius: 999, background: 'rgba(255,255,255,.68)', border: '1px solid #e8e6e3', backdropFilter: 'blur(10px)' }}>
-                <span className="relative block flex-none rounded-full" style={{ width: 7, height: 7, background: engineStatus.color }}>
-                  {engineStatus.pulse && (
-                    <span className="absolute inset-0 block rounded-full" style={{ background: engineStatus.color, animation: 'dqe-pulse 2.6s ease-out infinite' }} />
-                  )}
-                </span>
-                <span role="status" aria-live="polite" className="font-johnson-text font-bold uppercase" style={{ fontSize: '10.5px', letterSpacing: '.08em', color: '#6e6259' }}>
-                  {engineStatus.label}
-                </span>
-              </div>
-            </div>
-
-            {/* SmartHub logo — fixed 14px under the status badge */}
+            {/* SmartHub logo */}
             <img
               src="/sh_logo.png"
               alt="GRA SmartHub"
               className="select-none"
               draggable={false}
-              style={{ width: 'clamp(160px, 15vw, 220px)', height: 'auto', maxHeight: '9vh', objectFit: 'contain', marginTop: 14, alignSelf: 'flex-start' }}
+              style={{ width: 'clamp(160px, 15vw, 220px)', height: 'auto', maxHeight: '9vh', objectFit: 'contain', alignSelf: 'flex-start' }}
             />
 
             {/* Hero typography — stacked from the top so gaps stay fixed; the
@@ -936,6 +927,7 @@ function DataQualityEngine() {
   return suite(
     <ITChecksView
       reportData={reportData}
+      reportKey={reportKey}
       availableRuns={availableRuns}
       runsMerged={runsMerged}
       newestDate={newestDate}
@@ -945,7 +937,6 @@ function DataQualityEngine() {
       loadError={loadError}
       onLoadRuns={loadReport}
       onRevalidateTable={handleRevalidateTable}
-      canRefreshTable={canRefreshTable}
       canRun={hasPermission('runITChecks')}
       canSwitch={canSwitch}
       onSwitch={resetState}

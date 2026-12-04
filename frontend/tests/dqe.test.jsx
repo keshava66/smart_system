@@ -16,6 +16,7 @@ vi.mock('../src/context/RBACContext', () => ({
 }));
 vi.mock('../src/utils/apiClient', () => ({
   apiFetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) }),
+  apiJson: () => Promise.resolve({}),
 }));
 // The suites themselves are tested elsewhere; here only what the engine hands them matters.
 const stub = (name) => ({ default: ({ onBack }) => <div data-suite={name} data-back={onBack ? 'yes' : 'no'} onClick={onBack} /> });

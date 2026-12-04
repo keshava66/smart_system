@@ -20,6 +20,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Depends
 from auth import require_permission, bdc_datasets, dataset_sql, sql_literal, dataset_key
 import db
 from consolidated_report import _rule_table_name
+from sf_pool import internal_error_message as _internal_error_message, snowflake_unavailable
 
 # ─── Router ───────────────────────────────────────────────────────────────────
 admin_router = APIRouter(prefix="/api/admin", tags=["Admin"])
@@ -1593,15 +1594,15 @@ logger = logging.getLogger(__name__)
 
 
 def internal_error_message(what: str, exc: Exception) -> str:
-    """Logs the full failure with its stack under a short reference and returns
-    what the browser may see: the reference, not driver text (SQL, hosts, object names)."""
-    ref = uuid.uuid4().hex[:8]
-    logger.error(f"{what} [ref {ref}]: {type(exc).__name__}: {exc}", exc_info=exc)
-    return f"{what}. Try again; if it keeps failing, quote reference {ref}."
+    return _internal_error_message(what, exc, logger)
 
 
 def internal_error(what: str, exc: Exception, status: int = 500) -> HTTPException:
-    return HTTPException(status_code=status, detail=internal_error_message(what, exc))
+    if isinstance(exc, HTTPException):
+        return exc  # already an answer for the browser (e.g. Snowflake unavailable)
+    # a Snowflake outage is a 503: the browser may retry, and it isn't our bug
+    return HTTPException(status_code=503 if snowflake_unavailable(exc) else status,
+                         detail=internal_error_message(what, exc))
 
 
 TREND_POINTS = 12

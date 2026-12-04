@@ -140,8 +140,12 @@ system_logs.install(app)
 # Snowflake's core announces HTTPS_PROXY use as a warning on every connect,
 # and its INFO is per-query chatter.
 logging.getLogger("snowflake.connector").setLevel(logging.WARNING)
+# Driver housekeeping nobody can act on: its usage statistics to Snowflake not
+# getting through, and a logout for a session Snowflake had already ended.
+_SF_DRIVER_NOISE = ("Proxy configuration: using environment variable", "Failed to export telemetry",
+                    "Logout failed after retries exhausted, suppressed error=Master token can never be renewed")
 for _handler in logging.getLogger().handlers:
-    _handler.addFilter(lambda r: not r.getMessage().startswith("Proxy configuration: using environment variable"))
+    _handler.addFilter(lambda r: not r.getMessage().startswith(_SF_DRIVER_NOISE))
 
 
 # The portal's own PostgreSQL database (smarthub_core). A database that can't
@@ -393,6 +397,9 @@ def get_bdc_snowflake_connection(config: Dict[str, str]) -> snowflake.connector.
     return conn
 
 
+from sf_pool import SNOWFLAKE_UNAVAILABLE, snowflake_unavailable  # noqa: E402
+
+
 class BDCConnectionManager:
     """Manages Snowflake connections for Business Defined Checks with auto-refresh"""
 
@@ -404,6 +411,11 @@ class BDCConnectionManager:
         self.available = False
         # Refresh connections after 2 hours (tokens expire after ~4 hours)
         self.CONNECTION_TTL = 2 * 60 * 60  # 2 hours in seconds
+        # Unused this long, the connection is closed while its session is still alive.
+        # Closed hours later instead, Snowflake has already ended the session and the
+        # driver logs "Master token expired" and a failed logout.
+        self.IDLE_CLOSE = 30 * 60
+        self.last_used = time.time()
 
         if not config_manager.available:
             logger.warning("⚠️ BDC Connection Manager not initialized - config not available")
@@ -415,6 +427,24 @@ class BDCConnectionManager:
         # Validate config and create initial connection
         self._initialize_connections()
         self.available = True
+        threading.Thread(target=self._close_when_idle, name="bdc-idle-close", daemon=True).start()
+
+    def _close_when_idle(self):
+        while True:
+            time.sleep(60)
+            try:
+                with self.connection_locks["DEFAULT"]:
+                    client = self.connections.get("DEFAULT")
+                    if client is None or time.time() - self.last_used < self.IDLE_CLOSE:
+                        continue
+                    self.connections["DEFAULT"] = None
+                try:
+                    client.close()
+                    logger.info("Closed idle BDC connection")
+                except Exception as e:
+                    logger.debug(f"Closing idle BDC connection: {e}")
+            except Exception:  # never let this thread die
+                logger.exception("BDC idle-close check failed")
 
     def _initialize_connections(self):
         """Initialize the Snowflake connection"""
@@ -455,6 +485,10 @@ class BDCConnectionManager:
                 logger.warning("BDC connection validation failed")
                 return self._create_new_connection()
             except Exception as e:
+                if snowflake_unavailable(e):
+                    # Snowflake is down, not this session: a new login would only add
+                    # sessions. Keep it and say so; the next request tries again.
+                    raise HTTPException(status_code=503, detail=SNOWFLAKE_UNAVAILABLE)
                 error_str = str(e)
                 if "token has expired" in error_str.lower() or "authentication" in error_str.lower():
                     logger.warning("BDC connection token expired, refreshing...")
@@ -491,6 +525,7 @@ class BDCConnectionManager:
                 detail="Business Defined Checks service not available - configuration missing"
             )
 
+        self.last_used = time.time()
         if not self._validate_and_refresh_connection():
             raise HTTPException(
                 status_code=503,
@@ -1313,8 +1348,21 @@ def get_validation_report_tables(auth: dict = Depends(require_permission("viewIT
             "schema": sf_config['schema'],
             "account": sf_config['account']
         }]}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except KeyError as e:
+        logger.error(f"IT Checks: snowflake config is missing {e}")
+        raise HTTPException(status_code=500, detail="IT Checks isn't configured on this server.")
+
+
+# What the IT Checks page shows when Snowflake can't be read. 503: worth retrying.
+_IT_REPORT_UNAVAILABLE = "Couldn't read IT Checks results from Snowflake. Try again in a moment."
+
+
+def _log_it_report_failure(what: str, e: Exception):
+    # a Snowflake outage is one line; anything else keeps its stack
+    if snowflake_unavailable(e):
+        logger.warning(f"IT Checks: {what}: Snowflake unavailable: {(str(e).splitlines() or [''])[0][:300]}")
+    else:
+        logger.exception(f"IT Checks: {what} failed")
 
 
 @app.get("/dq/validation_report_dates")
@@ -1350,10 +1398,10 @@ def get_validation_report_dates(auth: dict = Depends(require_permission("viewITC
         return _fast_json({"runs": runs, "total": len(runs)})
     except HTTPException:
         raise
-    except snowflake.connector.errors.ProgrammingError as e:
-        raise HTTPException(status_code=500, detail=f"Snowflake query error: {e}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # The driver's message can carry SQL and object names: log it, don't send it.
+        _log_it_report_failure("reading the run list", e)
+        raise HTTPException(status_code=503, detail=_IT_REPORT_UNAVAILABLE)
 
 
 @app.get("/dq/validation_report")
@@ -1413,10 +1461,8 @@ def get_validation_report(
                 ORDER BY load_date DESC
             """)
         if not rows:
-            if len(date_list) == 1:
-                raise HTTPException(status_code=404, detail=f"No report found for load_date={load_date}")
-            raise HTTPException(status_code=404, detail="No reports found for the selected runs" if date_list
-                                else "No reports found")
+            raise HTTPException(status_code=404, detail="The selected runs aren't saved anymore." if date_list
+                                else "No validation runs have been saved yet.")
         if len(date_list) == 1:
             rows = rows[:1]
 
@@ -1438,10 +1484,9 @@ def get_validation_report(
         return Response(content=body, media_type="application/json")
     except HTTPException:
         raise  # keep 404 "no reports" as a 404, not a 500
-    except snowflake.connector.errors.ProgrammingError as e:
-        raise HTTPException(status_code=500, detail=f"Snowflake query error: {e}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        _log_it_report_failure("reading the validation report", e)
+        raise HTTPException(status_code=503, detail=_IT_REPORT_UNAVAILABLE)
 
 
 from collections import OrderedDict as _OrderedDict
@@ -2217,7 +2262,11 @@ def validate_single_table(  # sync on purpose: FastAPI runs it in a worker threa
 
     logger.info(f"Re-validating {source_schema}.{table_name} (source_db={db_key}, dsn={oracle_config.get('dsn')}, "
                 f"transformations={'yes' if transformations else 'no'})")
-    pool, oracle_conn = create_oracle_connection(oracle_config)
+    try:
+        pool, oracle_conn = create_oracle_connection(oracle_config)
+    except Exception:
+        logger.exception(f"Re-validate: couldn't connect to the source database for {db_key}")
+        raise HTTPException(status_code=502, detail=f"Couldn't connect to the source database ({db_key or 'default'}).")
     result = None
     try:
         with it_report_pool.connection() as snowflake_conn:
@@ -2232,8 +2281,11 @@ def validate_single_table(  # sync on purpose: FastAPI runs it in a worker threa
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error in validate_single_table: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"Re-validate of {source_schema}.{table_name} failed")
+        # The database's own first line (an ORA- or Snowflake code) is what the person can act on;
+        # the rest (SQL, stack) stays in the log.
+        first = (str(e).strip().splitlines() or ['Validation failed'])[0][:300]
+        raise HTTPException(status_code=500, detail=f"Validation failed: {first}")
     finally:
         broken = not isinstance(result, dict) or result.get('status') in ('TIMEOUT', 'ERROR')
         try:

@@ -101,19 +101,9 @@
 
 .itc .scroll { flex: 1; overflow-y: auto; overflow-x: hidden; }
 
-/* ---------- header ---------- */
-.itc .topbar {
-  position: sticky; top: 0; z-index: 30;
-  background: var(--glass);
-  border-bottom: 1px solid var(--line);
-}
-.itc .topbar-inner { max-width: 1480px; margin: 0 auto; padding: 12px 28px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.itc .crumbs { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12px; font-weight: 500; }
-.itc .crumbs b { color: var(--ink); font-weight: 600; }
-.itc .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* ---------- header (status pill, buttons) ---------- */
 .itc .brand-mark { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: var(--red); color: #fff; flex-shrink: 0; }
 .itc .brand-mark svg { width: 19px; height: 19px; }
-.itc .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
 .itc .live { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--green); background: var(--green-soft); padding: 3px 9px 3px 8px; border-radius: 99px; white-space: nowrap; }
 .itc .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); position: relative; }
 .itc .live i::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--green); opacity: 0; animation: itc-ping 2s var(--ease) infinite; }
@@ -124,7 +114,6 @@
 .itc .live.bad i { background: var(--red); }
 .itc .live.bad i::after { display: none; }
 @keyframes itc-ping { 0% { transform: scale(.4); opacity: .8; } 100% { transform: scale(1.6); opacity: 0; } }
-.itc .spacer { flex: 1; }
 .itc .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .itc .btn {
@@ -135,7 +124,9 @@
 }
 .itc .btn:hover { border-color: var(--ink-3); color: var(--ink); transform: translateY(-1px); }
 .itc .btn:active { transform: translateY(0) scale(.98); }
-.itc .btn:disabled { opacity: .45; pointer-events: none; }
+/* no pointer-events: none: a disabled button's tooltip (data-tip) is what says why */
+.itc .btn:disabled { opacity: .45; cursor: not-allowed; }
+.itc .btn:disabled:hover, .itc .btn:disabled:active { border-color: var(--line-2); color: inherit; transform: none; }
 .itc .btn.primary { background: var(--red); border-color: var(--red); color: #fff; box-shadow: none; }
 .itc .btn.primary:hover { background: var(--maroon); border-color: var(--maroon); color: #fff; }
 .itc .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; }
@@ -161,10 +152,11 @@
 @keyframes itc-pop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
 .itc .pop-head { padding: 12px 14px 8px; font-size: 11px; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
 .itc .run-list { max-height: 280px; overflow-y: auto; padding: 0 6px 6px; }
-.itc .run-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; cursor: pointer; transition: background .12s; }
+.itc .run-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: background .12s; }
 .itc .run-item:hover { background: var(--surface-2); }
 .itc .run-item.on { background: var(--red-soft); }
-.itc .run-item .meta { min-width: 0; flex: 1; }
+.itc .run-item .meta { display: block; min-width: 0; flex: 1; }
+.itc .run-item .t, .itc .run-item .s { display: block; }
 .itc .run-item .t { font-size: 13px; font-weight: 600; }
 .itc .run-item .t em { font-style: normal; color: var(--red); font-size: 11px; }
 .itc .run-item .s { font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
@@ -246,7 +238,23 @@
 .itc .node b { display: block; font-size: 13.5px; }
 .itc .node small { display: block; font-size: 11.5px; color: var(--ink-3); }
 .itc .node .npct { margin-left: auto; font-size: 12px; font-weight: 800; padding: 3px 8px; border-radius: 99px; font-variant-numeric: tabular-nums; }
-.itc .node.active { box-shadow: 0 0 0 3px rgba(235, 23, 0, .18), var(--shadow-lg); }
+/* a picked source: red outline and tint that hold on hover, a check in the corner;
+   the other source cards step back until hovered */
+.itc .node { transition: box-shadow .25s var(--ease), opacity .2s var(--ease), border-color .2s var(--ease), background-color .2s var(--ease); }
+.itc .node.active, .itc button.node.active:hover {
+  border-color: var(--red); background: #fff6f4;
+  box-shadow: 0 0 0 1px var(--red), 0 10px 28px rgba(235, 23, 0, .18);
+}
+.itc .node .npick {
+  position: absolute; top: -8px; right: -8px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--red); color: #fff; box-shadow: 0 0 0 2px #fff;
+}
+.itc .node .npick svg { width: 11px; height: 11px; }
+.itc .flowzone.picking button.node:not(.active) { opacity: .55; }
+.itc .flowzone.picking button.node:not(.active) .db { filter: grayscale(1); }
+.itc .flowzone.picking button.node:not(.active):hover,
+.itc .flowzone.picking button.node:not(.active):focus-visible { opacity: 1; }
+.itc .flowzone.picking button.node:not(.active):hover .db { filter: none; }
 .itc .db { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-size: 11px; font-weight: 800; flex-shrink: 0; letter-spacing: .02em; }
 .itc .db.c0 { background: var(--blue-soft); color: var(--blue); }
 .itc .db.c1 { background: var(--violet-soft); color: var(--violet); }
@@ -267,9 +275,12 @@
 }
 @keyframes itc-breathe { 50% { transform: scale(1.08); opacity: .7; } }
 .itc .orb .halo { will-change: transform; position: absolute; inset: -12px; border-radius: 50%; border: 1.5px dashed rgba(42, 38, 36, .14); animation: itc-spin 40s linear infinite; }
+/* drawn by the flow canvas while it's on (data-cv); these are the fallback for small screens */
+.itc .flowzone[data-cv] .orb::before, .itc .flowzone[data-cv] .orb .halo { display: none; }
 .itc .orb .halo::after { content: ""; position: absolute; top: -5px; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--red); box-shadow: 0 0 12px var(--red); }
 .itc .orb .glass {
-  position: absolute; inset: 20px; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #fff, #faf8f6 60%, #f1ece7);
+  /* 19px: reaches 1px under the ring's inner edge (r 103, 12 wide: 97-109 of 115), so nothing shows between them */
+  position: absolute; inset: 19px; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #fff, #faf8f6 60%, #f1ece7);
   box-shadow: inset 0 2px 0 #fff, inset 0 -10px 30px rgba(42, 38, 36, .06), 0 16px 40px -12px rgba(42, 38, 36, .25);
 }
 .itc .orb svg.orb-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
@@ -351,6 +362,28 @@
 .itc .mg-pct.mid { color: var(--orange); background: var(--orange-soft); }
 .itc .mg-pct.bad { color: var(--red); background: var(--red-soft); }
 .itc .cells { display: flex; flex-wrap: wrap; gap: 4px; }
+/* the other sources, folded into one row while a source is picked */
+.itc .map-others {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 10px 8px 14px; border: 1px dashed var(--line-2); border-radius: 12px; background: var(--surface);
+}
+.itc .mo-lbl { font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.itc .mo-chips { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.itc .mo-chip {
+  display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 12px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink);
+  transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+}
+.itc .mo-chip b { font-weight: 600; }
+.itc .mo-chip .mg-bar { flex: none; width: 44px; height: 5px; }
+.itc .mo-chip:hover, .itc .mo-chip:focus-visible { border-color: var(--line-2); box-shadow: var(--shadow-sm); outline: none; }
+.itc .mo-toggle { margin-left: auto; }
+.itc .mo-toggle svg { transition: transform .2s var(--ease); }
+.itc .mo-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.itc .mg.mg-other { opacity: .6; }
+.itc .mg.mg-other:hover { opacity: 1; }
+.itc .tip .tip-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.itc .tip .tip-hint { color: var(--ink-3); margin-top: 4px; }
 .itc .cell {
   width: 17px; height: 17px; border-radius: 5px; border: 0; padding: 0; background: var(--cc);
   transition: transform .15s var(--ease), opacity .3s, box-shadow .15s; animation: itc-cell .5s var(--ease) backwards;
@@ -360,6 +393,7 @@
 .itc .cell.busy { animation: itc-blink .9s infinite; }
 .itc .cell.hot { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--cc); }
 @keyframes itc-cell { from { opacity: 0; transform: scale(.3); } }
+.itc .map.settled .cell:not(.busy) { animation: none; }
 .itc .tip {
   position: fixed; left: -9999px; top: -9999px; z-index: 300; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: var(--shadow-lg); padding: 10px 12px; font-size: 12px; min-width: 200px; max-width: min(360px, calc(100vw - 32px)); animation: itc-fade .12s;
@@ -417,11 +451,12 @@
 .itc .ms-pop { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 70; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lg); overflow: hidden; min-width: 220px; animation: itc-fade .16s var(--ease); }
 .itc .ms-pop input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; outline: none; font-size: 13px; }
 .itc .ms-list { max-height: 220px; overflow-y: auto; padding: 4px; }
-.itc .ms-opt { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; word-break: break-all; }
-.itc .ms-opt:hover { background: var(--surface-2); }
+.itc .ms-opt { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; color: inherit; text-align: left; cursor: pointer; word-break: break-all; }
+.itc .ms-opt:hover, .itc .ms-opt:focus-visible { background: var(--surface-2); outline: none; }
+.itc .ms-all:focus-visible, .itc .run-item:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .itc .ms-opt .check { width: 16px; height: 16px; border-radius: 5px; }
 .itc .ms-opt .check svg { width: 10px; height: 10px; }
-.itc .ms-all { font-size: 12px; font-weight: 700; color: var(--red); padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.itc .ms-all { display: block; width: 100%; font: inherit; font-size: 12px; font-weight: 700; color: var(--red); padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; }
 .itc .ms-empty { padding: 14px; text-align: center; font-size: 12px; color: var(--ink-3); }
 
 .itc .active-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 12px; }
@@ -862,8 +897,7 @@
   /* run history: keep columns readable and scroll sideways instead of squashing them */
   .itc .hist-t { display: block; overflow-x: auto; table-layout: auto; }
   .itc .hist-t th, .itc .hist-t td { white-space: nowrap; overflow-wrap: normal; }
-  .itc .page, .itc .topbar-inner { padding-left: 16px; padding-right: 16px; }
-  .itc .topbar { position: static; }
+  .itc .page { padding-left: 16px; padding-right: 16px; }
   .itc .actions { width: 100%; }
   .itc .picker { flex: 1; min-width: 0; }
   .itc .picker > .btn { width: 100%; }
@@ -914,3 +948,39 @@
 .itc .num-x:hover .e,
 .itc :is(tr, .kpi, .cbar, .check-row):hover .num-x .e { width: auto; direction: ltr; }
 html.reduce-motion .itc .num-x > span { transition: opacity .01s; transform: none !important; filter: none !important; }
+/* ---------- header pieces inside the portal's breadcrumb bar ---------- */
+/* Same .itc scope so the page's colors, buttons and tooltips apply, minus the page frame */
+.itc.itc-bar {
+  height: auto; flex-direction: row; align-items: center; gap: 10px;
+  overflow: visible; isolation: auto; background: transparent; min-width: 0;
+}
+.itc.itc-bar .actions { flex-wrap: nowrap; }
+.itc.itc-bar .bar-sub { font-size: 12px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+@media (max-width: 1240px) {
+  .itc.itc-bar .bar-sub { display: none; }
+}
+@media (max-width: 1023.98px) {
+  /* the phone bar is short: icons only, the run list opens under the button */
+  .itc.itc-bar .btn { height: 32px; }
+  .itc.itc-bar .btn:not(.icon) { padding: 0 9px; }
+  .itc.itc-bar .picker .btn span.lbl, .itc.itc-bar .btn .lbl-hide { display: none; }
+  .itc.itc-bar .actions { width: auto; gap: 6px; }
+  .itc.itc-bar .picker { flex: none; }
+  .itc.itc-bar .picker > .btn { width: auto; }
+  .itc.itc-bar .pop { width: min(340px, calc(100vw - 24px)); left: auto; right: 0; }
+}
+/* the breadcrumb bar sits at z-index 20; lift the page over it while an overlay is open */
+.itc.layer-up { z-index: 30; }
+
+/* ---------- while scrolling, and on GPU-less machines (html[data-perf] lite/min) ---------- */
+/* Same animations, the cheap way. Every pixel that changes is redrawn on the
+   CPU there, so motion avoids blur filters and the slow background drift
+   updates less often (it moves a few pixels a second, so it looks the same). */
+.itc.is-scrolling .page { pointer-events: none; }
+.itc.is-scrolling .itc-bg::before, .itc.is-scrolling .itc-bg::after { animation-play-state: paused; }
+html:is([data-perf="lite"], [data-perf="min"]) .itc-bg::before { animation-timing-function: steps(88); }
+html:is([data-perf="lite"], [data-perf="min"]) .itc-bg::after { animation-timing-function: steps(104); }
+html:is([data-perf="lite"], [data-perf="min"]) .itc .num-x > span,
+html:is([data-perf="lite"], [data-perf="min"]) .itc .num-x .e,
+html:is([data-perf="lite"], [data-perf="min"]) .itc :is(tr, .kpi, .cbar, .check-row):hover .num-x .s,
+html:is([data-perf="lite"], [data-perf="min"]) .itc .num-x:hover .s { filter: none; }

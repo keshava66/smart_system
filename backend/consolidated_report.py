@@ -18,18 +18,14 @@ import xlsxwriter
 from fastapi import APIRouter, HTTPException, Query, Depends
 
 from auth import require_permission, bdc_datasets
+from sf_pool import internal_error_message as _internal_error_message
 from fastapi.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
 
 
-# Same contract as bdc_admin.internal_error_message (bdc_admin imports this
-# module, so it can't be imported back): full failure to the log under a
-# reference, only the reference to the browser.
 def internal_error_message(what: str, exc: Exception) -> str:
-    ref = uuid.uuid4().hex[:8]
-    logger.error(f"{what} [ref {ref}]: {type(exc).__name__}: {exc}", exc_info=exc)
-    return f"{what}. Try again; if it keeps failing, quote reference {ref}."
+    return _internal_error_message(what, exc, logger)
 EASTERN = pytz.timezone("America/New_York")
 
 # ── Injected dependencies (set once at startup by Backend.py) ────────────────
