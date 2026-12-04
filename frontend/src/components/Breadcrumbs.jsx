@@ -50,8 +50,8 @@ export const BreadcrumbSlot = ({ at = "end", children }) => {
   return el ? createPortal(children, el) : null;
 };
 
-// A step with a short name (Data Quality Engine → DQE) shows it when the bar
-// is tight: the CSS hides the full name and puts the short one in its place.
+// A step with a short name (Data Quality Engine → DQE) shows it when the
+// trail doesn't fit (.bc-shorten): the CSS swaps the full name for it.
 const Label = ({ step }) => (
   <span className="bc-txt" data-short={step.short || undefined}>
     {step.short ? <span className="bc-full">{step.label}</span> : step.label}
@@ -299,39 +299,55 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   const title = titleForTrail(steps);
   useEffect(() => { document.title = title; }, [title]);
 
-  // Fold middle levels until the trail fits. Home, the parent and the
-  // current page always stay; the current page's name truncates last.
+  // Make the trail fit: first switch to short names (Data Quality Engine →
+  // DQE), then fold middle levels. Home, the parent and the current page
+  // always stay; the current page's name truncates last.
   const maxHidden = Math.max(0, steps.length - 3);
   const baseHidden = narrow ? maxHidden : 0;
+  const canShorten = steps.some((s) => s.short);
   const [hidden, setHidden] = useState(baseHidden);
+  const [shorten, setShorten] = useState(false);
   const [fitKey, setFitKey] = useState(0);
   const olRef = useRef(null);
   const navRef = useRef(null);
 
-  useLayoutEffect(() => { setHidden(baseHidden); }, [steps, baseHidden, fitKey]);
+  useLayoutEffect(() => { setHidden(baseHidden); setShorten(false); }, [steps, baseHidden, fitKey]);
 
   useLayoutEffect(() => {
     const ol = olRef.current;
-    if (!ol || hidden >= maxHidden) return;
-    if (ol.scrollWidth > ol.clientWidth + 1) setHidden((h) => Math.min(maxHidden, h + 1));
-  }, [hidden, maxHidden, steps, fitKey]);
+    if (!ol) return;
+    // Tight: the trail spills over, or the current page's name is squeezed
+    // (cut off below its own max width; a very long name past that is fine).
+    const cur = ol.querySelector(".bc-last .bc-txt");
+    const squeezed = cur && cur.scrollWidth > cur.clientWidth + 1
+      && cur.clientWidth < (parseFloat(getComputedStyle(cur).maxWidth) || Infinity) - 1;
+    const tight = ol.scrollWidth > ol.clientWidth + 1 || squeezed;
+    if (!tight) return;
+    if (canShorten && !shorten) setShorten(true);
+    else if (hidden < maxHidden) setHidden((h) => Math.min(maxHidden, h + 1));
+  }, [hidden, maxHidden, steps, fitKey, shorten, canShorten]);
 
-  // The <ol> remounts on every page, so watch the bar itself for width
-  // changes. Refit once the width settles: while the sidebar animates the bar
-  // changes width every frame, and measuring each one forces extra layouts.
+  // The <ol> remounts on every page, so watch the bar itself, and the page's
+  // header slots (they fill in after the trail), for width changes. Refit
+  // once the width settles: while the sidebar animates the bar changes width
+  // every frame, and measuring each one forces extra layouts.
   useEffect(() => {
     const nav = navRef.current;
     if (!nav || typeof ResizeObserver === "undefined") return undefined;
+    const slots = [...nav.querySelectorAll(".bc-lead, .bc-end")];
+    const room = () => nav.clientWidth - slots.reduce((sum, el) => sum + el.offsetWidth, 0);
     let settle = 0;
-    let lastWidth = nav.clientWidth;
+    let lastRoom = room();
     let alive = true;
     const ro = new ResizeObserver(() => {
-      if (nav.clientWidth === lastWidth) return;
-      lastWidth = nav.clientWidth;
+      const now = room();
+      if (now === lastRoom) return;
+      lastRoom = now;
       clearTimeout(settle);
       settle = setTimeout(() => setFitKey((k) => k + 1), 120);
     });
     ro.observe(nav);
+    slots.forEach((el) => ro.observe(el));
     document.fonts?.ready.then(() => { if (alive) setFitKey((k) => k + 1); });
     return () => { alive = false; ro.disconnect(); clearTimeout(settle); };
   }, []);
@@ -384,7 +400,7 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   });
 
   return (
-    <nav ref={navRef} className={`bc${below ? " bc-below" : ""}${inline ? " bc-inline" : ""}`} aria-label="Breadcrumb">
+    <nav ref={navRef} className={`bc${below ? " bc-below" : ""}${inline ? " bc-inline" : ""}${shorten ? " bc-shorten" : ""}`} aria-label="Breadcrumb">
       {parent?.to && (
         <Link
           className="bc-back"

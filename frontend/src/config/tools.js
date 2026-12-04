@@ -16,7 +16,6 @@ export const TOOL_CATALOG = [
   {
     id: 'dqe',
     title: 'Data Quality Engine',
-    short: 'DQE', // what the breadcrumb shows when the bar is tight
     description: 'Monitor and validate data migration with real-time quality checks, comprehensive validation reports, and detailed analytics.',
     icon: dqIcon, badge: 'NEW', path: '/dqe',
     permission: 'viewDQE', colorKey: 'red', category: 'Data',
@@ -306,6 +305,15 @@ const STANDALONE_ROUTES = {
 // one step per level the URL encodes. Every step but the last carries `to`.
 // Pages add deeper levels the URL can't name (a table's display name), or
 // replace levels the page overrides, with useBreadcrumbExtra.
+// Short names the breadcrumb switches to when the trail doesn't fit, before
+// it folds levels away. The full name shows on hover.
+const CRUMB_SHORT = {
+  'Data Quality Engine': 'DQE',
+  'Business Defined Checks': 'BDC',
+  'IND/CTA Data Quality': 'IND/CTA DQ',
+};
+const withShort = (step) => (CRUMB_SHORT[step.label] ? { ...step, short: CRUMB_SHORT[step.label] } : step);
+
 export const breadcrumbFor = (pathname, search) => {
   const home = { label: 'GRA-SmartHub', to: HOME_PATH, home: true };
   if (pathname === HOME_PATH || pathname === '/') return [{ label: 'Dashboard', home: true }];
@@ -328,9 +336,9 @@ export const breadcrumbFor = (pathname, search) => {
 
   // `param` names the URL level a step stands for ('tool' for the tool
   // itself), so a page can cut the trail at a level (useBreadcrumbExtra).
-  const steps = [home, { label: tool.crumb || tool.title, short: tool.short, to: tool.path, param: 'tool' }];
+  const steps = [home, withShort({ label: tool.crumb || tool.title, to: tool.path, param: 'tool' })];
   if (child) steps.push({ label: child.label, to: pathname });
-  else walkTrail(tool, search).forEach((s) => steps.push({ label: s.label, param: s.param, to: `${tool.path}?${s.params}` }));
+  else walkTrail(tool, search).forEach((s) => steps.push(withShort({ label: s.label, param: s.param, to: `${tool.path}?${s.params}` })));
   // The current level isn't a link, but keeps its address in `self` for a
   // page that adds levels under it.
   const last = steps[steps.length - 1];
