@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { fmtDuration } from '../../../utils/duration';
 import sfIcon from '/icons/snowflake_badge.svg';
 import pgIcon from '/icons/postgres_badge.svg';
 
@@ -46,14 +47,7 @@ export const T = {
   blue: '#0f68b2',
 };
 
-export const fmtMs = (ms) => {
-  if (ms == null) return '-';
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(2)} s`;
-  const m = Math.floor(s / 60);
-  return `${m}m ${String(Math.round(s % 60)).padStart(2, '0')}s`;
-};
+export const fmtMs = (ms) => fmtDuration(ms, '-');
 
 // One formatter each: toLocaleString builds a new one per call, which adds up across a grid.
 export const NF = new Intl.NumberFormat();

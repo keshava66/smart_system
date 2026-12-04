@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, Copy, ExternalLink, Maximize2, Minimize2, Plus, X } from 'lucide-react';
 import { apiFetch } from '../../utils/apiClient';
 import { tableUiUrl } from './dataApiDocs';
-import { API_BASE_URL, bytes, copyText, FILTER_OPS, KEY_PLACEHOLDER, NO_VALUE_OPS, request, usePage, useResource, useToast } from './lib';
+import { API_BASE_URL, bytes, copyText, FILTER_OPS, fmtDur, KEY_PLACEHOLDER, NO_VALUE_OPS, request, usePage, useResource, useToast } from './lib';
 import { InlineError, JsonView, Seg, Select, Spinner, useLayerClass } from './ui';
 import { highlightCode } from './highlight';
 
@@ -298,7 +298,7 @@ function SimpleRunner({ api, e, code }) {
         <ResponsePanel
           res={res}
           onRetry={send}
-          stats={res.status === 'done' && `${res.ms} ms · ${bytes(res.size)}`}
+          stats={res.status === 'done' && `${fmtDur(res.ms)} · ${bytes(res.size)}`}
           preview={<RequestPreview method={e.m} path={e.probe.split('?')[0]} apiKey={api.api_key} />}
         >
           <JsonView text={jsonText(res, 20000)} />
@@ -405,7 +405,7 @@ function RowsConsole({ api, alias, meta, code }) {
 
   let stats = null;
   if (res.status === 'done') {
-    stats = `${res.ms} ms${typeof body?.elapsed_ms === 'number' ? ` (${body.elapsed_ms} source)` : ''}`
+    stats = `${fmtDur(res.ms)}${typeof body?.elapsed_ms === 'number' ? ` (${fmtDur(body.elapsed_ms)} source)` : ''}`
       + `${typeof body?.row_count === 'number' ? ` · ${body.row_count.toLocaleString()} rows` : ''} · ${bytes(res.size)}`;
   }
 
@@ -835,7 +835,7 @@ function VectorConsole({ api, alias, meta, mode, code }) {
           onRetry={send}
           idleTitle="Ask a question first"
           preview={<RequestPreview method="POST" path={`/data-api/${api.slug}/${alias}/${isRetrieve ? 'retrieve' : 'vector-search'}`} apiKey={api.api_key} body={payload} />}
-          stats={res.status === 'done' && `${res.ms} ms${typeof res.count === 'number' ? ` · ${res.count} matches` : ''} · ${bytes(res.size)}`}
+          stats={res.status === 'done' && `${fmtDur(res.ms)}${typeof res.count === 'number' ? ` · ${res.count} matches` : ''} · ${bytes(res.size)}`}
         >
           <JsonView text={jsonText(res, 40000)} />
         </ResponsePanel>

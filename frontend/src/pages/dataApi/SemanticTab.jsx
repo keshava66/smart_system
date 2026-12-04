@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Plus, Sparkles } from 'lucide-react';
 import { apiFetch } from '../../utils/apiClient';
-import { request, RequestError, useResource, useToast } from './lib';
+import { fmtDur, request, RequestError, useResource, useToast } from './lib';
 import { ErrorBox, InlineError, Seg, Select, Sk, Spinner, Toggle } from './ui';
 
 /* Semantic search is configured entirely here; nothing about a table, model or
@@ -56,7 +56,7 @@ function Report({ report }) {
           {info.keyword && <span>Keyword: {info.keyword.column} ({info.keyword.config})</span>}
           {info.contract && <span>Response template: {info.contract}</span>}
           {info.shared_with && <span>Column also used by: {info.shared_with.join(', ')}</span>}
-          {info.embedding_test && <span>Embedding test: {info.embedding_test.dimensions} dims in {info.embedding_test.ms} ms</span>}
+          {info.embedding_test && <span>Embedding test: {info.embedding_test.dimensions} dims in {fmtDur(info.embedding_test.ms)}</span>}
         </div>
       )}
       {(info.semantic_plan || info.keyword_plan) && (
@@ -381,7 +381,7 @@ function Library({ library, reload }) {
     setBusy(`test-${m.id}`);
     const r = await call(`/data-api/search/models/${enc(m.id)}/test`, { method: 'POST' });
     setBusy('');
-    if (r.ok && r.data.ok) toast(`${m.name}: ${r.data.dimensions} dimensions in ${r.data.ms} ms`);
+    if (r.ok && r.data.ok) toast(`${m.name}: ${r.data.dimensions} dimensions in ${fmtDur(r.data.ms)}`);
     else toast(`${m.name}: ${r.data?.message || r.message}`, 'error');
   };
   return (
@@ -538,7 +538,7 @@ function AskBar({ api, tables, summary }) {
       <div className="row" style={{ gap: 18, fontSize: 12, color: 'var(--muted)', flexWrap: 'wrap' }}>
         <span>top k <Seg value={k} onChange={setK} options={[[5, '5'], [10, '10'], [20, '20']]} style={{ display: 'inline-flex', verticalAlign: 'middle', marginLeft: 6 }} btnStyle={{ padding: '3px 9px' }} ariaLabel="Top K" /></span>
         <span>runs /{alias}/retrieve with this API&apos;s key, so it shows up in Activity</span>
-        {res.status === 'done' && <span>{res.matches.length} match{res.matches.length === 1 ? '' : 'es'} in {res.ms} ms</span>}
+        {res.status === 'done' && <span>{res.matches.length} match{res.matches.length === 1 ? '' : 'es'} in {fmtDur(res.ms)}</span>}
       </div>
       {res.status === 'loading' && [0, 1, 2].map((i) => <div key={i} className="hit" style={{ animationDelay: `${i * 80}ms` }}><Sk h={28} w={60} /><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Sk w="60%" h={14} /><Sk h={11} /><Sk w="80%" h={11} /></div><Sk h={6} /></div>)}
       {res.status === 'error' && <InlineError error={res.error} onRetry={run} />}

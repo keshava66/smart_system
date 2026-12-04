@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiEventSource, apiJson, downloadFile } from '../utils/apiClient';
+import { fmtDuration as fmtMs } from '../utils/duration';
 import Arrow from '../components/Arrow';
 
 const API = '/api/ingestion-lab';
@@ -1548,7 +1549,7 @@ export default function IngestionLab() {
                 const state = sv.local ? 'ok' : !c || c.loading ? 'wait' : c.ok ? 'ok' : 'bad';
                 const count = active.filter((r) => r.server_id === sv.id).length;
                 const tip = sv.local ? `${sv.host} (the portal server)` : state === 'bad' ? c.error
-                  : state === 'ok' ? `${sv.host} · connected${c?.ms ? ` in ${c.ms} ms` : ''}` : `${sv.host} · checking…`;
+                  : state === 'ok' ? `${sv.host} · connected${c?.ms ? ` in ${fmtMs(c.ms)}` : ''}` : `${sv.host} · checking…`;
                 return (
                   <button key={sv.id} type="button" role="tab" aria-selected={sv.id === server?.id}
                     className={`srv${sv.id === server?.id ? ' on' : ''}`} onClick={() => switchServer(sv.id)} title={tip}>

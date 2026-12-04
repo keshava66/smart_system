@@ -6,7 +6,7 @@ import { buildConsumerDoc, downloadTextFile } from './dataApiDocs';
 import EndpointsTab from './Endpoints';
 import { ColumnChooser, TablePicker } from './Publish';
 import SemanticTab from './SemanticTab';
-import { absolute, ALIAS_COLORS, API_COLORS, baseUrl, cleanAlias, copyText, describeAgent, describeIp, emptyPick, ET, fmt, fmtDur, guideFilename, maskKey, parseTs, pctChange, pickReady, pickToSpec, plural, relative, request, shortDate, sum, tableToSpec, TABS, toolOf, TOOLS, useConfirm, useLocalSetting, usePage, usePoll, useResource, useScramble, useSlow, useToast } from './lib';
+import { absolute, ALIAS_COLORS, API_COLORS, baseUrl, cleanAlias, copyText, describeAgent, describeIp, emptyPick, ET, durKpi, fmt, fmtDur, guideFilename, maskKey, parseTs, pctChange, pickReady, pickToSpec, plural, relative, request, shortDate, sum, tableToSpec, TABS, toolOf, TOOLS, useConfirm, useLocalSetting, usePage, usePoll, useResource, useScramble, useSlow, useToast } from './lib';
 import { Busybar, CountUp, Dot, Drawer, DrawerHead, EnvTag, ErrorBox, HoldToReveal, Kbd, Orb, RowLimitField, Seg, Sk, SourceLogo, Spark, Spinner, SrcTag, StackChart, StateBox, StatusPill, Steps, ToolTile } from './ui';
 import { highlightCode } from './highlight';
 
@@ -323,7 +323,7 @@ function OverviewTab({ api, usage, days, setDays, onRotate, onEmail }) {
   const kpis = [
     { l: `Requests · ${days}d`, v: u?.total_calls, acc: '#eb1700', sp: (u?.buckets || []).map((b) => b.calls), dl: u ? pctChange(u.total_calls, u.prev_total_calls) : null, note: u ? `${u.lifetime_calls.toLocaleString()} since logging began` : '' },
     { l: 'Rows served', v: u?.total_rows_served, acc: '#0f68b2', sp: (u?.buckets || []).map((b) => b.rows_served), note: 'row pulls only' },
-    { l: 'Median latency', v: u?.median_duration_ms, unit: 'ms', raw: true, acc: '#328714', note: u?.avg_duration_ms != null ? `avg ${u.avg_duration_ms} ms per call` : 'per call, p50' },
+    { l: 'Median latency', ...durKpi(u?.median_duration_ms), acc: '#328714', note: u?.avg_duration_ms != null ? `avg ${fmtDur(u.avg_duration_ms)} per call` : 'per call, p50' },
     { l: 'Callers', v: u?.callers?.length, raw: true, acc: '#8c3bbb', note: u?.errors ? `${u.errors.toLocaleString()} rejected call${u.errors === 1 ? '' : 's'}` : 'distinct machines' },
     { l: 'Last call', txt: u ? relative(u.last_call || api.last_used_at) : null, acc: '#ff6017', note: !api.is_active ? 'inactive, calls return 403' : (u?.last_call || api.last_used_at) ? absolute(u?.last_call || api.last_used_at) : 'key accepting calls' },
   ];
@@ -343,7 +343,7 @@ function OverviewTab({ api, usage, days, setDays, onRotate, onEmail }) {
                 </div>
                 <div className="ksv">
                   <span className="kv3">
-                    {first ? <Sk w={70} h={22} /> : k.txt != null ? k.txt : k.v == null ? '–' : <CountUp value={k.v} raw={k.raw} />}
+                    {first ? <Sk w={70} h={22} /> : k.txt != null ? k.txt : k.v == null ? '–' : <CountUp value={k.v} raw={k.raw} format={k.format} />}
                     {k.unit && k.v != null && !first && <small>{k.unit}</small>}
                   </span>
                   {k.sp && <Spark values={k.sp.length > 1 ? k.sp : [0, 0]} color={k.acc} h={28} w={120} className="ksp" />}
@@ -421,7 +421,7 @@ function OverviewTab({ api, usage, days, setDays, onRotate, onEmail }) {
                       <code style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>/{a.alias}</code>
                       <span style={{ whiteSpace: 'nowrap' }}>
                         <b className="num" style={{ fontWeight: 700 }}>{fmt(a.calls)}</b>
-                        <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 10 }}>{a.avg_ms != null ? `${a.avg_ms} ms` : ''}</span>
+                        <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 10 }}>{a.avg_ms != null ? fmtDur(a.avg_ms) : ''}</span>
                       </span>
                     </div>
                     <div className="tr"><i style={{ width: armed ? `${(a.calls / aliasTop) * 100}%` : 0, background: colorOf[a.alias] || 'var(--faint)' }} /></div>

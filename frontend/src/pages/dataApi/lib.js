@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../utils/apiClient';
+import { durationParts, fmtDuration } from '../../utils/duration';
 import { API_BASE_URL } from './dataApiDocs';
 import postgresLogo from '/icons/postgres_badge.svg';
 import oracleLogo from '/oracle_badge.png';
@@ -165,16 +166,14 @@ export const fmt = (n) => {
   return String(v);
 };
 
-export const fmtDur = (ms) => {
-  if (ms == null || Number.isNaN(Number(ms))) return '–';
-  const v = Math.round(Number(ms));
-  if (v < 1000) return `${v} ms`;
-  const sec = v / 1000;
-  if (sec < 60) return `${sec.toFixed(sec < 10 ? 1 : 0)} s`;
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  if (m < 60) return `${m}m ${String(s).padStart(2, '0')}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+// Durations come from the portal-wide formatter, so every page agrees.
+export const fmtDur = (ms) => fmtDuration(ms);
+export { durationParts };
+// Fields for a KPI card showing a duration: the number counts up in the unit
+// that fits ("1.4 s", "850 ms"), with the unit beside it.
+export const durKpi = (ms) => {
+  const d = durationParts(ms);
+  return d ? { v: d.n, unit: d.unit, format: (x) => x.toFixed(d.dec) } : { v: null };
 };
 
 export const plural = (n, word, many) => `${Number(n).toLocaleString()} ${n === 1 ? word : (many || `${word}s`)}`;

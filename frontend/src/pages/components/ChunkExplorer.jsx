@@ -3,6 +3,7 @@ import { useRBAC } from '../../context/RBACContext';
 import ReactDOM from 'react-dom';
 import LoadingSpinner from './LoadingSpinner';
 import { apiFetch, downloadFile } from '../../utils/apiClient';
+import { fmtDuration } from '../../utils/duration';
 
 import searchIcon from "/icons/JJ_Icon_Search_RGB.svg";
 import filterIcon from "/icons/JJ_Icon_Filter.svg";
@@ -1873,7 +1874,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {(table.total_count || 0).toLocaleString()} {mode}
-                  {table.elapsed_ms != null && <span className="text-jj-gray-05">· {table.elapsed_ms.toLocaleString()} ms{table.cached ? ' · cached' : ''}</span>}
+                  {table.elapsed_ms != null && <span className="text-jj-gray-05">· {fmtDuration(table.elapsed_ms)}{table.cached ? ' · cached' : ''}</span>}
                   <span className="text-jj-gray-05">· click a row to open the document</span>
                   <select value={pageSize} disabled={table.loading}
                     onChange={e => { logInPage('page_size_change', `${LABEL}: page size ${e.target.value}`); setPageSize(Number(e.target.value)); }}

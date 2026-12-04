@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiJson } from '../utils/apiClient';
+import { fmtDuration } from '../utils/duration';
 import { useRBAC } from '../context/RBACContext';
 
 const fmt = (v) => Number.isFinite(Number(v)) ? Number(v).toFixed(3) : '—';
@@ -243,7 +244,7 @@ export default function RAGEvaluation() {
                           <p className="text-xs font-bold text-jj-gray-08">{c.case_id}</p>
                           <p className="mt-1 line-clamp-2 text-xs text-jj-gray-06">{c.question}</p>
                           <div className="mt-2 flex gap-2 text-[10px] text-jj-gray-05">
-                            <span>{c.latency_ms} ms</span><span>{c.error ? 'error' : 'complete'}</span>
+                            <span>{fmtDuration(c.latency_ms)}</span><span>{c.error ? 'error' : 'complete'}</span>
                           </div>
                         </button>
                       ))}

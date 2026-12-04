@@ -5,6 +5,7 @@ import Breadcrumbs from '../../components/Breadcrumbs';
 import { useAuth } from '../../context/AuthContext';
 import { logAuditEvent } from '../../utils/auditLog';
 import { apiFetch } from '../../utils/apiClient';
+import { fmtDuration } from '../../utils/duration';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || window.location.origin;
 const COL_DEFAULT_WIDTH = 280;
@@ -885,7 +886,7 @@ function DataApiTableView() {
             className="font-johnson-text text-[11px] text-jj-gray-05 whitespace-nowrap flex-shrink-0"
             title="API time on the server / total time including network"
           >
-            {timing.server != null ? `${timing.server} ms` : ''}{timing.server != null ? ' · ' : ''}{timing.total} ms total
+            {timing.server != null ? fmtDuration(timing.server) : ''}{timing.server != null ? ' · ' : ''}{fmtDuration(timing.total)} total
           </span>
         )}
 

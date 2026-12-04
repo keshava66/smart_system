@@ -51,6 +51,7 @@ import leaderIcon from "/icons/JJ_Icon_Leader_RGB.svg";
 import aiIcon from "/icons/JJ_Icon_AI_RGB.svg";
 import editIcon from "/icons/JJ_Icon_Edit_RGB.svg";
 import { apiFetch, apiJson, downloadFile } from '../utils/apiClient';
+import { fmtDuration } from '../utils/duration';
 import SearchSection from '../components/SearchSection';
 import Arrow from '../components/Arrow';
 import { useBreadcrumbExtra } from '../components/Breadcrumbs';
@@ -3136,7 +3137,7 @@ export default function Unstructured() {
             {activeDocType === 'rimdocs' && (
               <div className="mt-1.5 text-xs font-johnson-text text-jj-gray-06 tabular-nums">
                 {totalCount.toLocaleString()} rows match current filters
-                {elapsedMs != null && <> · {elapsedMs.toLocaleString()} ms{rowsCached ? ' · cached' : ''}</>}
+                {elapsedMs != null && <> · {fmtDuration(elapsedMs)}{rowsCached ? ' · cached' : ''}</>}
               </div>
             )}
             </div>

@@ -1,4 +1,5 @@
 import { apiFetch, downloadFile } from '../utils/apiClient';
+import { fmtDuration } from '../utils/duration';
 import { Component, Suspense, createContext, lazy, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { measureTier, usePerfTier } from '../utils/perfTier';
@@ -2320,7 +2321,7 @@ const Overview = memo(function Overview({ m, summary, weeks, setWeeks, go, setTa
       </section>
       <div className="foot">
         <span>
-          Numbers built {relTime(summary.generated_at, now)}{summary.elapsed_ms != null ? ` in ${fmt(summary.elapsed_ms)} ms` : ''}
+          Numbers built {relTime(summary.generated_at, now)}{summary.elapsed_ms != null ? ` in ${fmtDuration(summary.elapsed_ms)}` : ''}
           {cacheSeconds ? `, cached for ${minutes(cacheSeconds)}` : ''}. Use Refresh for live numbers.
         </span>
       </div>

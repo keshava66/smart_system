@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowRight, CircleAlert, CircleCheck, CircleDashed, Search, TrendingDown, TrendingUp } from 'lucide-react';
-import { API_COLORS, baseUrl, clock, copyText, daysOld, describeIp, fmt, fmtDur, greeting, pctChange, plural, relative, sourceLook, sum, toolOf, TOOLS, useLiveCalls, usePage, useToast } from './lib';
+import { API_COLORS, baseUrl, clock, copyText, daysOld, describeIp, durationParts, durKpi, fmt, fmtDur, greeting, pctChange, plural, relative, sourceLook, sum, toolOf, TOOLS, useLiveCalls, usePage, useToast } from './lib';
 import { Busybar, CountUp, Dot, ErrorBox, Kbd, Seg, Sk, SourceLogo, Spark, StackChart, ToolMark, ToolTile } from './ui';
 import { BreadcrumbSlot } from '../../components/Breadcrumbs';
 import aiIcon from '/icons/JJ_Icon_AI_RGB.svg';
@@ -378,8 +378,8 @@ export default function Dashboard() {
     { l: `Requests · ${range}d`, v: totals.calls, acc: '#eb1700', sp: daily.map((d) => d.calls), delta: pctChange(totals.calls, prev.calls), note: 'vs previous period' },
     { l: 'Rows served', v: totals.rows_served, acc: '#0f68b2', sp: daily.map((d) => d.rows_served), note: `last ${range} days` },
     {
-      l: 'Median latency', v: totals.median_ms, unit: 'ms', raw: true, acc: '#328714', sp: daily.map((d) => d.median_ms || 0),
-      deltaTxt: totals.median_ms != null && prev.median_ms != null ? `${totals.median_ms - prev.median_ms > 0 ? '+' : '−'}${Math.abs(totals.median_ms - prev.median_ms)} ms` : null,
+      l: 'Median latency', ...durKpi(totals.median_ms), acc: '#328714', sp: daily.map((d) => d.median_ms || 0),
+      deltaTxt: totals.median_ms != null && prev.median_ms != null ? `${totals.median_ms - prev.median_ms > 0 ? '+' : '−'}${fmtDur(Math.abs(totals.median_ms - prev.median_ms))}` : null,
       good: totals.median_ms <= prev.median_ms, note: 'p50 across APIs',
     },
     {
@@ -567,7 +567,7 @@ export default function Dashboard() {
                       {k.delta == null && k.deltaTxt && <span className={`delta ${k.good ? 'up' : 'down'}`}>{k.deltaTxt}</span>}
                     </div>
                     <span className="kv">
-                      {firstLoad ? <Sk w={90} h={34} /> : k.v == null ? '–' : <CountUp value={k.v} raw={k.raw} />}
+                      {firstLoad ? <Sk w={90} h={34} /> : k.v == null ? '–' : <CountUp value={k.v} raw={k.raw} format={k.format} />}
                       {k.unit && k.v != null && !firstLoad && <small>{k.unit}</small>}
                     </span>
                     <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{firstLoad ? <Sk w={120} h={10} /> : k.note}</span>
@@ -636,7 +636,7 @@ export default function Dashboard() {
                         </span>
                         <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3 }}>
                           <span className={`st ${c.status >= 400 ? 'err' : 'ok'}`}>{c.status}</span>
-                          <span style={{ fontSize: 10, color: '#81766f' }} className="num">{c.duration_ms != null ? `${c.duration_ms} ms` : ''}</span>
+                          <span style={{ fontSize: 10, color: '#81766f' }} className="num">{c.duration_ms != null ? fmtDur(c.duration_ms) : ''}</span>
                         </span>
                       </div>
                     ))}
@@ -722,7 +722,7 @@ export default function Dashboard() {
                             <div className="between" style={{ fontSize: 12.5, flexWrap: 'nowrap' }}>
                               <span>{TOOLS[c.tool].name}</span>
                               <span className="row" style={{ gap: 10 }}>
-                                <span style={{ fontSize: 11, color: 'var(--muted)' }} data-tip="Average time per call">{c.calls ? `${Math.round(c.ms / c.calls)} ms` : ''}</span>
+                                <span style={{ fontSize: 11, color: 'var(--muted)' }} data-tip="Average time per call">{c.calls ? fmtDur(c.ms / c.calls) : ''}</span>
                                 <b style={{ fontWeight: 700 }} className="num">{fmt(c.calls)}</b>
                               </span>
                             </div>
@@ -792,7 +792,7 @@ export default function Dashboard() {
                 </div>
                 <div className="mets">
                   <span><b>{fmt(a.calls)}</b>calls · {range}d</span>
-                  <span><b>{a.avg_ms != null ? (() => { const [n, u] = fmtDur(a.avg_ms).split(' '); return <>{n}<small style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 3 }}>{u}</small></>; })() : '–'}</b>avg per call</span>
+                  <span><b>{a.avg_ms != null ? (() => { const d = durationParts(a.avg_ms); return <>{d.n}<small style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 3 }}>{d.unit}</small></>; })() : '–'}</b>avg per call</span>
                   <span><b style={{ fontSize: 15 }}>{a.last_used_at ? relative(a.last_used_at) : 'Never'}</b>last call</span>
                 </div>
                 <Spark values={a.series && a.series.length > 1 ? a.series : [0, 0]} color={colorOf[a.id]} h={58} className="sp" />
