@@ -1446,7 +1446,7 @@
 .dax .redit ul,.dax .redit ol{margin:0 0 12px;padding-left:22px}
 .dax .redit ul{list-style:disc}
 .dax .redit ol{list-style:decimal}
-.dax .redit li::marker{color:var(--red)}
+.dax .redit li::marker{color:var(--ink)} /* black, as in the email itself */
 .dax .redit li{margin:0 0 5px}
 .dax .redit strong,.dax .redit b{font-weight:700}
 .dax .redit a{color:var(--red);text-decoration:underline}
