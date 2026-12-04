@@ -4407,7 +4407,7 @@ function TopBar({
       <BreadcrumbSlot at="end">
         <div className="bdx bdx-bar top-r" data-tour="bdc-actions">
           <button type="button" className="search-btn" onClick={onPalette} aria-label={`Search rules and actions (${MOD_KEY} K)`} data-tip={`Search rules and actions (${MOD_KEY} K)`} data-tip-always=""><I n="search" /><span>Search rules and actions</span><kbd>{MOD_KEY} K</kbd></button>
-          {canRun && !limited && <button type="button" className="btn ghost blue" onClick={onCompile} disabled={busy} aria-label="Compile" data-tip="Compile rules" data-tip-always=""><I n="network" /><span className="bt">Compile</span></button>}
+          {canRun && !limited && <button type="button" className="btn ghost" onClick={onCompile} disabled={busy} aria-label="Compile" data-tip="Compile rules" data-tip-always=""><I n="network" /><span className="bt">Compile</span></button>}
           {canRun && (
             <div className="split" ref={split}>
               <button type="button" className="btn primary" onClick={onValidate} disabled={busy} aria-label={current.button}><I n="play" /><span>{current.button}</span></button>
@@ -4421,7 +4421,7 @@ function TopBar({
               </div>
             </div>
           )}
-          {canExec && <button type="button" className="btn ghost violet" onClick={onExec} aria-label="Executive View" data-tip="Executive View" data-tip-always=""><I n="dashboard" /><span className="bt">Executive View</span></button>}
+          {canExec && <button type="button" className="btn ghost" onClick={onExec} aria-label="Executive View" data-tip="Executive View" data-tip-always=""><I n="dashboard" /><span className="bt">Executive View</span></button>}
           <button type="button" className={`icon-btn ${spin || refreshing ? 'spin' : ''}`} onClick={() => { setSpin(true); onRefresh(); }}
             onAnimationEnd={() => setSpin(false)} aria-label="Refresh data" data-tip="Refresh data" data-tip-always=""><I n="refresh" /></button>
           <button type="button" className="icon-btn tour-btn" onClick={onTour} aria-label="Take a tour" data-tip="Take a tour" data-tip-always=""><I n="help" /></button>

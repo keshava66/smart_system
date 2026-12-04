@@ -63,6 +63,8 @@
   .bdx-bar .search-btn{min-width:0;width:36px;padding:0;justify-content:center}
   .bdx-bar .search-btn span,.bdx-bar .search-btn kbd{display:none}
 }
+/* one red action (Run Validation); the rest stay neutral and go red on hover */
+.bdx-bar .btn.ghost:hover,.bdx-bar .icon-btn:hover{color:var(--accent);border-color:rgba(var(--accent-rgb),.4)}
 @media (max-width:1440px){.bdx-bar .btn.ghost .bt{display:none}.bdx-bar .btn.ghost{padding:0 10px}}
 @media (max-width:1180px){.bdx-bar .cad-t{display:none}.bdx-bar .cad button{padding:0 11px}}
 @media (max-width:1023.98px){
@@ -81,8 +83,6 @@
 .bdx .btn.primary{color:#fff;background:var(--accent);box-shadow:0 14px 28px -16px rgba(var(--accent-rgb),.8);transition:transform .25s var(--ease),box-shadow .25s,background .45s}
 .bdx .btn.primary:hover{box-shadow:0 20px 36px -16px rgba(var(--accent-rgb),.7);filter:saturate(1.08)}
 .bdx .btn.ghost{background:rgba(255,255,255,.75);border:1px solid var(--line);color:var(--g8)}
-.bdx .btn.ghost.blue{color:var(--blue)}
-.bdx .btn.ghost.violet{color:var(--violet)}
 .bdx .btn.ghost:hover{background:#fff;box-shadow:var(--shadow)}
 .bdx .btn.soft{background:rgba(255,255,255,.8);border:1px solid var(--line);color:var(--g8)}
 .bdx .btn.xl{height:auto;padding:15px 22px;border-radius:13px;font-family:var(--display);font-size:14px;letter-spacing:.03em}
