@@ -1281,7 +1281,7 @@ export default function ExecutiveView({
   const header = showHeader && (
     <>
       <BreadcrumbSlot at="lead">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-3 min-w-0" data-bc-center="">
           {/* Cadence toggle — the parent (BusinessDefinedChecks) owns delta mode. */}
           <div className="flex p-[3px] rounded-full bg-jj-gray-01 border border-jj-gray-02">
             {[['Quarterly', false], ['Semi-Monthly', true]].map(([label, isDelta]) => {

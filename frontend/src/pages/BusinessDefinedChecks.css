@@ -58,7 +58,8 @@
    then the ghost buttons and the cadence switch drop their labels. */
 .bdx.bdx-bar{display:flex;align-items:center;gap:8px;min-width:0;color:var(--g8);font-family:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
 .bdx-bar .cad{margin:0}
-@media (max-width:1700px){
+/* the search box goes to an icon early so the cadence switch can sit centered */
+@media (max-width:2560px){
   .bdx-bar .search-btn{min-width:0;width:36px;padding:0;justify-content:center}
   .bdx-bar .search-btn span,.bdx-bar .search-btn kbd{display:none}
 }

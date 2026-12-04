@@ -229,6 +229,7 @@ html:has(.route-progress) { cursor:progress; }
 .bc-tip.show { opacity:1; transform:none; }
 .bc-lead, .bc-end { display:flex; align-items:center; gap:8px; flex-shrink:0; min-width:0; }
 .bc-end { margin-left:auto; }
+.bc-lead.bc-center { position:absolute; left:50%; transform:translateX(-50%); }
 .bc-lead:empty, .bc-end:empty { display:none; }
 .bc ol { display:flex; align-items:center; flex:0 1 auto; min-width:0; margin:0; padding:0; list-style:none; overflow:hidden; }
 .bc li { display:flex; min-width:0; flex-shrink:0; margin-right:-4px; animation:bc-in .55s var(--bc-spring) both; animation-delay:calc(var(--i, 0) * 70ms); }

@@ -45,6 +45,8 @@ export const useBreadcrumbExtra = (steps, { after = null } = {}) => {
 // bar under it. at="lead": right after the trail (a status pill, say).
 // at="end": the bar's right edge (the page's buttons). Rendered through a
 // portal, so the children keep the page's state, handlers and context.
+// Lead content marked data-bc-center sits in the middle of the bar while
+// there's room; it moves back next to the trail when the trail needs it.
 export const BreadcrumbSlot = ({ at = "end", children }) => {
   const el = useContext(ExtraContext)?.slots?.[at];
   return el ? createPortal(children, el) : null;
@@ -307,11 +309,16 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
   const canShorten = steps.some((s) => s.short);
   const [hidden, setHidden] = useState(baseHidden);
   const [shorten, setShorten] = useState(false);
+  const [center, setCenter] = useState(false);
   const [fitKey, setFitKey] = useState(0);
   const olRef = useRef(null);
   const navRef = useRef(null);
 
-  useLayoutEffect(() => { setHidden(baseHidden); setShorten(false); }, [steps, baseHidden, fitKey]);
+  useLayoutEffect(() => {
+    setHidden(baseHidden);
+    setShorten(false);
+    setCenter(!narrow && !!navRef.current?.querySelector(".bc-lead [data-bc-center]"));
+  }, [steps, baseHidden, narrow, fitKey]);
 
   useLayoutEffect(() => {
     const ol = olRef.current;
@@ -321,11 +328,21 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
     const cur = ol.querySelector(".bc-last .bc-txt");
     const squeezed = cur && cur.scrollWidth > cur.clientWidth + 1
       && cur.clientWidth < (parseFloat(getComputedStyle(cur).maxWidth) || Infinity) - 1;
-    const tight = ol.scrollWidth > ol.clientWidth + 1 || squeezed;
+    // Centered lead content must clear the trail and the end slot.
+    let crowded = false;
+    if (center) {
+      const lead = navRef.current?.querySelector(".bc-lead")?.getBoundingClientRect();
+      const end = navRef.current?.querySelector(".bc-end")?.getBoundingClientRect();
+      const GAP = 16;
+      crowded = !!lead && (ol.getBoundingClientRect().right + GAP > lead.left || (!!end?.width && lead.right + GAP > end.left));
+    }
+    const tight = ol.scrollWidth > ol.clientWidth + 1 || squeezed || crowded;
     if (!tight) return;
-    if (canShorten && !shorten) setShorten(true);
+    // Give the trail room in this order: uncenter, short names, fold levels.
+    if (center) setCenter(false);
+    else if (canShorten && !shorten) setShorten(true);
     else if (hidden < maxHidden) setHidden((h) => Math.min(maxHidden, h + 1));
-  }, [hidden, maxHidden, steps, fitKey, shorten, canShorten]);
+  }, [hidden, maxHidden, steps, fitKey, shorten, canShorten, center]);
 
   // The <ol> remounts on every page, so watch the bar itself, and the page's
   // header slots (they fill in after the trail), for width changes. Refit
@@ -418,7 +435,7 @@ const Breadcrumbs = ({ steps: given, below = false, inline = false }) => {
       <ol ref={olRef} key={`${location.pathname}|${steps.map((s) => s.label).join("|")}`}>
         {items}
       </ol>
-      {setSlots && <div ref={leadRef} className="bc-lead" />}
+      {setSlots && <div ref={leadRef} className={`bc-lead${center ? " bc-center" : ""}`} />}
       {setSlots && <div ref={endRef} className="bc-end" />}
       {menuAnchor && folded.length > 0 && (
         <MoreMenu id={menuId} steps={folded} anchor={menuAnchor} onClose={closeMenu} />

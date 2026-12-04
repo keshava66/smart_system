@@ -4390,7 +4390,7 @@ function TopBar({
   return (
     <>
       <BreadcrumbSlot at="lead">
-        <div className="bdx bdx-bar">
+        <div className="bdx bdx-bar" data-bc-center="">
           <div className="cad" ref={setCadEl} data-tour="bdc-cadence" role="radiogroup" aria-label="Cadence">
             <span className="cad-pill" ref={pill} />
             <button type="button" role="radio" aria-checked={!delta} aria-label="Quarterly" className={!delta ? 'on' : ''} onClick={() => onCadence(false)}><I n="calendar" style={{ width: 13, height: 13 }} /><span className="cad-t">Quarterly</span></button>
