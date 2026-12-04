@@ -16,6 +16,7 @@ export const TOOL_CATALOG = [
   {
     id: 'dqe',
     title: 'Data Quality Engine',
+    short: 'DQE', // what the breadcrumb shows when the bar is tight
     description: 'Monitor and validate data migration with real-time quality checks, comprehensive validation reports, and detailed analytics.',
     icon: dqIcon, badge: 'NEW', path: '/dqe',
     permission: 'viewDQE', colorKey: 'red', category: 'Data',
@@ -327,7 +328,7 @@ export const breadcrumbFor = (pathname, search) => {
 
   // `param` names the URL level a step stands for ('tool' for the tool
   // itself), so a page can cut the trail at a level (useBreadcrumbExtra).
-  const steps = [home, { label: tool.crumb || tool.title, to: tool.path, param: 'tool' }];
+  const steps = [home, { label: tool.crumb || tool.title, short: tool.short, to: tool.path, param: 'tool' }];
   if (child) steps.push({ label: child.label, to: pathname });
   else walkTrail(tool, search).forEach((s) => steps.push({ label: s.label, param: s.param, to: `${tool.path}?${s.params}` }));
   // The current level isn't a link, but keeps its address in `self` for a

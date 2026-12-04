@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useDeferredValue, useEffe
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import ExecutiveView from './ExecutiveView';
-import { useBreadcrumbExtra } from '../components/Breadcrumbs';
+import { BreadcrumbSlot, useBreadcrumbExtra } from '../components/Breadcrumbs';
 import { apiEventSource, apiFetch } from '../utils/apiClient';
 import { useRBAC } from '../context/RBACContext';
 import { reducedMotion } from '../utils/motion';
@@ -4359,11 +4359,16 @@ const useIndicator = (wrapRef, pillRef, selector, key, inset = 0) => {
   }, [wrapRef, pillRef, selector, key, inset]);
 };
 
+// The page header lives in the portal's breadcrumb bar (like IT Checks), so
+// the page name and back button come from the trail, not a second bar here.
 function TopBar({
-  delta, onCadence, showBack, onBack, onPalette, canRun, canExec, valMode, onValidate, onValPick, onCompile,
+  delta, onCadence, onPalette, canRun, canExec, valMode, onValidate, onValPick, onCompile,
   onExec, onRefresh, refreshing, onTour, run, onShowRun, limited,
 }) {
-  const cad = useRef(null);
+  // The cadence switch mounts a beat after the page (the slot shows up once
+  // the bar has rendered), so the indicator re-measures when it appears.
+  const [cadEl, setCadEl] = useState(null);
+  const cad = useMemo(() => ({ current: cadEl }), [cadEl]);
   const pill = useRef(null);
   const [menu, setMenu] = useState(false);
   const [spin, setSpin] = useState(false);
@@ -4383,45 +4388,46 @@ function TopBar({
   const busy = run?.status === 'running';
 
   return (
-    <header className="top">
-      <div className="top-l" data-tour="bdc-env">
-        {showBack && <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to the Data Quality Engine" data-tip="Back" data-tip-always=""><I n="chevL" /></button>}
-        <div className="mark"><I n="analysis" /></div>
-        <div className="ttl"><div className="crumb">Data Quality Engine</div><h1 data-tip="Business Defined Checks">Business Defined Checks</h1></div>
-      </div>
-      <div className="cad" ref={cad} data-tour="bdc-cadence" role="radiogroup" aria-label="Cadence">
-        <span className="cad-pill" ref={pill} />
-        <button type="button" role="radio" aria-checked={!delta} className={!delta ? 'on' : ''} onClick={() => onCadence(false)}><I n="calendar" style={{ width: 13, height: 13 }} />Quarterly</button>
-        <button type="button" role="radio" aria-checked={delta} className={delta ? 'on' : ''} onClick={() => onCadence(true)}><I n="time" style={{ width: 13, height: 13 }} />Semi-Monthly<span className="live" /></button>
-      </div>
-      <div className="top-r" data-tour="bdc-actions">
-        {run && (
-          <button type="button" className="runpill" onClick={onShowRun} aria-label={`${run.label}: ${busy ? `${run.pct}%` : run.status}. Show progress`}>
-            {busy ? <span className="spinner" /> : <I n={run.status === 'ok' ? 'check' : 'alert'} style={{ width: 12, height: 12 }} />}
-            <span className="rp-t">{busy ? `${run.kind === 'compile' ? 'Compiling' : 'Validating'} · ` : run.status === 'ok' ? 'Run finished' : run.status === 'partial' ? 'Some rules failed' : 'Run failed'}</span>{busy && `${run.pct}%`}
-          </button>
-        )}
-        <button type="button" className="search-btn" onClick={onPalette} aria-label={`Search rules and actions (${MOD_KEY} K)`}><I n="search" /><span>Search rules and actions</span><kbd>{MOD_KEY} K</kbd></button>
-        {canRun && !limited && <button type="button" className="btn ghost blue" onClick={onCompile} disabled={busy} aria-label="Compile" data-tip="Compile rules" data-tip-always=""><I n="network" /><span className="bt">Compile</span></button>}
-        {canRun && (
-          <div className="split" ref={split}>
-            <button type="button" className="btn primary" onClick={onValidate} disabled={busy} aria-label={current.button}><I n="play" /><span>{current.button}</span></button>
-            <button type="button" className="btn primary caret" onClick={() => setMenu((m) => !m)} aria-label="Validation options" aria-expanded={menu} aria-haspopup="menu" disabled={busy}><I n="chevD" /></button>
-            <div className={`menu ${menu ? 'open' : ''}`} role="menu" aria-hidden={!menu}>
-              {modes.map((m) => (
-                <button type="button" role="menuitem" key={m.mode} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); onValPick(m.mode); }}>
-                  <span className="mi"><I n={m.icon} /></span><span><b>{m.label}</b><small>{m.desc}</small></span>
-                </button>
-              ))}
-            </div>
+    <>
+      <BreadcrumbSlot at="lead">
+        <div className="bdx bdx-bar">
+          <div className="cad" ref={setCadEl} data-tour="bdc-cadence" role="radiogroup" aria-label="Cadence">
+            <span className="cad-pill" ref={pill} />
+            <button type="button" role="radio" aria-checked={!delta} aria-label="Quarterly" className={!delta ? 'on' : ''} onClick={() => onCadence(false)}><I n="calendar" style={{ width: 13, height: 13 }} /><span className="cad-t">Quarterly</span></button>
+            <button type="button" role="radio" aria-checked={delta} aria-label="Semi-Monthly" className={delta ? 'on' : ''} onClick={() => onCadence(true)}><I n="time" style={{ width: 13, height: 13 }} /><span className="cad-t">Semi-Monthly</span><span className="live" /></button>
           </div>
-        )}
-        {canExec && <button type="button" className="btn ghost violet" onClick={onExec} aria-label="Executive View" data-tip="Executive View" data-tip-always=""><I n="dashboard" /><span className="bt">Executive View</span></button>}
-        <button type="button" className={`icon-btn ${spin || refreshing ? 'spin' : ''}`} onClick={() => { setSpin(true); onRefresh(); }}
-          onAnimationEnd={() => setSpin(false)} aria-label="Refresh data" data-tip="Refresh data" data-tip-always=""><I n="refresh" /></button>
-        <button type="button" className="icon-btn" onClick={onTour} aria-label="Take a tour" data-tip="Take a tour" data-tip-always=""><I n="help" /></button>
-      </div>
-    </header>
+          {run && (
+            <button type="button" className="runpill" onClick={onShowRun} aria-label={`${run.label}: ${busy ? `${run.pct}%` : run.status}. Show progress`}>
+              {busy ? <span className="spinner" /> : <I n={run.status === 'ok' ? 'check' : 'alert'} style={{ width: 12, height: 12 }} />}
+              <span className="rp-t">{busy ? `${run.kind === 'compile' ? 'Compiling' : 'Validating'} · ` : run.status === 'ok' ? 'Run finished' : run.status === 'partial' ? 'Some rules failed' : 'Run failed'}</span>{busy && `${run.pct}%`}
+            </button>
+          )}
+        </div>
+      </BreadcrumbSlot>
+      <BreadcrumbSlot at="end">
+        <div className="bdx bdx-bar top-r" data-tour="bdc-actions">
+          <button type="button" className="search-btn" onClick={onPalette} aria-label={`Search rules and actions (${MOD_KEY} K)`} data-tip={`Search rules and actions (${MOD_KEY} K)`} data-tip-always=""><I n="search" /><span>Search rules and actions</span><kbd>{MOD_KEY} K</kbd></button>
+          {canRun && !limited && <button type="button" className="btn ghost blue" onClick={onCompile} disabled={busy} aria-label="Compile" data-tip="Compile rules" data-tip-always=""><I n="network" /><span className="bt">Compile</span></button>}
+          {canRun && (
+            <div className="split" ref={split}>
+              <button type="button" className="btn primary" onClick={onValidate} disabled={busy} aria-label={current.button}><I n="play" /><span>{current.button}</span></button>
+              <button type="button" className="btn primary caret" onClick={() => setMenu((m) => !m)} aria-label="Validation options" aria-expanded={menu} aria-haspopup="menu" disabled={busy}><I n="chevD" /></button>
+              <div className={`menu ${menu ? 'open' : ''}`} role="menu" aria-hidden={!menu}>
+                {modes.map((m) => (
+                  <button type="button" role="menuitem" key={m.mode} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); onValPick(m.mode); }}>
+                    <span className="mi"><I n={m.icon} /></span><span><b>{m.label}</b><small>{m.desc}</small></span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {canExec && <button type="button" className="btn ghost violet" onClick={onExec} aria-label="Executive View" data-tip="Executive View" data-tip-always=""><I n="dashboard" /><span className="bt">Executive View</span></button>}
+          <button type="button" className={`icon-btn ${spin || refreshing ? 'spin' : ''}`} onClick={() => { setSpin(true); onRefresh(); }}
+            onAnimationEnd={() => setSpin(false)} aria-label="Refresh data" data-tip="Refresh data" data-tip-always=""><I n="refresh" /></button>
+          <button type="button" className="icon-btn tour-btn" onClick={onTour} aria-label="Take a tour" data-tip="Take a tour" data-tip-always=""><I n="help" /></button>
+        </div>
+      </BreadcrumbSlot>
+    </>
   );
 }
 
@@ -5352,23 +5358,21 @@ function Page({ onBack }) {
     // the pointer spotlight repaints its card on every move; skipped in light mode
     const move = (e) => { if (document.documentElement.hasAttribute('data-bdx-lite')) return; const s = e.target.closest?.('.spot'); if (s) spot(s, e.clientX, e.clientY); };
     node.addEventListener('pointermove', move, { passive: true });
-    const top = node.querySelector('.top');
     const bar = node.querySelector('.tabs-bar');
     const scroller = pageScroller(node);
-    // --top-h: height of the sticky header. --panel-min: the room left under
-    // the stuck tab bar. Every panel is at least that tall, so a short or
-    // still-loading tab (or a filter that empties a table) can't shrink the
-    // page under the reader and make the browser jump them up the page.
+    // --panel-min: the room left under the stuck tab bar. Every panel is at
+    // least that tall, so a short or still-loading tab (or a filter that
+    // empties a table) can't shrink the page under the reader and make the
+    // browser jump them up the page. The header sits in the breadcrumb bar,
+    // outside the scroller, so the tab bar sticks to the very top.
     const measure = () => {
-      const topH = getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0;
       const barH = bar.offsetHeight + (parseFloat(getComputedStyle(bar).marginBottom) || 0);
-      node.style.setProperty('--top-h', `${topH}px`);
       node.style.setProperty('--bar-h', `${barH}px`);
-      node.style.setProperty('--panel-min', `${Math.max(0, scroller.clientHeight - topH - barH)}px`);
+      node.style.setProperty('--panel-min', `${Math.max(0, scroller.clientHeight - barH)}px`);
     };
     measure();
     const ro = new ResizeObserver(measure);
-    [top, bar, scroller].forEach((el) => ro.observe(el));
+    [bar, scroller].forEach((el) => ro.observe(el));
     return () => { node.removeEventListener('pointermove', move); ro.disconnect(); };
   }, [spot, isExec]);
 
@@ -5585,7 +5589,7 @@ function Page({ onBack }) {
 
   return (
     <div className="bdx bdx-page" ref={root}>
-      <TopBar delta={delta} onCadence={setDelta} showBack={!!onBack} onBack={onBack} onPalette={heroFind} canRun={canRun} canExec={canExec}
+      <TopBar delta={delta} onCadence={setDelta} onPalette={heroFind} canRun={canRun} canExec={canExec}
         valMode={valMode} onValidate={validate} onValPick={pickValMode} onCompile={() => startRun('compile')}
         onExec={() => setExec(true)} onRefresh={() => refreshAll()} refreshing={summary.refreshing} onTour={startTour}
         run={run} onShowRun={() => setRunOpen(true)} limited={limited} />

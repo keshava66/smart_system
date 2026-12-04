@@ -239,6 +239,10 @@ html:has(.route-progress) { cursor:progress; }
   transition:background-color .2s, color .2s, transform .25s var(--bc-spring), clip-path .3s var(--bc-ease); }
 .bc li:first-child .bc-step { padding-left:12px; border-radius:8px 0 0 8px; clip-path:polygon(0 0, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, 0 100%); }
 .bc-txt { min-width:0; max-width:220px; overflow:hidden; text-overflow:ellipsis; }
+@media (max-width:1440px) {
+  .bc-full { display:none; }
+  .bc-txt[data-short]::before { content:attr(data-short); }
+}
 .bc-ic { display:block; flex-shrink:0; width:15px; height:15px; background-color:currentColor;
   -webkit-mask:var(--icon) center/contain no-repeat; mask:var(--icon) center/contain no-repeat; }
 .bc-link:hover, .bc-more:hover, .bc-more[aria-expanded="true"] { background:#e8e6e3; color:#b81200; transform:translateX(3px);

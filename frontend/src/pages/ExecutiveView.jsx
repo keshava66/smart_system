@@ -7,9 +7,9 @@ import recordsSrc    from "/icons/JJ_Icon_Unfold_All_More.svg";
 import closeSrc      from "/icons/JJ_Icon_Close.svg";
 import refreshSrc    from "/icons/JJ_Icon_Refresh_RGB.svg";
 import backgroundSrc from "/background.png";
-import logoSrc       from "/sh_logo.png";
 
 import { apiFetch } from '../utils/apiClient';
+import { BreadcrumbSlot } from '../components/Breadcrumbs';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    Executive View — Business Defined Checks
@@ -319,14 +319,12 @@ const KEYFRAMES = `
    sees its 1520px design width and gets the full layout below. On really
    small screens it isn't scaled, and these container queries (on the width
    the view really has) stack the sections instead. */
-.exv-head{container-type:inline-size}
 .exv-body{container-type:inline-size}
 .exv-pad{padding-left:28px;padding-right:28px}
 .exv-hero{display:grid;gap:16px;align-items:stretch;grid-template-columns:minmax(0,1fr)}
 .exv-grid3{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .exv-drill{display:flex;flex-direction:column;gap:16px;align-items:stretch}
 .exv-drill-card,.exv-drill-card.open{width:100%}
-.exv-head-in{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;min-height:62px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
 .exv-scope-top{display:flex;flex-direction:column;align-items:stretch;gap:24px}
 .exv-health{flex-wrap:wrap}
 .exv-drill-cols{grid-template-columns:minmax(0,1fr)!important}
@@ -355,9 +353,6 @@ const KEYFRAMES = `
   .exv-drill{flex-direction:row;align-items:flex-start}
   .exv-drill-card{flex:none;width:460px}
   .exv-drill-card.open{width:calc(100% - 796px)}
-}
-@media (max-width:640px){
-  .exv-head .exv-pad,.exv-head.exv-pad{padding-left:16px;padding-right:16px}
 }
 `;
 
@@ -1270,77 +1265,72 @@ export default function ExecutiveView({
       </div>
     );
   }
+  // The header lives in the portal's breadcrumb bar, no second bar here.
   const header = showHeader && (
-    <div className="exv-head bg-white border-b border-jj-gray-02">
-    <div className="exv-head-in exv-pad">
-      <div className="flex items-center gap-4 min-w-0">
-        <img src={logoSrc} alt="GRA SmartHub" style={{ height: 26, width: 'auto', display: 'block', flexShrink: 0 }} />
-      </div>
+    <>
+      <BreadcrumbSlot at="lead">
+        <div className="flex items-center gap-3 min-w-0">
+          {/* Cadence toggle — the parent (BusinessDefinedChecks) owns delta mode. */}
+          <div className="flex p-[3px] rounded-full bg-jj-gray-01 border border-jj-gray-02">
+            {[['Quarterly', false], ['Semi-Monthly', true]].map(([label, isDelta]) => {
+              const on = deltaMode === isDelta;
+              return (
+                <button
+                  type="button"
+                  key={label}
+                  onClick={() => onDeltaModeChange?.(isDelta)}
+                  aria-pressed={on}
+                  className="px-3.5 py-1.5 rounded-full font-johnson-text text-xs whitespace-nowrap"
+                  style={{
+                    fontWeight: on ? 700 : 400,
+                    color: on ? '#ffffff' : '#81766f',
+                    backgroundColor: on ? '#312c2a' : 'transparent',
+                    cursor: onDeltaModeChange ? 'pointer' : 'default',
+                    transition: 'background-color .2s ease, color .2s ease',
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
 
-      <div className="flex items-center gap-3.5 flex-wrap">
-        <div className="flex items-center gap-1.5 font-johnson-text text-xs text-jj-gray-06">
-          <span className="relative flex" style={{ width: 7, height: 7 }}>
-            <span className="absolute inset-0 rounded-full" style={{ backgroundColor: '#328714', animation: 'exec-pulse 2.6s ease-out infinite' }} />
-            <span className="relative rounded-full" style={{ width: 7, height: 7, backgroundColor: '#328714' }} />
-          </span>
-          {lastRunLabel ? `Last run ${lastRunLabel}` : (deltaMode ? 'Semi-Monthly data' : 'Quarterly data')}
+          <div className="hidden xl:flex items-center gap-1.5 font-johnson-text text-xs text-jj-gray-06 whitespace-nowrap">
+            <span className="relative flex" style={{ width: 7, height: 7 }}>
+              <span className="absolute inset-0 rounded-full" style={{ backgroundColor: '#328714', animation: 'exec-pulse 2.6s ease-out infinite' }} />
+              <span className="relative rounded-full" style={{ width: 7, height: 7, backgroundColor: '#328714' }} />
+            </span>
+            {lastRunLabel ? `Last run ${lastRunLabel}` : (deltaMode ? 'Semi-Monthly data' : 'Quarterly data')}
+          </div>
         </div>
+      </BreadcrumbSlot>
+      <BreadcrumbSlot at="end">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleRefresh} className={`${PILL} whitespace-nowrap`} aria-label="Refresh">
+            <RefreshIcon spin={refreshing} />
+            <span className="hidden lg:inline">Refresh</span>
+          </button>
 
-        {/* Cadence toggle — the parent (BusinessDefinedChecks) owns delta mode. */}
-        <div className="flex p-[3px] rounded-full bg-jj-gray-01 border border-jj-gray-02">
-          {[['Quarterly', false], ['Semi-Monthly', true]].map(([label, isDelta]) => {
-            const on = deltaMode === isDelta;
-            return (
-              <button
-                key={label}
-                onClick={() => onDeltaModeChange?.(isDelta)}
-                aria-pressed={on}
-                className="px-3.5 py-1.5 rounded-full font-johnson-text text-xs"
-                style={{
-                  fontWeight: on ? 700 : 400,
-                  color: on ? '#ffffff' : '#81766f',
-                  backgroundColor: on ? '#312c2a' : 'transparent',
-                  cursor: onDeltaModeChange ? 'pointer' : 'default',
-                  transition: 'background-color .2s ease, color .2s ease',
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
+          {onExitExec && (
+            <button
+              type="button"
+              onClick={onExitExec}
+              title="Back to the full Business Defined Checks workspace"
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full font-johnson-text text-[12.5px] font-bold text-white whitespace-nowrap"
+              style={{ backgroundColor: '#8c3bbb', transition: 'opacity .18s ease' }}
+            >
+              Standard View
+            </button>
+          )}
+
+          {onBack && (
+            <button type="button" onClick={onBack} className={`${PILL} whitespace-nowrap hidden md:flex`}>
+              Switch Check Type
+            </button>
+          )}
         </div>
-
-        <button
-          onClick={handleRefresh}
-          className={PILL}
-        >
-          <RefreshIcon spin={refreshing} />
-          Refresh
-        </button>
-
-        {onExitExec && (
-          <button
-            onClick={onExitExec}
-            title="Back to the full Business Defined Checks workspace"
-            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full font-johnson-text text-[12.5px] font-bold text-white"
-            style={{ backgroundColor: '#8c3bbb', transition: 'opacity .18s ease' }}
-          >
-            Standard View
-          </button>
-        )}
-
-        {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className={PILL}
-          >
-            Switch Check Type
-          </button>
-        )}
-      </div>
-    </div>
-    </div>
+      </BreadcrumbSlot>
+    </>
   );
 
   // Header + scroll body. Empty/error states use it too, so Refresh stays reachable.

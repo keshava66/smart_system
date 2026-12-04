@@ -50,6 +50,14 @@ export const BreadcrumbSlot = ({ at = "end", children }) => {
   return el ? createPortal(children, el) : null;
 };
 
+// A step with a short name (Data Quality Engine → DQE) shows it when the bar
+// is tight: the CSS hides the full name and puts the short one in its place.
+const Label = ({ step }) => (
+  <span className="bc-txt" data-short={step.short || undefined}>
+    {step.short ? <span className="bc-full">{step.label}</span> : step.label}
+  </span>
+);
+
 const Icon = ({ src, className = "" }) => (
   <span className={`bc-ic ${className}`} style={{ "--icon": `url("${src}")` }} aria-hidden="true" />
 );
@@ -84,7 +92,7 @@ const Current = ({ step }) => {
   return (
     <span ref={ref} className={`bc-step bc-cur${step.home ? " bc-home-cur" : ""}`} aria-current="page" data-bc-tip={step.label}>
       {step.home && <Icon src={homeIcon} />}
-      <span className="bc-txt">{step.label}</span>
+      <Label step={step} />
     </span>
   );
 };
@@ -110,8 +118,8 @@ const Step = ({ step }) => {
     );
   }
   return (
-    <Link className="bc-step bc-link" to={step.to} data-bc-tip={step.label} onClick={step.onSelect ? selectHandler(step) : undefined}>
-      <span className="bc-txt">{step.label}</span>
+    <Link className="bc-step bc-link" to={step.to} data-bc-tip={step.label} aria-label={step.short ? step.label : undefined} onClick={step.onSelect ? selectHandler(step) : undefined}>
+      <Label step={step} />
     </Link>
   );
 };
@@ -126,6 +134,9 @@ const tipTarget = (el) => {
   const t = el?.closest?.("[data-bc-tip]");
   if (!t) return null;
   if (t.hasAttribute("data-bc-tip-always")) return t;
+  // Showing the short name: the tip gives the full one.
+  const full = t.querySelector(".bc-full");
+  if (full && !full.getClientRects().length) return t;
   const txt = t.querySelector(".bc-txt");
   return txt && txt.scrollWidth > txt.clientWidth + 1 ? t : null;
 };

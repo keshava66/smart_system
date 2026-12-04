@@ -36,17 +36,7 @@
 @keyframes bdx-caret{50%{opacity:0}}
 @keyframes bdx-flow{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 @keyframes bdx-collapse{to{opacity:0;transform:translateX(40px);height:0;padding-top:0;padding-bottom:0;margin:0;border-width:0}}
-/* ═══ top bar ═══ */
-.bdx .top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:18px;padding:12px clamp(16px,3vw,40px);
-  background:#fff;
-  border-bottom:1px solid var(--line);animation:bdx-fade .6s ease both}
-.bdx .top-l{display:flex;align-items:center;gap:12px;min-width:0}
-.bdx .mark{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;color:#fff;flex:none;
-  background:linear-gradient(140deg,var(--red),#ff4a2e);box-shadow:0 10px 22px -10px rgba(235,23,0,.7);transition:background .5s ease}
-.bdx .mark .ico{width:19px;height:19px}
-.bdx .ttl{min-width:0}
-.bdx .crumb{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--g6);white-space:nowrap}
-.bdx .ttl h1{margin:2px 0 0;font-family:var(--display);font-weight:700;font-size:17px;letter-spacing:-.01em;white-space:nowrap}
+/* ═══ header: lives in the portal's breadcrumb bar (components/Breadcrumbs.jsx) ═══ */
 .bdx .icon-btn{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--g7);border:1px solid var(--line);background:rgba(255,255,255,.7);
   transition:transform .25s var(--ease),border-color .25s,color .25s,background .25s}
 .bdx .icon-btn:hover{transform:translateY(-2px);color:var(--accent);border-color:rgba(var(--accent-rgb),.4);background:#fff}
@@ -63,25 +53,25 @@
   background:rgba(255,255,255,.8);color:var(--g6);font-size:12.5px;min-width:250px;transition:border-color .25s,box-shadow .25s}
 .bdx .search-btn:hover{border-color:rgba(var(--accent-rgb),.4);box-shadow:0 10px 24px -18px rgba(var(--accent-rgb),.6)}
 .bdx .search-btn span{flex:1;text-align:left}
-/* The bar sizes itself, not the window: with the sidebar open there is less
-   room. The page name never folds; the search box turns into an icon first,
-   then the ghost buttons drop their labels, then the buttons wrap to a
-   second row. Only on a phone-sized bar does the name shorten.
-   A running job's pill takes ~160px, so its thresholds sit higher. */
-.bdx .top{container:bdxtop/inline-size;flex-wrap:wrap;row-gap:10px}
-.bdx .top-l{flex:none}
-.bdx .top-r{margin-left:auto}
-@container bdxtop (max-width:1740px){
-  .bdx .search-btn{min-width:0;width:36px;padding:0;justify-content:center}
-  .bdx .search-btn span,.bdx .search-btn kbd{display:none}
+/* Same .bdx scope so the page's colors and buttons apply. The bar is one row
+   and can't wrap, so as it gets tighter the search box turns into an icon,
+   then the ghost buttons and the cadence switch drop their labels. */
+.bdx.bdx-bar{display:flex;align-items:center;gap:8px;min-width:0;color:var(--g8);font-family:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
+.bdx-bar .cad{margin:0}
+@media (max-width:1700px){
+  .bdx-bar .search-btn{min-width:0;width:36px;padding:0;justify-content:center}
+  .bdx-bar .search-btn span,.bdx-bar .search-btn kbd{display:none}
 }
-@container bdxtop (max-width:1460px){.bdx .top .btn.ghost .bt{display:none}.bdx .top .btn.ghost{padding:0 10px}}
-@container bdxtop (max-width:600px){.bdx .top-l{flex:0 1 auto;min-width:0}}
-@container bdxtop (max-width:1900px){
-  .bdx .top:has(.runpill) .search-btn{min-width:0;width:36px;padding:0;justify-content:center}
-  .bdx .top:has(.runpill) .search-btn span,.bdx .top:has(.runpill) .search-btn kbd{display:none}
+@media (max-width:1440px){.bdx-bar .btn.ghost .bt{display:none}.bdx-bar .btn.ghost{padding:0 10px}}
+@media (max-width:1180px){.bdx-bar .cad-t{display:none}.bdx-bar .cad button{padding:0 11px}}
+@media (max-width:1023.98px){
+  /* the phone bar is short: smaller controls */
+  .bdx.bdx-bar{gap:6px}
+  .bdx-bar .btn,.bdx-bar .icon-btn,.bdx-bar .search-btn{height:32px}
+  .bdx-bar .icon-btn,.bdx-bar .search-btn{width:32px}
+  .bdx-bar .cad button{height:26px}
 }
-@container bdxtop (max-width:1620px){.bdx .top:has(.runpill) .btn.ghost .bt{display:none}.bdx .top:has(.runpill) .btn.ghost{padding:0 10px}}
+@media (max-width:720px){.bdx-bar .tour-btn{display:none}}
 .bdx kbd{font-family:var(--text);font-size:10.5px;padding:3px 7px;border-radius:6px;border:1px solid var(--g2);background:linear-gradient(#fff,#f7f5f3);box-shadow:0 2px 0 var(--g2);color:var(--g7)}
 .bdx .btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:10px;font-size:12.5px;font-weight:700;white-space:nowrap;
   transition:transform .25s var(--ease),box-shadow .25s,background .25s,filter .25s}
@@ -185,7 +175,7 @@
 .bdx .delta-flat{color:var(--g6);font-weight:700}
 .bdx .kpi svg{display:block}
 /* ═══ tabs ═══ */
-.bdx .tabs-bar{position:sticky;container-type:scroll-state;top:var(--top-h,63px);z-index:20;margin:22px calc(-1 * clamp(16px,4vw,64px)) 6px;padding:10px clamp(16px,4vw,64px);background:#f4f1ed}
+.bdx .tabs-bar{position:sticky;container-type:scroll-state;top:0;z-index:20;margin:22px calc(-1 * clamp(16px,4vw,64px)) 6px;padding:10px clamp(16px,4vw,64px);background:#f4f1ed}
 /* Once the bar is stuck, content slides under it: a short fade softens the
    cut edge so half-scrolled controls don't look broken. */
 .bdx .bar-fade{position:absolute;left:0;right:0;top:100%;height:10px;pointer-events:none;background:linear-gradient(#f4f1ed,rgba(244,241,237,0));opacity:0;transition:opacity .2s}
@@ -207,7 +197,7 @@
 .bdx .panel{min-height:var(--panel-min,0px);animation:bdx-rise .6s var(--ease) both}
 /* scroll target for a tab switch: where the panel's top settles, under the pinned header and tab bar.
    1px tall (pulled back by the margin) so the tab bar's bottom margin can't collapse through it */
-.bdx .panel-top{height:1px;margin-bottom:-1px;scroll-margin-top:calc(var(--top-h,0px) + var(--bar-h,0px))}
+.bdx .panel-top{height:1px;margin-bottom:-1px;scroll-margin-top:var(--bar-h,0px)}
 .bdx .card{position:relative;border-radius:20px;background:linear-gradient(165deg,rgba(255,255,255,.97),rgba(251,250,248,.92));border:1px solid var(--line);box-shadow:var(--shadow)}
 .bdx .card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 0}
 .bdx .card-t{display:flex;align-items:center;gap:10px;font-family:var(--display);font-weight:500;font-size:16px;letter-spacing:-.01em}
@@ -587,9 +577,7 @@
   .bdx .rt{max-width:170px}
 }
 @media (max-width:720px){
-  .bdx .crumb{display:none}
-  .bdx .top{position:relative}
-  .bdx .viz-stage{aspect-ratio:1/1}
+    .bdx .viz-stage{aspect-ratio:1/1}
   .bdx .card-h{flex-wrap:wrap;row-gap:4px}
   .bdx .digest .acts{display:none}
   .bdx .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -623,14 +611,15 @@
   .bdx .tour-card{left:16px!important}
 }
 /* ═══ page shell + additions for the live app ═══ */
-.bdx-page{min-height:100%;background:#f4f1ed;color:var(--g8);font-family:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
+/* isolate: the sticky tab bar stays under the breadcrumb bar's dropdowns */
+.bdx-page{isolation:isolate;min-height:100%;background:#f4f1ed;color:var(--g8);font-family:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
 .bdx-layer{color:var(--g8);font-family:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
 .bdx :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
 .bdx :focus:not(:focus-visible){outline:none}
 .bdx .trunc{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bdx .muted{color:var(--g6)}
 .bdx .wrap > [role="tabpanel"]{padding-bottom:80px}
-.bdx .explorer-anchor{scroll-margin-top:calc(var(--top-h,63px) + 72px)}
+.bdx .explorer-anchor{scroll-margin-top:72px}
 .bdx .tabs::-webkit-scrollbar{display:none}
 .bdx .dial-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
@@ -762,16 +751,14 @@
    through the container queries below, so the table never needs to scroll. */
 .bdx .twrap{overflow-x:clip;container:bdxt/inline-size}
 /* Column headers stick just under the stuck tab bar (6px: the bar's bottom margin, which --bar-h counts). */
-.bdx .twrap .t th,.bdx .dsx-cols{position:sticky;top:calc(var(--top-h,0px) + var(--bar-h,0px) - 6px);z-index:2}
+.bdx .twrap .t th,.bdx .dsx-cols{position:sticky;top:calc(var(--bar-h,0px) - 6px);z-index:2}
 .bdx .twrap .rt{max-width:clamp(120px,32cqi,440px)}
 @container bdxt (max-width:1180px){.bdx .c-trend{display:none}}
 @container bdxt (max-width:680px){.bdx .c-fail,.bdx .c-go{display:none}}
 @container bdxt (max-width:520px){.bdx .c-sev{display:none}.bdx .twrap .pb{min-width:76px}.bdx .t td,.bdx .t th{padding-left:10px;padding-right:10px}}
 @media (max-width:900px){.bdx .tab{padding:0 12px}}
 .bdx .delta-up,.bdx .delta-down,.bdx .delta-flat{white-space:nowrap}
-.bdx .ttl h1,.bdx .ttl .crumb{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bdx .top-l > .icon-btn,.bdx .top-l .mark{flex:none}
-@media (max-width:1360px){.bdx .runpill .rp-t{display:none}.bdx .runpill{padding:0 10px}.bdx .top{gap:12px}.bdx .top-r{gap:6px}}
+@media (max-width:1360px){.bdx .runpill .rp-t{display:none}.bdx .runpill{padding:0 10px}.bdx .top-r{gap:6px}}
 .bdx .dtable .t th,.bdx .dtable .t td{border-right:1px solid var(--g3);border-bottom:1px solid var(--g3)}
 .bdx .dtable .t thead th{border-bottom-color:var(--g4)}
 .bdx .dtable .t th:last-child,.bdx .dtable .t td:last-child{border-right:0}
