@@ -3,6 +3,7 @@ import { RecipientField } from '../components/CommunicationParts';
 import { ADDR_RE, splitAddresses } from '../components/communicationLib';
 import { ArrowLeft, ArrowRight, Bold, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Copy, Database, ExternalLink, FileText, Heading, Italic, KeyRound, Layers, Link2, List, ListOrdered, Lock, Mail, Paperclip, Sparkles, Table2, Trash2, X } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { BreadcrumbSlot } from '../../components/Breadcrumbs';
 import { buildConsumerDoc, downloadTextFile, tableUiUrl, tableUrl } from './dataApiDocs';
 import { aliasFromTable, baseUrl, bytes, cleanAlias, copyText, emptyPick, guideFilename, maskKey, pickReady, pickToSpec, plural, request, slugify, tablePath, useConfirm, usePage, useResource, useScramble, useToast } from './lib';
 import { Drawer, DrawerHead, ErrorBox, Orb, RowLimitField, Seg, Sk, SourceLogo, Spinner, Steps } from './ui';
@@ -417,9 +418,11 @@ export default function CreateWizard() {
         )}
 
         <div className="dh" style={{ paddingBottom: 4 }}>
-          <div className="between" style={{ alignItems: 'center', justifyContent: 'flex-end' }}>
-            <button type="button" className="btn" onClick={cancel} disabled={!!publishing}>Cancel</button>
-          </div>
+          <BreadcrumbSlot at="end">
+            <div className="dax dax-bar">
+              <button type="button" className="btn" onClick={cancel} disabled={!!publishing}>Cancel</button>
+            </div>
+          </BreadcrumbSlot>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <span className="kicker">STEP {step} OF 3</span>
             <h1 className="h-l" style={{ fontSize: 'clamp(34px,3.6vw,50px)' }}>{TITLES[step - 1]}</h1>

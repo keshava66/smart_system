@@ -108,14 +108,6 @@
 @keyframes dax-float2{to{transform:translate(70px,-40px) scale(1.1)}}
 .dax .hwrap{position:relative;max-width:1480px;margin:0 auto;padding:0 56px}
 
-.dax .hhead{display:flex;align-items:center;gap:18px;padding:22px 0}
-.dax .lockup{display:flex;flex-direction:column;line-height:1}
-.dax .lockup small{font-size:8.5px;color:var(--red);letter-spacing:.01em}
-.dax .lockup b{font-family:'JohnsonDisplay';font-weight:400;font-size:17px;color:var(--red);letter-spacing:-.01em}
-.dax .vrule{width:1px;height:30px;background:var(--line2)}
-.dax .ptitle{display:flex;flex-direction:column;gap:6px}
-.dax .ptitle span:first-child{font-size:13px;letter-spacing:.24em;color:var(--ink)}
-.dax .ptitle span:last-child{font-size:9.5px;letter-spacing:.28em;color:var(--muted)}
 .dax .capsule{display:flex;align-items:center;gap:0;padding:5px;border-radius:999px;background:rgba(255,255,255,.75);backdrop-filter:blur(10px);border:1px solid var(--line);box-shadow:0 10px 30px -22px rgba(49,44,42,.6)}
 .dax .capsule .cs{display:flex;align-items:baseline;gap:6px;padding:4px 14px;border-right:1px solid var(--line);font-size:11px;color:var(--muted);white-space:nowrap}
 .dax .capsule .cs b{font-family:'JohnsonDisplay';font-weight:400;font-size:16px;color:var(--ink)}
@@ -123,6 +115,29 @@
 .dax .kbd{font-size:10px;padding:2px 6px;border-radius:5px;border:1px solid var(--line2);background:#fff;color:var(--ink2);font-family:'JohnsonText'}
 .dax .jump{display:flex;align-items:center;gap:10px;padding:9px 10px 9px 14px;border-radius:12px;background:rgba(255,255,255,.8);border:1px solid var(--line);font-size:13px;color:var(--muted);min-width:220px;transition:all .2s}
 .dax .jump:hover{border-color:var(--ink);color:var(--ink)}
+
+/* Header pieces in the portal's breadcrumb bar (components/Breadcrumbs.jsx).
+   Same .dax scope so colours, buttons and tooltips apply. The bar is one row,
+   so labels drop to icons as it gets tighter. */
+.dax.dax-bar{display:flex;align-items:center;gap:8px;min-width:0;color:var(--ink);font-size:13px}
+.dax-bar .capsule{padding:4px;background:#f8f6f4;box-shadow:none;backdrop-filter:none}
+.dax-bar .capsule .cs{padding:3px 12px}
+.dax-bar .capsule .cs b{font-size:15px}
+.dax-bar .capsule .ok{padding:6px 12px}
+.dax-bar .jump{height:36px;padding:0 10px 0 12px;min-width:0}
+.dax-bar .dh2r{padding-top:0}
+@media (max-width:1600px){
+  .dax-bar .jump{width:36px;padding:0;justify-content:center}
+  .dax-bar .jump .jl,.dax-bar .jump .kbd{display:none}
+}
+@media (max-width:1280px){
+  .dax-bar .dh2r .btn .bl{display:none}
+  .dax-bar .dh2r .btn{width:36px;padding:0;justify-content:center}
+}
+@media (max-width:1023.98px){
+  .dax-bar .capsule .cs:nth-child(2){display:none}
+  .dax-bar .capsule .ok{letter-spacing:.1em}
+}
 
 .dax .eyebrow{display:inline-flex;align-items:center;gap:10px;align-self:flex-start;padding:7px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.85);font-size:10.5px;letter-spacing:.22em;color:var(--blue);white-space:nowrap}
 .dax .eyebrow i{width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 0 3px #eb170022}
@@ -295,7 +310,6 @@
 }
 @media (max-width:900px){
   .dax .hwrap{padding:0 16px}
-  .dax .hhead .capsule,.dax .hhead .jump,.dax .hhead .vrule,.dax .hhead .ptitle{display:none}
   .dax .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .dax .steps{grid-template-columns:1fr}
   .dax .gw{height:400px}
@@ -701,8 +715,6 @@
 .dax .tbar{margin-top:14px!important;padding:8px 44px!important;display:flex;align-items:center;gap:14px}
 .dax .tbar .tpills{padding:3px}
 .dax .tbar .tp{padding:7px 14px}
-.dax .tmini{display:none;align-items:center;gap:8px;font-family:'JohnsonDisplay';font-size:16px;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis;animation:dax-rise .25s both}
-.dax .tbar.stuck .tmini{display:inline-flex}
 .dax .tbar.stuck{box-shadow:0 10px 24px -20px rgba(49,44,42,.5)}
 .dax .dbody{padding-top:20px!important}
 @media (max-width:900px){.dax .dh2{flex-direction:column;padding:16px 16px 0}.dax .dh2r{padding-top:0}.dax .tbar{padding:8px 16px!important}.dax .desc{white-space:normal}}
@@ -823,7 +835,6 @@
 .dax .rchip{max-width:260px}
 .dax .rchip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dax .rtable td{max-width:260px;overflow:hidden;text-overflow:ellipsis}
-.dax .tmini{text-overflow:ellipsis}
 
 /* ---------- page shell (the app's own sidebar sits to the left) ---------- */
 .dax{font-family:'JohnsonText';color:var(--ink);font-size:14px}

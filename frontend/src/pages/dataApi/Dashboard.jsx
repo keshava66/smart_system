@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowRight, CircleAlert, CircleCheck, CircleDashed, Search, TrendingDown, TrendingUp } from 'lucide-react';
 import { API_COLORS, baseUrl, clock, copyText, daysOld, describeIp, fmt, fmtDur, greeting, pctChange, plural, relative, sourceLook, sum, toolOf, TOOLS, useLiveCalls, usePage, useToast } from './lib';
 import { Busybar, CountUp, Dot, ErrorBox, Kbd, Seg, Sk, SourceLogo, Spark, StackChart, ToolMark, ToolTile } from './ui';
+import { BreadcrumbSlot } from '../../components/Breadcrumbs';
 import aiIcon from '/icons/JJ_Icon_AI_RGB.svg';
 import vizIcon from '/icons/JJ_Icon_Data_Visualization.svg';
 import globeIcon from '/icons/JJ_Icon_Globe_RGB.svg';
@@ -473,25 +474,29 @@ export default function Dashboard() {
       <div className="glow2" />
       <div className="glow3" />
       <div className="hwrap">
-        <div className="hhead">
-          <div className="lockup"><small>J&amp;J Innovative Medicine</small><b>GRA SmartHub</b></div>
-          <span className="vrule" />
-          <div className="ptitle"><span>DATA API EXPORT</span><span>GLOBAL REGULATORY AFFAIRS</span></div>
-          <span style={{ flex: 1 }} />
-          <button type="button" className="jump" onClick={openPalette}>
-            <Search size={15} strokeWidth={1.8} aria-hidden="true" />
-            <span style={{ flex: 1, textAlign: 'left' }}>Jump to an API</span>
-            <Kbd>Ctrl K</Kbd>
-          </button>
-          <div className="capsule">
-            <span className="cs"><b>{totals.live_apis ?? '–'}</b> live APIs</span>
-            <span className="cs"><b>{data ? fmt(totals.calls) : '–'}</b> calls · {range}d</span>
-            <span className="ok">
-              <span className={`dot ${overview.error && !data ? '' : 'live'}`} style={overview.error && !data ? { background: 'var(--red)' } : undefined} />
-              {overview.error && !data ? 'GATEWAY UNREACHABLE' : 'GATEWAY ONLINE'}
-            </span>
+        {/* Header lives in the portal's breadcrumb bar: the trail names the page,
+            the gateway status sits in the middle, the jump search on the right */}
+        <BreadcrumbSlot at="lead">
+          <div className="dax dax-bar" data-bc-center="">
+            <div className="capsule">
+              <span className="cs"><b>{totals.live_apis ?? '–'}</b> live APIs</span>
+              <span className="cs"><b>{data ? fmt(totals.calls) : '–'}</b> calls · {range}d</span>
+              <span className="ok">
+                <span className={`dot ${overview.error && !data ? '' : 'live'}`} style={overview.error && !data ? { background: 'var(--red)' } : undefined} />
+                {overview.error && !data ? 'GATEWAY UNREACHABLE' : 'GATEWAY ONLINE'}
+              </span>
+            </div>
           </div>
-        </div>
+        </BreadcrumbSlot>
+        <BreadcrumbSlot at="end">
+          <div className="dax dax-bar">
+            <button type="button" className="jump" onClick={openPalette} aria-label="Jump to an API (Ctrl K)" data-tip="Jump to an API (Ctrl K)">
+              <Search size={15} strokeWidth={1.8} aria-hidden="true" />
+              <span className="jl">Jump to an API</span>
+              <Kbd>Ctrl K</Kbd>
+            </button>
+          </div>
+        </BreadcrumbSlot>
 
         <section className="herogrid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.08fr)', gap: 28, alignItems: 'center', padding: '34px 0 10px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 26, animation: 'dax-rise .8s both' }}>

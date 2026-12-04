@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeftRight, Binary, Braces, ChevronDown, ChevronRight, CircleAlert, CircleDashed, Clock, Copy, Download, Ellipsis, EyeOff, FileBox, Hash, KeyRound, Mail, Pause, Pencil, Play, RefreshCw, RotateCw, Search, ToggleLeft, Trash2, TrendingDown, TrendingUp, TriangleAlert, Type } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { BreadcrumbSlot, useBreadcrumbExtra } from '../../components/Breadcrumbs';
 import { buildConsumerDoc, downloadTextFile } from './dataApiDocs';
 import EndpointsTab from './Endpoints';
 import { ColumnChooser, TablePicker } from './Publish';
@@ -60,17 +61,6 @@ function Sidebar({ currentSlug }) {
   return (
     <aside className="side2" aria-label="Your APIs">
       <div className="sh">
-        <button type="button" className="row tlink" onClick={nav.home} data-tip="Back to the dashboard">
-          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, gap: 4 }}>
-            <span style={{ fontSize: 9, letterSpacing: '.24em', color: 'var(--red)' }}>GRA SMARTHUB</span>
-            <span className="disp" style={{ fontWeight: 400, fontSize: 20, lineHeight: 1.05 }}>
-              Data API <em style={{ color: 'var(--red)', fontWeight: 300 }}>Export</em>
-            </span>
-          </div>
-          <span style={{ fontSize: 10.5, color: 'var(--ink2)', background: '#fff', border: '1px solid var(--line)', borderRadius: 999, padding: '4px 10px', whiteSpace: 'nowrap' }}>
-            {overview.data ? `${apis.filter((a) => a.is_active).length} live · ${apis.length}` : '…'}
-          </span>
-        </button>
         <button type="button" className="btn red" style={{ justifyContent: 'center', padding: '11px 14px', fontSize: 13.5, borderRadius: 12 }} onClick={nav.create}>
           <span style={{ fontSize: 17, lineHeight: 0 }}>+</span> New API
         </button>
@@ -1212,6 +1202,16 @@ export default function Workspace({ slug, tabParam }) {
   const api = detail.data;
   const summary = overview.data?.apis?.find((a) => a.slug === slug);
 
+  // The trail shows the API's name, not its URL slug, then the open tab.
+  const apiName = api?.name || summary?.name || slug;
+  const crumbs = useMemo(() => {
+    const tabLabel = TABS.find(([id]) => id === tab)?.[1];
+    return tab === 'overview' || !tabLabel
+      ? [{ label: apiName }]
+      : [{ label: apiName, to: `/data-api?api=${enc(slug)}` }, { label: tabLabel }];
+  }, [apiName, slug, tab]);
+  useBreadcrumbExtra(crumbs, { after: 'tool' });
+
   const [cpm, setCpm] = useState(null);
   const readCpm = useCallback(async () => {
     const d = await request(`/data-api/recent-calls?limit=0&api_id=${enc(slug)}`);
@@ -1441,29 +1441,33 @@ export default function Workspace({ slug, tabParam }) {
                   </>
                 )}
               </div>
-              <div className="dh2r">
-                <button type="button" className="btn" onClick={togglePause} disabled={!!busy}>
-                  {busy === 'resume' ? 'Activating…' : api.is_active ? <><Pause size={13} strokeWidth={1.8} aria-hidden="true" /> Deactivate</> : <><Play size={13} strokeWidth={1.8} aria-hidden="true" /> Activate</>}
-                </button>
-                <button type="button" className="btn" onClick={() => emailKey(api)} data-tip="Email it under a Highly Restricted label through Communication Center"><Mail size={13} strokeWidth={1.8} aria-hidden="true" /> Email key</button>
-                {tab !== 'docs' && <button type="button" className="btn dark" onClick={downloadGuide} data-tip="Download the consumer guide (.md)"><Download size={13} strokeWidth={1.8} aria-hidden="true" /> Download guide</button>}
-                <span style={{ position: 'relative' }} ref={menuRef}>
-                  <button type="button" className="iconbtn" style={{ width: 36, height: 36 }} onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="More actions"><Ellipsis size={16} strokeWidth={1.8} aria-hidden="true" /></button>
-                  {menu && (
-                    <div className="menu" role="menu">
-                      <button type="button" role="menuitem" onClick={() => { setMenu(false); setEditing(true); }}><Pencil size={14} strokeWidth={1.8} aria-hidden="true" /> Edit name and description</button>
-                      <button type="button" role="menuitem" onClick={copyBase}><Copy size={14} strokeWidth={1.8} aria-hidden="true" /> Copy base URL</button>
-                      <button type="button" role="menuitem" onClick={rotate}><RotateCw size={14} strokeWidth={1.8} aria-hidden="true" /> Rotate key</button>
-                      <hr />
-                      <button type="button" role="menuitem" className="dz" onClick={remove}><Trash2 size={14} strokeWidth={1.8} aria-hidden="true" /> Delete API</button>
-                    </div>
-                  )}
-                </span>
-              </div>
+              <BreadcrumbSlot at="end">
+                <div className="dax dax-bar">
+                  <div className="dh2r">
+                    <button type="button" className="btn" onClick={togglePause} disabled={!!busy} aria-label={api.is_active ? 'Deactivate' : 'Activate'}
+                      data-tip={api.is_active ? 'Deactivate: calls get a 403 until you turn it back on' : 'Activate: the key starts working again'}>
+                      {busy === 'resume' ? <span className="bl">Activating…</span> : api.is_active ? <><Pause size={13} strokeWidth={1.8} aria-hidden="true" /> <span className="bl">Deactivate</span></> : <><Play size={13} strokeWidth={1.8} aria-hidden="true" /> <span className="bl">Activate</span></>}
+                    </button>
+                    <button type="button" className="btn" onClick={() => emailKey(api)} aria-label="Email key" data-tip="Email key: sent under a Highly Restricted label through Communication Center"><Mail size={13} strokeWidth={1.8} aria-hidden="true" /> <span className="bl">Email key</span></button>
+                    {tab !== 'docs' && <button type="button" className="btn dark" onClick={downloadGuide} aria-label="Download guide" data-tip="Download the consumer guide (.md)"><Download size={13} strokeWidth={1.8} aria-hidden="true" /> <span className="bl">Download guide</span></button>}
+                    <span style={{ position: 'relative' }} ref={menuRef}>
+                      <button type="button" className="iconbtn" style={{ width: 36, height: 36 }} onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="More actions" data-tip="More actions"><Ellipsis size={16} strokeWidth={1.8} aria-hidden="true" /></button>
+                      {menu && (
+                        <div className="menu" role="menu">
+                          <button type="button" role="menuitem" onClick={() => { setMenu(false); setEditing(true); }}><Pencil size={14} strokeWidth={1.8} aria-hidden="true" /> Edit name and description</button>
+                          <button type="button" role="menuitem" onClick={copyBase}><Copy size={14} strokeWidth={1.8} aria-hidden="true" /> Copy base URL</button>
+                          <button type="button" role="menuitem" onClick={rotate}><RotateCw size={14} strokeWidth={1.8} aria-hidden="true" /> Rotate key</button>
+                          <hr />
+                          <button type="button" role="menuitem" className="dz" onClick={remove}><Trash2 size={14} strokeWidth={1.8} aria-hidden="true" /> Delete API</button>
+                        </div>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              </BreadcrumbSlot>
             </div>
 
             <div className={`tbar ${stuck ? 'stuck' : ''}`} ref={tbar}>
-              <span className="tmini"><span className={`dot ${api.is_active ? 'live' : 'off'}`} />{api.name}</span>
               <div className="tpills" ref={pills} role="tablist" aria-label="API sections">
                 {ind && <span className="tind" style={{ left: ind.left, width: ind.width }} />}
                 {TABS.map(([id, label]) => (
