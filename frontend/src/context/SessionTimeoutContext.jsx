@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
+import SessionCard from '../components/SessionCard';
+import { RESUME_CARD_KEY } from '../utils/signInHold';
 import { useAuth } from './AuthContext';
 import { logAuditEvent } from '../utils/auditLog';
 import { usePerfTier } from '../utils/perfTier';
@@ -440,64 +442,21 @@ function SessionExpiredCard({ onSignIn }) {
     buttonRef.current?.focus();
   }, []);
 
+  const body = `You were signed out after ${limitText} without activity, to protect the data on screen.`;
+
   const signIn = () => {
     if (busy) return;
     setBusy(true);
+    // The page reloads on the way back from Microsoft. This tells it to show
+    // this card again, still signing in, until the page is back (index.html,
+    // components/SignInVeil.jsx), instead of a different loading screen.
+    try { sessionStorage.setItem(RESUME_CARD_KEY, JSON.stringify({ body })); } catch { /* the splash shows instead */ }
     onSignIn();
   };
 
-  const overlayCls = fancy
-    ? 'bg-[rgba(241,239,237,0.55)] backdrop-blur-[22px] backdrop-saturate-150 animate-[sx-fade_260ms_ease-out]'
-    : 'bg-jj-gray-01/[0.97]';
-  const cardCls = fancy
-    ? 'shadow-[0_34px_80px_-28px_rgba(0,0,0,0.35)] animate-[sx-rise_260ms_ease-out]'
-    : 'shadow-[0_8px_24px_rgba(0,0,0,0.18)]';
-
   return (
-    <div
-      data-session-expired
-      className={`fixed inset-0 z-[999999] flex items-center justify-center box-border px-6 py-12 font-johnson-text ${overlayCls}`}
-    >
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="sx-title"
-        aria-describedby="sx-body"
-        className={`w-full max-w-[480px] bg-jj-white rounded-[14px] overflow-hidden [contain:layout_paint] ${cardCls}`}
-      >
-        <div className="h-[3px] bg-jj-red" />
-        <div className="px-[34px] pt-[30px] pb-[26px]">
-          <div className="flex items-center gap-2">
-            <span className="w-[7px] h-[7px] rounded-full bg-jj-red flex-none" />
-            <span className="text-[11px] font-normal tracking-[0.11em] uppercase text-jj-gray-06">Session ended</span>
-          </div>
-          <h2 id="sx-title" className="mt-3 font-johnson-display font-bold text-[26px] leading-[1.12] tracking-[-0.01em] text-jj-gray-08">
-            Your session has expired
-          </h2>
-          <p id="sx-body" className="mt-3 text-[15px] leading-[1.6] text-jj-gray-07 max-w-[42ch]">
-            {`You were signed out after ${limitText} without activity, to protect the data on screen.`}
-          </p>
-          <button
-            ref={buttonRef}
-            type="button"
-            onClick={signIn}
-            disabled={busy}
-            aria-busy={busy || undefined}
-            className={`mt-[26px] w-full border-0 px-6 py-3.5 rounded-lg bg-jj-red text-jj-white font-johnson-text font-bold text-[15px] cursor-pointer hover:bg-jj-maroon-05 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jj-red disabled:cursor-wait disabled:opacity-80 ${fancy ? 'transition-colors duration-150' : ''}`}
-          >
-            {busy ? 'Opening sign-in…' : 'Sign back in'}
-          </button>
-          <p className="mt-4 text-[12.5px] leading-normal text-jj-gray-06">
-            You will come back to this page after signing in.
-          </p>
-        </div>
-      </div>
-      {fancy && (
-        <style>{`
-          @keyframes sx-fade { from { opacity: 0; } to { opacity: 1; } }
-          @keyframes sx-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-        `}</style>
-      )}
+    <div data-session-expired className={`sx-overlay${fancy ? ' frost enter' : ''}`}>
+      <SessionCard body={body} busy={busy} onSignIn={signIn} buttonRef={buttonRef} />
     </div>
   );
 }

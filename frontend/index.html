@@ -13,6 +13,36 @@
       .boot-spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #e8e6e3; border-top-color: #eb1700; animation: boot-spin 0.9s linear infinite; }
       .boot-msg { margin: 0; font-size: 14px; color: #312c2a; background: rgba(255, 255, 255, 0.85); padding: 6px 14px; border-radius: 6px; }
       @keyframes boot-spin { to { transform: rotate(360deg); } }
+      /* Session-expired card (context/SessionTimeoutContext.jsx). Plain CSS here so the same card can
+         also be drawn before the app loads, when coming back from signing in (script below). */
+      @font-face { font-family: 'JohnsonText'; src: url('/fonts/JohnsonText-Regular.otf') format('opentype'); font-weight: 400; font-display: block; }
+      @font-face { font-family: 'JohnsonText'; src: url('/fonts/JohnsonText-Bold.otf') format('opentype'); font-weight: 700; font-display: block; }
+      @font-face { font-family: 'JohnsonDisplay'; src: url('/fonts/JohnsonDisplay-Bold.otf') format('opentype'); font-weight: 700; font-display: block; }
+      .sx-overlay { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 48px 24px; background: #f1efed; font-family: JohnsonText, Arial, sans-serif; transition: opacity 220ms ease; }
+      .sx-overlay.frost { background: rgba(241, 239, 237, 0.55); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); }
+      .sx-overlay.enter { animation: sx-fade 260ms ease-out; }
+      .sx-overlay.enter .sx-card { animation: sx-rise 260ms ease-out; }
+      .sx-overlay.out { opacity: 0; pointer-events: none; }
+      .sx-card { width: 100%; max-width: 480px; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 34px 80px -28px rgba(0, 0, 0, 0.35); }
+      .sx-bar { height: 3px; background: #eb1700; }
+      .sx-in { padding: 30px 34px 26px; }
+      .sx-kick { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 0.11em; text-transform: uppercase; color: #81766f; }
+      .sx-kick i { width: 7px; height: 7px; border-radius: 50%; background: #eb1700; flex: none; }
+      .sx-title { margin: 12px 0 0; font-family: JohnsonDisplay, Arial, sans-serif; font-weight: 700; font-size: 26px; line-height: 1.12; letter-spacing: -0.01em; color: #312c2a; }
+      .sx-body { margin: 12px 0 0; font-size: 15px; line-height: 1.6; color: #6e6259; max-width: 42ch; }
+      .sx-btn { margin-top: 26px; width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; border: 0; padding: 14px 24px; border-radius: 8px; background: #eb1700; color: #fff; font-family: JohnsonText, Arial, sans-serif; font-weight: 700; font-size: 15px; line-height: 1.4; cursor: pointer; transition: background-color 150ms; }
+      .sx-btn:hover { background: #9e0000; }
+      .sx-btn:focus-visible { outline: 2px solid #eb1700; outline-offset: 2px; }
+      .sx-btn[aria-busy="true"], .sx-btn[aria-busy="true"]:hover { background: #eb1700; cursor: wait; }
+      .sx-spin { width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #fff; flex: none; animation: boot-spin 0.8s linear infinite; }
+      .sx-dots { display: inline-block; width: 1.1em; text-align: left; clip-path: inset(0 100% 0 0); animation: sx-dots 1.2s steps(4, jump-none) infinite; }
+      .sx-note { margin: 16px 0 0; font-size: 12.5px; line-height: 1.5; color: #81766f; }
+      @keyframes sx-fade { from { opacity: 0; } }
+      @keyframes sx-rise { from { opacity: 0; transform: translateY(8px); } }
+      @keyframes sx-dots { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+      html.reduce-motion .sx-overlay, html.reduce-motion .sx-overlay.enter, html.reduce-motion .sx-overlay.enter .sx-card { animation: none; transition: none; }
+      html.reduce-motion .sx-dots { animation: none; clip-path: none; }
+      @media (prefers-reduced-motion: reduce) { .sx-overlay, .sx-overlay.enter, .sx-overlay.enter .sx-card { animation: none; transition: none; } .sx-dots { animation: none; clip-path: none; } }
       /* The same splash, kept over the app after a sign-in redirect until the page is ready (components/SignInVeil.jsx) */
       .boot-veil { position: fixed; inset: 0; z-index: 2147483000; transition: opacity 220ms ease; }
       .boot-veil.out { opacity: 0; pointer-events: none; }
@@ -34,6 +64,19 @@
         document.getElementById('boot-msg').textContent = 'Signing you in...';
         // Back from Microsoft: the app keeps this splash up until the page is ready
         window.__SH_SIGNING_IN = true;
+        // Signed back in from the session-expired card: show that card again, still
+        // signing in, instead of the splash (SignInVeil takes it over once the app loads)
+        try {
+          var resume = JSON.parse(sessionStorage.getItem('sh_resume_card') || 'null');
+          if (resume && typeof resume.body === 'string') {
+            var root = document.getElementById('root');
+            root.innerHTML = '<div class="sx-overlay" role="status"><div class="sx-card"><div class="sx-bar"></div><div class="sx-in">'
+              + '<div class="sx-kick"><i></i>Session ended</div><h2 class="sx-title">Your session has expired</h2><p class="sx-body"></p>'
+              + '<button type="button" class="sx-btn" aria-busy="true" disabled><span class="sx-spin"></span><span>Signing in<span class="sx-dots">...</span></span></button>'
+              + '<p class="sx-note">You will come back to this page after signing in.</p></div></div></div>';
+            root.querySelector('.sx-body').textContent = resume.body;
+          }
+        } catch (e) { /* storage unavailable: the splash stays */ }
       }
     </script>
     <script type="module" src="./src/main.jsx"></script>
