@@ -13,6 +13,11 @@
       .boot-spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #e8e6e3; border-top-color: #eb1700; animation: boot-spin 0.9s linear infinite; }
       .boot-msg { margin: 0; font-size: 14px; color: #312c2a; background: rgba(255, 255, 255, 0.85); padding: 6px 14px; border-radius: 6px; }
       @keyframes boot-spin { to { transform: rotate(360deg); } }
+      /* The same splash, kept over the app after a sign-in redirect until the page is ready (components/SignInVeil.jsx) */
+      .boot-veil { position: fixed; inset: 0; z-index: 2147483000; transition: opacity 220ms ease; }
+      .boot-veil.out { opacity: 0; pointer-events: none; }
+      @media (prefers-reduced-motion: reduce) { .boot-veil { transition: none; } }
+      html.reduce-motion .boot-veil { transition: none; }
     </style>
   </head>
   <body>
@@ -27,6 +32,8 @@
     <script>
       if (/[#&?](code|state)=/.test(location.href)) {
         document.getElementById('boot-msg').textContent = 'Signing you in...';
+        // Back from Microsoft: the app keeps this splash up until the page is ready
+        window.__SH_SIGNING_IN = true;
       }
     </script>
     <script type="module" src="./src/main.jsx"></script>

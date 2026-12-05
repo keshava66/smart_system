@@ -9,6 +9,8 @@ import { AssistantSettingsProvider, useAssistantSettings } from "./context/Assis
 import { useAuth } from "./context/AuthContext";
 import { usePageTracking } from "./hooks/usePageTracking";
 import ProtectedRoute from "./components/ProtectedRoute";
+import SignInVeil from "./components/SignInVeil";
+import { useSignInHold } from "./utils/signInHold";
 import { consumeReturnPath } from "./utils/sessionKeys";
 import { describeLocation } from "./config/tools";
 import { recordVisit } from "./utils/recentTools";
@@ -69,6 +71,7 @@ const PREFETCH = [
 // Spinner while a page file downloads. Held back a moment, so a fast
 // (or cached) load never flashes it.
 const PageLoading = () => {
+  useSignInHold();
   const [show, setShow] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setShow(true), 200);
@@ -157,6 +160,7 @@ const PrefetchPages = () => {
 const PermissionRoute = ({ permission, children }) => {
   const { loading: rbacLoading, hasPermission, configError, retryRBACConfig } = useRBAC();
   const { loading: authLoading } = useAuth();
+  useSignInHold(authLoading || rbacLoading);
 
   if (authLoading || rbacLoading) {
     return (
@@ -520,6 +524,7 @@ const AppLayout = () => {
 export default function App() {
   return (
     <BrowserRouter>
+      <SignInVeil />
       <AuthProvider>
         <AuthRedirectHandler />
         <Routes>

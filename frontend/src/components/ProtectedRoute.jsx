@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isSessionEnding, saveReturnPath } from '../utils/sessionKeys';
+import { useSignInHold } from '../utils/signInHold';
 
 const Spinner = ({ message }) => (
   <div className="flex items-center justify-center min-h-screen bg-jj-gray-01">
@@ -14,6 +15,7 @@ const Spinner = ({ message }) => (
 
 const ProtectedRoute = ({ children }) => {
   const { authenticated, loading, expired } = useAuth();
+  useSignInHold(!expired && loading);
 
   // Timed out: the layout stays up (page content removed, frosted) under the
   // "session expired" card until the user signs back in.
