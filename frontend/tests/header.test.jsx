@@ -52,9 +52,9 @@ const pressOutside = () => act(() => {
 });
 
 describe('Header', () => {
-  it('shows the app name as GRA-SmartHub', () => {
+  it('shows the app name as GRA - SmartHub', () => {
     openMenu({ name: 'Rivera, Ana', email: 'ana.rivera@its.jnj.com' });
-    expect(host.querySelector('header').textContent).toContain('GRA-SmartHub');
+    expect(host.querySelector('header').textContent).toContain('GRA - SmartHub');
   });
 
   it('shows the email and its copy button when the account has one', () => {
