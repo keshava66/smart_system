@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
+import { MOD_KEY } from "../utils/platform";
 
-const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘" : "Ctrl";
+const mod = MOD_KEY;
 
 // Only keys the portal actually listens for; keep in step with the handlers
 // in Dashboard.jsx, Sidebar.jsx and BusinessDefinedChecks.jsx.

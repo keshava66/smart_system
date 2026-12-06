@@ -1,52 +1,37 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Check, ChevronDown, ChevronRight, Copy, Keyboard, LogOut, Megaphone, ShieldCheck, Sparkles, Waves } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
-import { useRBAC } from "../context/RBACContext";
-import { useAssistantSettings } from "../context/AssistantSettingsContext";
-import { useProfilePhoto } from "../hooks/useProfilePhoto";
-import { NARROW, useMediaQuery } from "../hooks/useMediaQuery";
-import { PALETTE_EVENT } from "../utils/events";
-import { saveReducedMotion, useReducedMotion } from "../utils/motion";
-import { firstLast } from "../utils/displayName";
-import Breadcrumbs from "./Breadcrumbs";
-import MenuButton from "./MenuButton";
-import ShortcutsDialog from "./ShortcutsDialog";
-import SignOutDialog from "./SignOutDialog";
-import searchIcon  from "/icons/JJ_Icon_Search_RGB.svg";
-import jjLogo      from "/jj-logo.png";
-import jjMark      from "/jj-logo-small.png";
-import collapseIcon from "/icons/JJ_Icon_Chevron_Left.svg";
-import expandIcon   from "/icons/JJ_Icon_Chevron_Right.svg";
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Check, ChevronDown, ChevronRight, Copy, Keyboard, LogOut, Megaphone, ShieldCheck, Sparkles, Waves } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useRBAC } from '../context/RBACContext';
+import { useAssistantSettings } from '../context/AssistantSettingsContext';
+import { useProfilePhoto } from '../hooks/useProfilePhoto';
+import { NARROW, useMediaQuery } from '../hooks/useMediaQuery';
+import { FIRST_ITEM, LAST_ITEM, focusMenuItem, moveMenuFocus, useDismissOutside } from '../hooks/useMenuNav';
+import { PALETTE_EVENT } from '../utils/events';
+import { saveReducedMotion, useReducedMotion } from '../utils/motion';
+import { firstLast } from '../utils/displayName';
+import { cn } from '../utils/cn';
+import { isMac } from '../utils/platform';
+import Brand from './Brand';
+import Breadcrumbs from './Breadcrumbs';
+import MenuButton from './MenuButton';
+import ShortcutsDialog from './ShortcutsDialog';
+import SignOutDialog from './SignOutDialog';
+import searchIcon from '/icons/JJ_Icon_Search_RGB.svg';
+import jjLogo from '/jj-logo.png';
+import jjMark from '/jj-logo-small.png';
+import collapseIcon from '/icons/JJ_Icon_Chevron_Left.svg';
+import expandIcon from '/icons/JJ_Icon_Chevron_Right.svg';
 
 // ------------------------------------------------------------ menu behaviour
 
-const ITEM_SELECTOR = '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])';
-
-const NAV_KEYS = {
-  ArrowDown: (index, count) => (index + 1) % count,
-  ArrowUp: (index, count) => (index <= 0 ? count - 1 : index - 1),
-  Home: () => 0,
-  End: (_index, count) => count - 1,
-};
-
 const OPEN_KEYS = { ArrowDown: 'first', ArrowUp: 'last' };
-
-const menuItems = (menu) => (menu ? [...menu.querySelectorAll(ITEM_SELECTOR)] : []);
-
-const focusItemAt = (menu, pickIndex) => {
-  const items = menuItems(menu);
-  if (items.length === 0) return;
-  const current = items.indexOf(document.activeElement);
-  items[pickIndex(current, items.length)].focus();
-};
-
-const OPEN_FOCUS = { first: NAV_KEYS.Home, last: NAV_KEYS.End };
+const OPEN_FOCUS = { first: FIRST_ITEM, last: LAST_ITEM };
 
 // Keyboard opens land on an item; pointer opens focus the panel so arrows still work.
 const focusOnOpen = (menu, target) => {
   const pickIndex = OPEN_FOCUS[target];
-  if (pickIndex) focusItemAt(menu, pickIndex);
+  if (pickIndex) focusMenuItem(menu, pickIndex);
   else menu.focus({ preventScroll: true });
 };
 
@@ -89,10 +74,7 @@ const useMenu = () => {
       closeAndRestoreFocus();
       return;
     }
-    const pickIndex = NAV_KEYS[event.key];
-    if (!pickIndex) return;
-    event.preventDefault();
-    focusItemAt(menuRef.current, pickIndex);
+    moveMenuFocus(event, menuRef.current);
   }, [closeAndRestoreFocus]);
 
   useEffect(() => {
@@ -101,14 +83,7 @@ const useMenu = () => {
     openFocus.current = null;
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const dismissOutside = (event) => {
-      if (!containerRef.current?.contains(event.target)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', dismissOutside);
-    return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, [open]);
+  useDismissOutside(open, (target) => !!containerRef.current?.contains(target), close);
 
   return { open, close, toggle, triggerRef, menuRef, containerRef, onTriggerKeyDown, onMenuKeyDown };
 };
@@ -139,11 +114,6 @@ const useCopyText = () => {
 
   return { status, copy };
 };
-
-// ------------------------------------------------------------ account menu
-
-// Joins class names, dropping falsy entries so conditions stay flat.
-const cn = (...classes) => classes.filter(Boolean).join(' ');
 
 // ---------------------------------------------------------------- avatar
 
@@ -330,6 +300,7 @@ const IdentityCard = ({ user, photo, photoLoading, role }) => {
   const copied = status === 'copied';
 
   const copyEmail = useCallback(() => copy(user.email), [copy, user.email]);
+  const hasEmail = !!user.email;
 
   // Without clipboard access, select the address so the person can copy it by hand.
   useEffect(() => {
@@ -341,26 +312,28 @@ const IdentityCard = ({ user, photo, photoLoading, role }) => {
       <UserAvatar photo={photo} loading={photoLoading} name={user.name} size="lg" className="ring-2 ring-white" />
       <div className="min-w-0 flex-1">
         <p className="text-balance break-words font-johnson-display text-[15px] leading-5 text-jj-gray-08">{user.name}</p>
-        <div className="mt-0.5 flex min-w-0 items-center gap-1">
-          <span ref={emailRef} title={user.email} className="min-w-0 select-text truncate font-johnson-text text-xs leading-6 text-jj-gray-07">
-            {user.email}
-          </span>
-          <button
-            type="button"
-            role="menuitem"
-            aria-label="Copy email address"
-            onClick={copyEmail}
-            className={cn(
-              'relative grid size-6 shrink-0 place-items-center rounded-md outline-none transition-colors duration-150',
-              'after:absolute after:left-1/2 after:top-1/2 after:size-9 after:-translate-x-1/2 after:-translate-y-1/2',
-              'hover:bg-white focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-jj-red/50',
-              copied ? 'text-jj-green-03' : 'text-jj-gray-07 hover:text-jj-gray-08',
-            )}
-          >
-            <Copy aria-hidden="true" strokeWidth={1.75} className={cn(ICON_SWAP, copied ? ICON_HIDDEN : ICON_SHOWN)} />
-            <Check aria-hidden="true" strokeWidth={2.25} className={cn(ICON_SWAP, copied ? ICON_SHOWN : ICON_HIDDEN)} />
-          </button>
-        </div>
+        {hasEmail && (
+          <div className="mt-0.5 flex min-w-0 items-center gap-1">
+            <span ref={emailRef} title={user.email} className="min-w-0 select-text truncate font-johnson-text text-xs leading-6 text-jj-gray-07">
+              {user.email}
+            </span>
+            <button
+              type="button"
+              role="menuitem"
+              aria-label="Copy email address"
+              onClick={copyEmail}
+              className={cn(
+                'relative grid size-6 shrink-0 place-items-center rounded-md outline-none transition-colors duration-150',
+                'after:absolute after:left-1/2 after:top-1/2 after:size-9 after:-translate-x-1/2 after:-translate-y-1/2',
+                'hover:bg-white focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-jj-red/50',
+                copied ? 'text-jj-green-03' : 'text-jj-gray-07 hover:text-jj-gray-08',
+              )}
+            >
+              <Copy aria-hidden="true" strokeWidth={1.75} className={cn(ICON_SWAP, copied ? ICON_HIDDEN : ICON_SHOWN)} />
+              <Check aria-hidden="true" strokeWidth={2.25} className={cn(ICON_SWAP, copied ? ICON_SHOWN : ICON_HIDDEN)} />
+            </button>
+          </div>
+        )}
         {role && (
           <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white py-0.5 pl-1.5 pr-2.5 font-johnson-text text-xs leading-5 text-jj-red ring-1 ring-inset ring-jj-red/15">
             <ShieldCheck aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
@@ -376,7 +349,9 @@ const IdentityCard = ({ user, photo, photoLoading, role }) => {
 // ---------------------------------------------------------------- account menu
 
 const WHATS_NEW_PATH = '/communication-center?tab=whats-new';
-const FALLBACK_EMAIL = 'email@its.jnj.com';
+
+// Only something that looks like an address; no email means no email row.
+const realEmail = (user) => [user?.email, user?.username].find((v) => typeof v === 'string' && v.includes('@')) || '';
 
 // Directory names carry suffixes like "[Contractor]"; the menu shows the plain name.
 const cleanName = (user) => (user?.name || user?.username || 'User').replace(/\s*\[.*?\]\s*/g, ' ').trim();
@@ -405,7 +380,7 @@ const UserMenu = () => {
   // The What's New tab lives in Communication Center, so only people who can open it get the link.
   const canSeeWhatsNew = hasPermission('sendCommunications');
   const roleName = roleDefinition?.name || '';
-  const account = { name: cleanName(user), email: user?.email || user?.username || FALLBACK_EMAIL };
+  const account = { name: cleanName(user), email: realEmail(user) };
   const shortName = firstLast(account.name);
 
   const toggleAssistant = useCallback(() => setAssistantEnabled(!assistantEnabled), [assistantEnabled, setAssistantEnabled]);
@@ -513,9 +488,6 @@ const FILTER_RED  = 'brightness(0) saturate(100%) invert(17%) sepia(100%) satura
 const FILTER_GRAY = 'brightness(0) saturate(100%) invert(42%) sepia(6%) saturate(656%) hue-rotate(346deg) brightness(92%) contrast(88%)';
 
 
-// macOS shows ⌘K, everything else Ctrl+K.
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
-
 export default function Header({ navOpen = true, onToggleNav }) {
   const narrow = useMediaQuery(NARROW);
 
@@ -561,8 +533,7 @@ export default function Header({ navOpen = true, onToggleNav }) {
           {navOpen ? (
             <img src={jjLogo} alt="Johnson & Johnson" className="h-10 object-contain" />
           ) : (
-            // the file has wide empty margins; crop to the letters
-            <img src={jjMark} alt="Johnson & Johnson" className="w-[52px] h-[22px]" style={{ objectViewBox: 'inset(28% 17.5% 28.2% 17.5%)' }} />
+            <img src={jjMark} alt="Johnson & Johnson" className="w-[52px] h-[22px] object-contain" />
           )}
           {onToggleNav && navOpen && toggleButton}
         </div>
@@ -574,11 +545,7 @@ export default function Header({ navOpen = true, onToggleNav }) {
       </div>
 
       {/* Wordmark */}
-      <div className="flex items-center flex-shrink-0 gap-1.5 sm:gap-2 whitespace-nowrap">
-        <span className="font-johnson-display font-bold text-xl sm:text-2xl lg:text-3xl text-jj-red">GRA</span>
-        <span className="hidden sm:inline font-johnson-display text-2xl text-jj-gray-07" aria-hidden="true">-</span>
-        <span className="font-johnson-display text-base sm:text-xl lg:text-2xl uppercase tracking-wider sm:tracking-widest text-jj-gray-07">SmartHub</span>
-      </div>
+      <Brand className="flex-shrink-0 text-xl sm:text-2xl lg:text-3xl" />
 
       <div className="flex items-center justify-end flex-shrink-0 flex-grow basis-0 gap-2 sm:gap-3">
 

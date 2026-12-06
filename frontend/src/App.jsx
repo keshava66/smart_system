@@ -18,6 +18,7 @@ import LoginPage from "./pages/LoginPage";
 import LogoutPage from "./pages/LogoutPage";
 import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
+import Brand from "./components/Brand";
 import MenuButton from "./components/MenuButton";
 import Breadcrumbs, { BreadcrumbProvider } from "./components/Breadcrumbs";
 import { NARROW, WIDE, useMediaQuery } from "./hooks/useMediaQuery";
@@ -300,9 +301,7 @@ const AppLayoutInner = () => {
         <div className="relative z-40 flex items-center gap-2 h-14 flex-shrink-0 px-2 bg-white border-b border-jj-gray-02">
           <MenuButton open={drawerOpen} onClick={toggleDrawer} />
           <img src={logoMark} alt="" className="w-7 h-7" draggable={false} />
-          <span className="font-johnson-display text-lg text-jj-gray-08 whitespace-nowrap">
-            <span className="font-bold text-jj-red">GRA</span> SmartHub
-          </span>
+          <Brand className="text-lg" />
         </div>
       )}
 

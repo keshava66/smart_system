@@ -2,7 +2,7 @@
 import React, { act, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Breadcrumbs, { BreadcrumbProvider, BreadcrumbSlot, useBreadcrumbExtra } from '../src/components/Breadcrumbs';
 import { breadcrumbFor, describeLocation, pageTitle, titleForTrail } from '../src/config/tools';
 
@@ -237,6 +237,41 @@ describe('Breadcrumbs', () => {
     act(() => host.querySelector('.bc-more').click());
     const menu = [...document.querySelectorAll('.bc-menu a')].map((a) => [a.textContent, a.getAttribute('href')]);
     expect(menu).toEqual([['Data Quality Engine', '/dqe']]);
+  });
+
+  it('closes the "…" menu on a press outside it', () => {
+    narrow = true;
+    render(app('/dqe?check=Business_defined_checks&tab=trends'));
+    act(() => host.querySelector('.bc-more').click());
+    expect(document.querySelector('.bc-menu')).not.toBeNull();
+    act(() => { document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); });
+    expect(document.querySelector('.bc-menu')).toBeNull();
+  });
+
+  it('moves through the "…" menu with Home and End', () => {
+    narrow = true;
+    render(app('/dqe?check=Business_defined_checks&tab=failed-rows'));
+    act(() => host.querySelector('.bc-more').click());
+    const items = [...document.querySelectorAll('.bc-menu a')];
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it('hides its tooltip when the window is resized', () => {
+    vi.useFakeTimers();
+    try {
+      render(app('/dqe?check=Business_defined_checks&tab=trends'));
+      const home = host.querySelector('.bc-home');
+      act(() => { home.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(document.querySelector('.bc-tip')?.textContent).toBe('GRA-SmartHub dashboard');
+      act(() => { window.dispatchEvent(new Event('resize')); });
+      expect(document.querySelector('.bc-tip')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the dashboard as a single current step with no back link', () => {

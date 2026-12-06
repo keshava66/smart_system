@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import { breadcrumbFor, titleForTrail } from "../config/tools";
 import { NARROW, useMediaQuery } from "../hooks/useMediaQuery";
+import { moveMenuFocus, useDismissOutside } from "../hooks/useMenuNav";
 import homeIcon from "/icons/JJ_Icon_Home_RGB.svg";
 import chevronLeft from "/icons/JJ_Icon_Chevron_Left.svg";
 
@@ -167,7 +168,9 @@ const useBarTip = (navRef) => {
     nav.addEventListener("pointerdown", hide);
     nav.addEventListener("focusin", focus);
     nav.addEventListener("focusout", hide);
+    // The tip is placed once, so anything that moves the step hides it.
     window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
     return () => {
       clearTimeout(timer);
       nav.removeEventListener("pointerover", over);
@@ -176,6 +179,7 @@ const useBarTip = (navRef) => {
       nav.removeEventListener("focusin", focus);
       nav.removeEventListener("focusout", hide);
       window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
     };
   }, [navRef]);
   return tip;
@@ -211,17 +215,12 @@ const MoreMenu = ({ id, steps, anchor, onClose }) => {
     ref.current.querySelector("a")?.focus();
   }, [anchor]);
 
+  useDismissOutside(true, (target) => !!ref.current?.contains(target) || anchor.contains(target), () => onClose(false));
+
   useEffect(() => {
-    const onDown = (e) => {
-      if (!ref.current?.contains(e.target) && !anchor.contains(e.target)) onClose(false);
-    };
     const onKey = (e) => {
       if (e.key === "Escape") { e.preventDefault(); onClose(true); return; }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      const links = [...ref.current.querySelectorAll("a")];
-      const i = links.indexOf(document.activeElement);
-      links[(i + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length]?.focus();
-      e.preventDefault();
+      moveMenuFocus(e, ref.current);
     };
     const onResize = () => onClose(false);
     // The page moving under a fixed menu detaches it; scrolling the menu itself doesn't.
@@ -232,13 +231,11 @@ const MoreMenu = ({ id, steps, anchor, onClose }) => {
     };
     const menu = ref.current;
     menu.addEventListener("focusout", onFocusOut);
-    document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       menu.removeEventListener("focusout", onFocusOut);
-      document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);

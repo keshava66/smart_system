@@ -12,6 +12,7 @@ import arrowIcon  from "/icons/JJ_Icon_Chevron_Right.svg";
 import searchIcon from "/icons/JJ_Icon_Search_RGB.svg";
 import shieldIcon from "/icons/JJ_Icon_Shield_RGB.svg";
 import { PALETTE_EVENT } from "../utils/events";
+import { isMac } from '../utils/platform';
 
 
 // Labels under the orbit bubbles - the full titles are far too long to sit there.
@@ -33,7 +34,6 @@ const KIND_TAG = {
   removal:     ['Removed', '#6e6259'],
 };
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
 
 // Windows Cloud PCs have no GPU; that and the portal's "Reduce motion" setting
 // only start the page on the lighter scene, never freeze it. getTier() covers

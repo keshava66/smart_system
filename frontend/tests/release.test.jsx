@@ -652,7 +652,7 @@ describe('repo wiring', () => {
   const read = (p) => readFileSync(resolve(repo, p), 'utf8');
 
   it('Header no longer pulls the whole Dashboard in for one constant', () => {
-    expect(read('frontend/src/components/Header.jsx')).toMatch(/from "\.\.\/utils\/events"/);
+    expect(read('frontend/src/components/Header.jsx')).toMatch(/from ["']\.\.\/utils\/events["']/);
     expect(read('frontend/src/pages/Dashboard.jsx')).not.toMatch(/export const PALETTE_EVENT/);
   });
 
