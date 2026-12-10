@@ -1,6 +1,6 @@
 import React, { Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import LoadingSpinner from './components/LoadingSpinner';
 import VrExternalWelcome from './components/VrExternalWelcome';
 import { haOf, passesFacets, pickedCount } from './components/vrExternalFacets';
@@ -54,7 +54,7 @@ import { apiFetch, apiJson, downloadFile } from '../utils/apiClient';
 import { fmtDuration } from '../utils/duration';
 import SearchSection from '../components/SearchSection';
 import Arrow from '../components/Arrow';
-import { useBreadcrumbExtra } from '../components/Breadcrumbs';
+import { BreadcrumbSlot, useBreadcrumbExtra } from '../components/Breadcrumbs';
 
 
 
@@ -2362,15 +2362,6 @@ export default function Unstructured() {
     setFdaDashboardMenuOpen(false);
   };
 
-  // Drops ?doctype= so activeDocType goes null and the welcome grid comes
-  // back. Tab/filter params go with it - picking a different explorer from
-  // the grid shouldn't inherit the last one's view state.
-  const navigate = useNavigate();
-  const backToWelcome = () => {
-    logInPage('doctype_change', 'Returned to the explorer picker on Unstructured');
-    setSearchParamsNav(new URLSearchParams(), { replace: false });
-  };
-
   const setActiveTab = (id) => {
     if (id !== activeTab) {
       logInPage('tab_change', `Switched to "${TAB_LABELS[id] || id}" tab on Unstructured`);
@@ -3120,60 +3111,39 @@ export default function Unstructured() {
         <div className="fixed top-0 left-0 right-0 h-0.5 bg-jj-blue-03 z-50 animate-pulse" />
       )}
 
-      {/* ── Top bar: brand, page name, document set tabs ── */}
-      <div className="flex-shrink-0 bg-white border-b border-jj-gray-02 px-7 py-2.5">
-        <div className="flex items-center gap-5 min-w-0">
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <button onClick={() => navigate('/dashboard')} title="Go to dashboard" className="flex-shrink-0">
-              <img src="/sh_logo.png" alt="GRA SmartHub" draggable={false} className="block select-none w-[96px] h-auto" />
-            </button>
-            <span className="w-px h-[30px] bg-jj-gray-03" />
-            <button
-              onClick={backToWelcome}
-              title="Back to all explorers"
-              className="group flex flex-col items-start gap-[3px] text-left whitespace-nowrap"
-            >
-              <span className="font-johnson-display font-bold text-[13px] uppercase tracking-[.16em] leading-none text-jj-gray-08 group-hover:text-jj-red transition-colors">
-                Unstructured Explorer
-              </span>
-              <span className="font-johnson-text text-[9.5px] uppercase tracking-[.22em] leading-none text-jj-gray-06">
-                Global Regulatory Affairs
-              </span>
-            </button>
-          </div>
-
-          <nav
-            aria-label="Document sets"
-            className="flex items-center gap-1 min-w-0 overflow-x-auto bg-jj-gray-01 border border-jj-gray-02 rounded-xl p-1"
-            style={{ paddingBottom: 2 }}
-          >
-            {docTypeIds.map(id => {
-              const active = activeDocType === id;
-              return (
-                <React.Fragment key={id}>
-                  <button
-                    onClick={() => setActiveDocType(id)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`group flex items-center gap-2 pl-2 pr-3.5 py-[6px] rounded-lg text-[13px] font-johnson-text whitespace-nowrap transition-all flex-shrink-0 ${
-                      active
-                        ? 'bg-white text-jj-gray-08 font-medium shadow-[0_1px_4px_rgba(49,44,42,.14)]'
-                        : 'text-jj-gray-06 hover:text-jj-gray-08 hover:bg-white/70'
-                    }`}
-                  >
-                    <span className={`flex items-center justify-center w-[22px] h-[22px] rounded-md transition-colors ${
-                      active ? 'bg-jj-red/10' : 'bg-jj-gray-02/80 group-hover:bg-jj-gray-02'
-                    }`}>
-                      <Icon src={DOC_TYPE_ICONS[id]} tint={active ? 'red' : 'gray'} className="w-[12px] h-[12px]" />
-                    </span>
-                    {DOC_TYPE_LABELS[id]}
-                  </button>
-                  {id === docTypeGroupEnd && <span className="w-px h-[18px] bg-jj-gray-03 mx-1 flex-shrink-0" />}
-                </React.Fragment>
-              );
-            })}
-          </nav>
-        </div>
-      </div>
+      {/* Document set tabs sit in the portal's breadcrumb bar, no second bar here.
+          The trail already has home and "Unstructured Explorer" (back to the picker). */}
+      <BreadcrumbSlot at="end">
+        <nav
+          aria-label="Document sets"
+          className="flex items-center gap-0.5 min-w-0 overflow-x-auto bg-jj-gray-01 border border-jj-gray-02 rounded-xl p-[3px]"
+        >
+          {docTypeIds.map(id => {
+            const active = activeDocType === id;
+            return (
+              <React.Fragment key={id}>
+                <button
+                  onClick={() => setActiveDocType(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`group flex items-center gap-1.5 pl-1.5 pr-3 py-[3px] rounded-lg text-[12.5px] font-johnson-text whitespace-nowrap transition-all flex-shrink-0 ${
+                    active
+                      ? 'bg-white text-jj-gray-08 font-medium shadow-[0_1px_4px_rgba(49,44,42,.14)]'
+                      : 'text-jj-gray-06 hover:text-jj-gray-08 hover:bg-white/70'
+                  }`}
+                >
+                  <span className={`flex items-center justify-center w-[20px] h-[20px] rounded-md transition-colors ${
+                    active ? 'bg-jj-red/10' : 'bg-jj-gray-02/80 group-hover:bg-jj-gray-02'
+                  }`}>
+                    <Icon src={DOC_TYPE_ICONS[id]} tint={active ? 'red' : 'gray'} className="w-[11px] h-[11px]" />
+                  </span>
+                  {DOC_TYPE_LABELS[id]}
+                </button>
+                {id === docTypeGroupEnd && <span className="w-px h-[16px] bg-jj-gray-03 mx-1 flex-shrink-0" />}
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      </BreadcrumbSlot>
 
       {/* ── Header with brand backdrop ── */}
       <div className="flex-shrink-0 relative bg-white border-b border-jj-gray-02 overflow-hidden">
