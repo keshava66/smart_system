@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useMemo, useCallback, useLayoutEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import LoadingSpinner from './components/LoadingSpinner';
@@ -1847,6 +1847,148 @@ function useExplorerScrollbars() {
   }, []);
 }
 
+
+// Document set tabs for the breadcrumb bar, in three sizes: full names, then
+// short names (Virtual Regulator -> VR), then just icons for the sets you're
+// not on (name in the tooltip). The largest that fits next to the trail wins.
+// Still too wide (phones) and the bar puts them on a row of their own, where
+// they scroll sideways. Each size's width is measured once it has been on
+// screen, so the bar can grow back as soon as there's room again.
+const DOC_TYPE_SHORT = { vr: 'VR', nipo: 'Nipo', fda: 'FDA' };
+// The trail's natural width: its steps at full size, whatever the bar gives
+// the list right now (stretched to the row when wrapped, squeezed when tight).
+const trailWidth = (ol) => {
+  let w = 0;
+  for (const li of ol.children) {
+    const txt = li.querySelector('.bc-txt');
+    const cs = getComputedStyle(li);
+    w += li.offsetWidth + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight)
+      + (txt ? Math.max(0, txt.scrollWidth - txt.clientWidth) : 0);
+  }
+  return w;
+};
+const TAB_FULL = 0;
+const TAB_SHORT = 1;
+const TAB_ICONS = 2;
+
+function DocSetTabs({ ids, active, groupEnd, onSelect }) {
+  const navRef = useRef(null);
+  const widths = useRef([]);
+  const [size, setSize] = useState(TAB_FULL);
+  const [fontKey, setFontKey] = useState(0);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const idsKey = ids.join(',');
+  const hasShort = ids.some((id) => DOC_TYPE_SHORT[id]);
+
+  // A different set of tabs (permissions loaded) has different widths
+  useLayoutEffect(() => { widths.current = []; setSize(TAB_FULL); }, [idsKey]);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const bar = nav?.closest('.bc');
+    if (!nav || !bar) return undefined;
+    const measure = () => {
+      widths.current[sizeRef.current] = nav.scrollWidth;
+      const cs = getComputedStyle(bar);
+      const gap = parseFloat(cs.columnGap) || 0;
+      // Room in one row once the trail (at its natural width) and the back
+      // button are in: what the bar would give us without wrapping.
+      let used = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+      for (const el of bar.children) {
+        if (el.contains(nav)) continue;
+        const pos = getComputedStyle(el).position;
+        if (pos === 'fixed' || pos === 'absolute') continue;
+        const w = el.tagName === 'OL' ? trailWidth(el) : el.offsetWidth;
+        if (w > 0) used += w + gap;
+      }
+      const room = bar.clientWidth - used;
+      let next = TAB_ICONS;
+      for (const candidate of [TAB_FULL, TAB_SHORT]) {
+        if (candidate === TAB_SHORT && !hasShort) continue;
+        const w = widths.current[candidate];
+        // Not measured yet: show it once to find out
+        if (w == null) { next = candidate; break; }
+        if (w <= room) { next = candidate; break; }
+      }
+      if (next !== sizeRef.current) setSize(next);
+    };
+    measure();
+    let frame = 0;
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); })
+      : null;
+    ro?.observe(bar);
+    return () => { ro?.disconnect(); cancelAnimationFrame(frame); };
+  }, [idsKey, active, size, hasShort, fontKey]);
+
+  // The webfont arriving changes every width: measure again from full names
+  useEffect(() => {
+    let alive = true;
+    document.fonts?.ready.then(() => {
+      if (!alive) return;
+      widths.current = [];
+      setSize(TAB_FULL);
+      setFontKey((k) => k + 1);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  // The open set stays in view when the row scrolls sideways
+  useEffect(() => {
+    const nav = navRef.current;
+    const tab = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !tab || nav.scrollWidth <= nav.clientWidth) return;
+    const left = tab.offsetLeft - nav.offsetLeft;
+    if (left < nav.scrollLeft || left + tab.offsetWidth > nav.scrollLeft + nav.clientWidth) {
+      nav.scrollTo({ left: Math.max(0, left - 8), behavior: 'auto' });
+    }
+  }, [active, size]);
+
+  return (
+    <nav
+      ref={navRef}
+      aria-label="Document sets"
+      className="ux-doc-tabs flex items-center gap-0.5 min-w-0 max-w-full overflow-x-auto overscroll-x-contain bg-jj-gray-01 border border-jj-gray-02 rounded-xl p-[3px]"
+    >
+      {ids.map(id => {
+        const on = active === id;
+        const iconOnly = size === TAB_ICONS && !on;
+        const label = DOC_TYPE_LABELS[id] || id;
+        const shown = size !== TAB_FULL && DOC_TYPE_SHORT[id] ? DOC_TYPE_SHORT[id] : label;
+        const tip = shown !== label || iconOnly;
+        return (
+          <React.Fragment key={id}>
+            <button
+              type="button"
+              onClick={() => onSelect(id)}
+              aria-current={on ? 'page' : undefined}
+              aria-label={tip ? label : undefined}
+              data-bc-tip={tip ? label : undefined}
+              data-bc-tip-always={tip ? '' : undefined}
+              className={`group flex items-center gap-1.5 min-h-[28px] py-[3px] rounded-lg text-[12.5px] font-johnson-text whitespace-nowrap transition-colors flex-shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-jj-gray-08 ${
+                iconOnly ? 'px-1' : 'pl-1.5 pr-3'
+              } ${
+                on
+                  ? 'bg-white text-jj-gray-08 font-medium shadow-[0_1px_4px_rgba(49,44,42,.14)]'
+                  : 'text-jj-gray-06 hover:text-jj-gray-08 hover:bg-white/70'
+              }`}
+            >
+              <span className={`flex items-center justify-center w-[20px] h-[20px] rounded-md transition-colors ${
+                on ? 'bg-jj-red/10' : 'bg-jj-gray-02/80 group-hover:bg-jj-gray-02'
+              }`}>
+                <Icon src={DOC_TYPE_ICONS[id]} tint={on ? 'red' : 'gray'} className="w-[11px] h-[11px]" />
+              </span>
+              {!iconOnly && shown}
+            </button>
+            {id === groupEnd && <span aria-hidden="true" className="w-px h-[16px] bg-jj-gray-03 mx-1 flex-shrink-0" />}
+          </React.Fragment>
+        );
+      })}
+    </nav>
+  );
+}
+
 export default function Unstructured() {
   useExplorerScrollbars();
   const { hasPermission } = useRBAC();
@@ -3114,35 +3256,7 @@ export default function Unstructured() {
       {/* Document set tabs sit in the portal's breadcrumb bar, no second bar here.
           The trail already has home and "Unstructured Explorer" (back to the picker). */}
       <BreadcrumbSlot at="end">
-        <nav
-          aria-label="Document sets"
-          className="flex items-center gap-0.5 min-w-0 overflow-x-auto bg-jj-gray-01 border border-jj-gray-02 rounded-xl p-[3px]"
-        >
-          {docTypeIds.map(id => {
-            const active = activeDocType === id;
-            return (
-              <React.Fragment key={id}>
-                <button
-                  onClick={() => setActiveDocType(id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`group flex items-center gap-1.5 pl-1.5 pr-3 py-[3px] rounded-lg text-[12.5px] font-johnson-text whitespace-nowrap transition-all flex-shrink-0 ${
-                    active
-                      ? 'bg-white text-jj-gray-08 font-medium shadow-[0_1px_4px_rgba(49,44,42,.14)]'
-                      : 'text-jj-gray-06 hover:text-jj-gray-08 hover:bg-white/70'
-                  }`}
-                >
-                  <span className={`flex items-center justify-center w-[20px] h-[20px] rounded-md transition-colors ${
-                    active ? 'bg-jj-red/10' : 'bg-jj-gray-02/80 group-hover:bg-jj-gray-02'
-                  }`}>
-                    <Icon src={DOC_TYPE_ICONS[id]} tint={active ? 'red' : 'gray'} className="w-[11px] h-[11px]" />
-                  </span>
-                  {DOC_TYPE_LABELS[id]}
-                </button>
-                {id === docTypeGroupEnd && <span className="w-px h-[16px] bg-jj-gray-03 mx-1 flex-shrink-0" />}
-              </React.Fragment>
-            );
-          })}
-        </nav>
+        <DocSetTabs ids={docTypeIds} active={activeDocType} groupEnd={docTypeGroupEnd} onSelect={setActiveDocType} />
       </BreadcrumbSlot>
 
       {/* ── Header with brand backdrop ── */}

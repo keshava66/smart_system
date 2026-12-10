@@ -237,6 +237,13 @@ html:has(.route-progress) { cursor:progress; }
 .bc-wrap .bc-lead { order:2; }
 .bc-wrap .bc-end { order:3; }
 .bc-lead:empty, .bc-end:empty { display:none; }
+/* Unstructured Explorer's document set tabs: the end slot may shrink so the tabs
+   scroll sideways instead of pushing past the bar; on a row of their own they
+   take the full width, left aligned */
+.bc-end:has(> .ux-doc-tabs) { flex-shrink:1; }
+.bc-wrap .bc-end:has(> .ux-doc-tabs) { flex:1 1 100%; margin-left:0; }
+.ux-doc-tabs { scrollbar-width:none; }
+.ux-doc-tabs::-webkit-scrollbar { display:none; }
 .bc ol { display:flex; align-items:center; flex:0 1 auto; min-width:0; margin:0; padding:0; list-style:none; overflow:hidden; }
 .bc li { display:flex; min-width:0; flex-shrink:0; margin-right:-4px; animation:bc-in .55s var(--bc-spring) both; animation-delay:calc(var(--i, 0) * 70ms); }
 .bc li.bc-last { flex-shrink:1; margin-right:0; }
