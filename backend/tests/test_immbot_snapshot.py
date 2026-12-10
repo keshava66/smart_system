@@ -245,3 +245,36 @@ def test_sql_fields_are_stripped_for_people_without_view_sql():
     out = app._strip_sql({"sql": "x", "compound_sql": "y", "count_sql": "z", "summary": {"documents": 1},
                           "rows": [{"sql": "q", "v": 1}]})
     assert out == {"summary": {"documents": 1}, "rows": [{"v": 1}]}
+
+
+def _opts(column, filters=None, search=None):
+    out = m.get_filter_options(column, json.dumps(filters) if filters else None,
+                               json.dumps(search) if search else None, True, {})
+    return {v["value"]: v["count"] for v in out["values"]}
+
+
+def test_filter_lists_follow_the_other_filters(snap):
+    # whole table
+    assert _opts("DOMAIN") == {"Clinical": 1, "CMC": 1}
+    assert _opts("PRODUCT_CODE") == {"P1": 2, "P2": 1, "P3": 1}
+    # products of the CMC documents only (d2 -> P1)
+    assert _opts("PRODUCT_CODE", {"DOMAIN": ["CMC"]}) == {"P1": 1}
+    # domains of P1's documents (d1 Clinical, d2 CMC)
+    assert _opts("DOMAIN", {"PRODUCT_CODE": ["P1"]}) == {"Clinical": 1, "CMC": 1}
+    assert _opts("A_STATUS", {"PRODUCT_CODE": ["P3"]}) == {"Draft": 1}
+    # search boxes narrow the lists too
+    assert _opts("DOMAIN", search={"OBJECT_NAME": "quote"}) == {"CMC": 1}
+
+
+def test_a_list_ignores_its_own_filter(snap):
+    # P1 ticked: P2 and P3 must still be offered so a second one can be ticked
+    assert _opts("PRODUCT_CODE", {"PRODUCT_CODE": ["P1"]}) == {"P1": 2, "P2": 1, "P3": 1}
+    # ...but the other filters still apply to it
+    assert _opts("DOMAIN", {"DOMAIN": ["CMC"], "PRODUCT_CODE": ["P3"]}) == {}
+
+
+def test_doc_list_counts_match_the_overview(snap):
+    scope = _scope({"PRODUCT_CODE": ["P1"]})
+    o = m.get_overview(scope, True, {})
+    expected = {v: n for v, n in o["facets"]["A_STATUS"] if not m._blank(v)}
+    assert _opts("A_STATUS", {"PRODUCT_CODE": ["P1"]}) == expected

@@ -577,17 +577,26 @@ function TrendLine({ data, granularity, height = 230, unit = 'Documents' }) {
 
 const FACET_PAGE = 25;
 
-function FacetGroup({ col, label, selected, onChange, state, onOpen }) {
+function FacetGroup({ col, label, selected, onChange, state, want = '', cascading = false, onOpen }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   // shown a page at a time instead of a scroll box inside the scrolling rail
   const [limit, setLimit] = useState(FACET_PAGE);
   useEffect(() => { setLimit(FACET_PAGE); }, [query, open]);
-  // after a Reload wipes the cached values, refetch if this group is open
+  // refetch an open list after a Reload wiped it, or (cascading) when it was
+  // counted for filters that have since changed
+  const heldKey = state?.loading ? state.loadingKey : state?.key;
   useEffect(() => {
-    if (open && !state) onOpen(col);
-  }, [open, state, col, onOpen]);
-  const options = state?.values || [];
+    if (!open) return;
+    if (!state) onOpen(col);
+    // a failed list is retried when the filters change again, not in a loop
+    else if (heldKey !== want && !(state.error && state.errorKey === want)) onOpen(col, true);
+  }, [open, state, heldKey, want, col, onOpen]);
+  // a ticked value the other filters rule out still shows (count 0) so it can be unticked
+  const loaded = state?.values || [];
+  const missing = state?.values ? selected.filter(v => !loaded.some(o => String(o.value) === v)) : [];
+  const options = [...loaded, ...missing.map(v => ({ value: v, count: 0 }))];
+  const updating = !!state?.loading && !!state?.values;
   const matches = options.filter(o => String(o.value).toLowerCase().includes(query.toLowerCase()));
   // ticked values stay on screen even past the page
   const shown = [...matches.slice(0, limit), ...matches.slice(limit).filter(o => selected.includes(String(o.value)))];
@@ -628,7 +637,8 @@ function FacetGroup({ col, label, selected, onChange, state, onOpen }) {
             />
           )}
           <div className="overflow-x-hidden">
-            {state?.loading && <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">Loading…</div>}
+            {state?.loading && !updating && <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">Loading…</div>}
+            {updating && <div className="text-[11px] font-johnson-text text-jj-gray-06 pb-1" role="status">Updating counts…</div>}
             {state?.error && (
               <div className="py-1.5">
                 <div className="text-xs font-johnson-text text-jj-maroon-05 mb-1">Couldn't load values.</div>
@@ -636,14 +646,19 @@ function FacetGroup({ col, label, selected, onChange, state, onOpen }) {
               </div>
             )}
             {state?.values && shown.length === 0 && (
-              <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">No values found</div>
+              <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">
+                {query || !cascading ? 'No values found' : 'No values match your other filters'}
+              </div>
             )}
             {shown.map((o, i) => {
               const val = String(o.value);
               const checked = selected.includes(val);
               const color = dot(val, i);
+              // ruled out by the other filters: ticking it would show nothing
+              const none = cascading && !o.count;
               return (
-                <label key={val} className="flex flex-col gap-1.5 py-2 px-1 -mx-1 rounded cursor-pointer hover:bg-jj-gray-01/60">
+                <label key={val} title={none ? 'No documents match this together with your other filters' : undefined}
+                  className={`flex flex-col gap-1.5 py-2 px-1 -mx-1 rounded cursor-pointer hover:bg-jj-gray-01/60 transition-opacity ${updating ? 'opacity-60' : ''} ${none && !checked ? 'opacity-45' : ''}`}>
                   <div className="flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -1022,6 +1037,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
     chunks: hasChunks = true, idCol = 'DOC_ID', nameCol = 'FILE_NAME',
     // optional readable table headers; columns not listed keep their raw name
     columnLabels = null,
+    // the backend's /filter-options takes the page's filters (each list counts
+    // only documents matching the other filters); lists refresh as filters change
+    cascadingFacets = false,
   } = config;
   const API = `${API_BASE_URL}${apiPath}`;
   useTitleTips();
@@ -1118,14 +1136,25 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
 
   const facetRef = useRef({});
   facetRef.current = facetState;
+  // Which filters a list was counted for. Without cascading it's always '',
+  // so a list loads once; with it, a list counted for other filters is
+  // refetched (FacetGroup compares this with what it holds).
+  const facetKey = cascadingFacets ? scopeKey : '';
   const loadFacet = useCallback((col, force = false) => {
     const cur = facetRef.current[col];
     if (!force && (cur?.values || cur?.loading)) return;
-    setFacetState(p => ({ ...p, [col]: { loading: true } }));
-    fetchSlot(`facet-${col}`, `${API}/filter-options?column=${col}`)
-      .then(d => setFacetState(p => ({ ...p, [col]: { values: d.values || [] } })))
-      .catch(e => setFacetState(p => ({ ...p, [col]: isAbort(e) ? undefined : { error: true } })));
-  }, [API]);
+    const id = nextReq(`facet-${col}`);
+    const key = facetKey;
+    // the old values stay on screen (dimmed) while the new counts load
+    setFacetState(p => ({ ...p, [col]: { ...(p[col] || {}), loading: true, loadingKey: key, error: false } }));
+    const qs = cascadingFacets ? `&${scopeParams()}` : '';
+    fetchSlot(`facet-${col}`, `${API}/filter-options?column=${col}${qs}`)
+      .then(d => { if (isLatest(`facet-${col}`, id)) setFacetState(p => ({ ...p, [col]: { values: d.values || [], key } })); })
+      .catch(e => {
+        if (!isLatest(`facet-${col}`, id)) return; // a newer request owns this list
+        setFacetState(p => ({ ...p, [col]: isAbort(e) ? (p[col]?.values ? { values: p[col].values, key: p[col].key } : undefined) : { ...(p[col] || {}), loading: false, loadingKey: undefined, error: true, errorKey: key } }));
+      });
+  }, [API, cascadingFacets, facetKey, scopeParams]);
 
   /* ---------- load bookkeeping ---------- */
   // Each section remembers what it last loaded so flipping tabs doesn't refetch;
@@ -1591,12 +1620,16 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                 selected={filters[col] || []}
                 onChange={(vals) => setFilterValues(col, vals)}
                 state={facetState[col]}
+                want={facetKey}
+                cascading={cascadingFacets}
                 onOpen={loadFacet}
               />
             ))}
           </div>
           <div className="flex-shrink-0 px-[18px] py-3.5 border-t border-jj-gray-01 text-[10.5px] font-johnson-text text-jj-gray-05 leading-relaxed">
-            Counts are documents. Charts &amp; table follow your filters.
+            {cascadingFacets
+              ? <>Counts are documents matching your other filters. Charts &amp; table follow every filter.</>
+              : <>Counts are documents. Charts &amp; table follow your filters.</>}
           </div>
         </div>
       )}

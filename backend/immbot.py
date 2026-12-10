@@ -406,9 +406,18 @@ def get_overview(scope: dict = Depends(scope_dep), bypass_cache: bool = Query(Fa
 NO_SCOPE = {"where": "", "params": [], "key": {"filters": "", "search": ""}}
 
 
+def _doc_facet_sql(col: str, where_sql: str) -> str:
+    """Documents per value of a per-document column: one value per document
+    (MIN, as /overview does), so a document with several rows counts once."""
+    return (f'SELECT v, COUNT(*) AS docs FROM (SELECT MIN(CAST("{col}" AS TEXT)) AS v FROM {_base()} {where_sql} '
+            f'GROUP BY "R_OBJECT_ID") x GROUP BY v ORDER BY docs DESC, v')
+
+
 def _product_facet(col: str, scope: dict, bypass: bool) -> dict:
+    """Documents per value of one column for a scope. Product columns count
+    (document, value) pairs; the per-document ones one value per document."""
     def build():
-        sql = _pairs_sql(col, scope["where"])
+        sql = _pairs_sql(col, scope["where"]) if col in PRODUCT_COLUMNS else _doc_facet_sql(col, scope["where"])
         _, rows = _run(sql, scope["params"], f"facet {col}")
         return {"rows": rows[:FACET_CAP], "sql": _show_sql(sql, scope["params"])}
 
@@ -416,17 +425,44 @@ def _product_facet(col: str, scope: dict, bypass: bool) -> dict:
 
 
 @immbot_router.get("/filter-options")
-def get_filter_options(column: str = Query(...), bypass_cache: bool = Query(False), auth: dict = VIEW):
-    """Distinct values + document count for one facet (whole table, not filtered).
-    Comes out of the cached no-filter overview, so opening a facet is instant."""
+def get_filter_options(
+    column: str = Query(...),
+    filters: Optional[str] = Query(None, description="the page's filters; the list then counts only matching documents"),
+    search: Optional[str] = Query(None),
+    bypass_cache: bool = Query(False),
+    auth: dict = VIEW,
+):
+    """Values and document counts for one filter list (cascading filters).
+
+    Counted over the documents that match every OTHER filter and the search
+    boxes. The list's own filter is left out, so ticking a second value in it
+    still offers the rest. No filters at all: the whole table, from the cached
+    no-filter overview, so opening a list is instant."""
     column = column.upper()
     if column not in FILTER_COLUMNS:
         raise HTTPException(status_code=400, detail=f"'{column}' is not a filterable column")
-    if column in DOC_FACETS or column == OVERVIEW_PRODUCT:
-        rows = get_overview(NO_SCOPE, bypass_cache, {})["facets"][column]
+    # called directly (tests), the defaults are FastAPI's Query objects
+    filters = filters if isinstance(filters, str) else None
+    search = search if isinstance(search, str) else None
+    bypass_cache = bypass_cache is True
+    given = _load_obj(filters)
+    own = any(str(k).upper() == column for k in given)
+    if own:
+        others = {k: v for k, v in given.items() if str(k).upper() != column}
+        scope = scope_dep(json.dumps(others) if others else None, search)
     else:
-        rows = _product_facet(column, NO_SCOPE, bypass_cache)["rows"]
-    return {"column": column, "values": [{"value": v, "count": n} for v, n in rows if not _blank(v)]}
+        # the page's own filter text, so the cache key matches its /overview
+        scope = scope_dep(filters, search)
+    if not scope["where"]:
+        scope = NO_SCOPE
+    if (column in DOC_FACETS or column == OVERVIEW_PRODUCT) and not own:
+        # same filters as the page: the Explore page's overview already has
+        # this list (cached), so no extra query
+        rows = get_overview(scope, bypass_cache, {})["facets"][column]
+    else:
+        rows = _product_facet(column, scope, bypass_cache)["rows"]
+    return {"column": column, "values": [{"value": v, "count": n} for v, n in rows if not _blank(v)],
+            "filtered": scope is not NO_SCOPE}
 
 
 @immbot_router.get("/chart/facet")

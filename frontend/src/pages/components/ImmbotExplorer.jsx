@@ -949,6 +949,7 @@ const IMMBOT_CONFIG = {
   idCol: 'R_OBJECT_ID',
   nameCol: 'OBJECT_NAME',
   columnLabels: COLUMN_LABELS,
+  cascadingFacets: true,
   views: { explore: ExploreView },
   Drawer: ImmbotDrawer,
 };
