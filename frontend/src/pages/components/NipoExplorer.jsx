@@ -135,7 +135,7 @@ function DetailModal({ record, onClose }) {
           <button onClick={onClose}><img src={closeIcon} alt="Close" className="w-4 h-4" style={{ filter: 'url(#jj-ink-tint)' }} /></button>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="p-5 space-y-0">
+        <div className="p-3 sm:p-5 space-y-0 w-full max-w-[1840px] mx-auto">
           {Object.entries(record).map(([k, v]) => (
             <div key={k} className="flex gap-4 text-xs font-johnson-text border-b border-jj-gray-01 last:border-0 py-2.5">
               <div className="w-1/3 text-jj-gray-06 flex-shrink-0">{prettyKey(k)}</div>
@@ -696,7 +696,7 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={tableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -705,7 +705,7 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <img src={downloadIcon} className="w-3 h-3" alt="" style={{ filter: 'url(#jj-ink-tint)' }} />
@@ -714,7 +714,7 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching document as CSV - no row cap"
                   >
                     <img src={downloadIcon} className="w-3 h-3" alt="" style={{ filter: 'url(#jj-ink-tint)' }} />
@@ -723,7 +723,7 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleTableFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={tableFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {tableFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -787,7 +787,7 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <img src={infoIcon} className="w-3.5 h-3.5" alt="" style={{ filter: 'url(#jj-ink-tint)' }} />
                   {total.toLocaleString()} rows

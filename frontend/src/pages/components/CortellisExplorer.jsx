@@ -13,6 +13,7 @@ import alertIcon from "/icons/JJ_Icon_Alert_RGB.svg";
 import filterIcon from "/icons/JJ_Icon_Filter.svg";
 import dataVizIcon from "/icons/JJ_Icon_Data_Visualization.svg";
 import Arrow from '../../components/Arrow';
+import { useRailCollapse } from '../../hooks/useRailCollapse';
 
 // Virtual Regulator -> External -> Cortellis. Talks only to /api/cortellis (cortellis.py).
 // Kept on its own so Cortellis changes don't touch the other explorers, but it
@@ -40,7 +41,7 @@ const PERIODS = [
   { id: '1y', label: '1y', years: [THIS_YEAR, THIS_YEAR] },
 ];
 
-const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01 whitespace-nowrap transition-colors";
+const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01 whitespace-nowrap transition-colors";
 
 const fmtNum = (n) => (n == null ? '—' : Number(n).toLocaleString());
 const compact = (n) => (n == null ? '—' : new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
@@ -3003,7 +3004,7 @@ function TableView({ source, sources, onPick, activeTab, logInPage, onBusyChange
   const [insLoading, setInsLoading] = useState(false);
   const [insAttempt, setInsAttempt] = useState(0);
   const [tableLoading, setTableLoading] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const [record, setRecord] = useState(null);
 
   // filters / search / years live in the URL, so a link reopens the same view

@@ -55,6 +55,7 @@ import { fmtDuration } from '../utils/duration';
 import SearchSection from '../components/SearchSection';
 import Arrow from '../components/Arrow';
 import { BreadcrumbSlot, useBreadcrumbExtra } from '../components/Breadcrumbs';
+import { useRailCollapse } from '../hooks/useRailCollapse';
 
 
 
@@ -1268,7 +1269,8 @@ function filterBreakdownTree(tree, query) {
 }
 
 function BreakdownTree({ tree, expandedDomains, expandedTAs, toggleDomain, toggleTA, onDrillDown }) {
-  const gridCols = { gridTemplateColumns: 'minmax(0,1fr) 170px 110px 90px' };
+  // the name column keeps at least 120px; the bar and the hover link give way first on a phone
+  const gridCols = { gridTemplateColumns: 'minmax(120px,1fr) minmax(48px,170px) minmax(56px,110px) minmax(0,90px)' };
   const drillBtn = (onClick, title) => (
     <button
       onClick={(e) => { e.stopPropagation(); onClick(); }}
@@ -1482,8 +1484,8 @@ function HaqFacetGroup({ label, column, selected, onChange, options, loading }) 
 
 function HaqKpiCard({ label, value, tone = 'ink' }) {
   return (
-    <div className="flex-1 min-w-[140px] bg-white border border-jj-gray-02 rounded-2xl px-5 py-4">
-      <div className="text-[11px] font-johnson-text font-bold uppercase tracking-wider text-jj-gray-06">{label}</div>
+    <div className="min-w-0 bg-white border border-jj-gray-02 rounded-2xl px-4 sm:px-5 py-4">
+      <div className="text-[11px] font-johnson-text font-bold uppercase tracking-wider text-jj-gray-06 leading-snug">{label}</div>
       <div className={`mt-1 text-2xl font-johnson-display font-bold tabular-nums ${tone === 'red' ? 'text-jj-red' : 'text-jj-gray-08'}`}>
         {value}
       </div>
@@ -1493,6 +1495,7 @@ function HaqKpiCard({ label, value, tone = 'ink' }) {
 
 function HaqExplorer({ logInPage }) {
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
+  const [haqRailCollapsed, setHaqRailCollapsed] = useRailCollapse();
   const [filters, setFilters] = useState({});
   const [searchQuestion, setSearchQuestion] = useState('');
   const [searchAnswer, setSearchAnswer] = useState('');
@@ -1650,15 +1653,30 @@ function HaqExplorer({ logInPage }) {
 
   return (
     <div className="flex-1 min-h-0 flex">
-      {/* Filter rail */}
+      {/* Filter rail, folded to a strip on narrow screens */}
+      {haqRailCollapsed ? (
+        <div className="w-10 flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col items-center pt-3 gap-2">
+          <button onClick={() => setHaqRailCollapsed(false)} title="Expand filters" aria-label="Expand filters" className="relative p-1.5 rounded hover:bg-jj-gray-01">
+            <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
+            {activeFilterCount > 0 && (
+              <span className="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-[15px] h-[15px] px-0.5 rounded-full bg-jj-red text-white text-[9px] font-medium">{activeFilterCount}</span>
+            )}
+          </button>
+        </div>
+      ) : (
       <div className="w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 overflow-y-auto">
-        <div className="px-[18px] py-3.5 flex items-center justify-between border-b border-jj-gray-02">
+        <div className="px-[18px] py-3.5 flex items-center justify-between gap-2 border-b border-jj-gray-02">
           <span className="text-[12.5px] font-johnson-text font-bold text-jj-gray-08">Filters</span>
-          {activeFilterCount > 0 && (
-            <button onClick={() => setFilters({})} className="text-[11px] font-johnson-text text-jj-blue-03 underline">
-              Clear all
+          <span className="flex items-center gap-2">
+            {activeFilterCount > 0 && (
+              <button onClick={() => setFilters({})} className="text-[11px] font-johnson-text text-jj-blue-03 underline">
+                Clear all
+              </button>
+            )}
+            <button onClick={() => setHaqRailCollapsed(true)} title="Collapse filters" aria-label="Collapse filters" className="p-1 rounded hover:bg-jj-gray-01">
+              <Icon src={chevronRightIcon} tint="gray" className="w-2.5 h-2.5 rotate-180" />
             </button>
-          )}
+          </span>
         </div>
         <SearchSection>
           <input
@@ -1692,10 +1710,12 @@ function HaqExplorer({ logInPage }) {
           />
         ))}
       </div>
+      )}
 
       {/* Main content */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="flex-shrink-0 px-6 pt-5 pb-3 flex gap-3 flex-wrap">
+        {/* a grid, so the fifth card doesn't sit alone on a row stretched full width */}
+        <div className="flex-shrink-0 px-3 sm:px-6 pt-4 sm:pt-5 pb-3 grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,128px),1fr))]">
           <HaqKpiCard label="Total questions" value={summary ? summary.total.toLocaleString() : '—'} />
           <HaqKpiCard label="Active" value={summary ? summary.active.toLocaleString() : '—'} />
           <HaqKpiCard label="Strategically important" value={summary ? summary.strategically_important.toLocaleString() : '—'} tone="red" />
@@ -1706,7 +1726,7 @@ function HaqExplorer({ logInPage }) {
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-6 pb-6 gap-0">
           {error && <ErrorBanner message={error} onRetry={() => setPage(p => p)} />}
           <div ref={tableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+            <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
               <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
               </div>
@@ -1715,7 +1735,7 @@ function HaqExplorer({ logInPage }) {
                 <button
                   onClick={downloadPageCsv}
                   disabled={loading || rows.length === 0}
-                  className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                  className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                   title="Downloads the current page only"
                 >
                   <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -1724,7 +1744,7 @@ function HaqExplorer({ logInPage }) {
                 <button
                   onClick={downloadAllCsv}
                   disabled={loading || downloadingAll || total === 0}
-                  className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                  className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                   title="Streams every matching question as CSV - no row cap"
                 >
                   <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -1733,7 +1753,7 @@ function HaqExplorer({ logInPage }) {
                 </>)}
                 <button
                   onClick={toggleTableFullscreen}
-                  className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                  className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                   title={tableFullscreen ? 'Exit full screen' : 'View the table full screen'}
                 >
                   {tableFullscreen ? '⤳ Exit full screen' : '⛶ Full screen'}
@@ -1788,7 +1808,7 @@ function HaqExplorer({ logInPage }) {
               </div>
             </div>
 
-            <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+            <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
               <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                 <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                 {total.toLocaleString()} rows
@@ -2150,7 +2170,7 @@ export default function Unstructured() {
   const [cardErrors, setCardErrors] = useState({});      // per-card failures: { summary, domainStatus, ta, distinctObj, ingestionStatus } - docsOverTime is silent by request, not tracked here
   const [detailRecord, setDetailRecord] = useState(null);
   const [searchParamsNav, setSearchParamsNav] = useSearchParams();
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [, forceTick] = useState(0); // re-render every 30s so "X min ago" stays current
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -3279,15 +3299,15 @@ export default function Unstructured() {
           style={{ top: -120, right: -60, width: 760, opacity: .55 }}
         />
         <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg,#fff 0%,#fff 46%,rgba(255,255,255,.55) 74%,rgba(255,255,255,.2) 100%)' }} />
-        <div className="relative px-7 pt-[18px] pb-4 flex items-center justify-between gap-4 flex-wrap">
+        <div className="relative px-4 sm:px-7 pt-4 sm:pt-[18px] pb-3.5 sm:pb-4 flex items-center justify-between gap-x-4 gap-y-3 flex-wrap">
           <div className="min-w-0 flex items-center gap-4">
             <span className="relative flex items-center justify-center w-[46px] h-[46px] rounded-2xl bg-white border border-jj-gray-02 shadow-[0_6px_18px_-10px_rgba(235,23,0,.45)] flex-shrink-0">
               <span className="absolute inset-[5px] rounded-xl bg-jj-red/[.08]" />
               <Icon src={DOC_TYPE_ICONS[activeDocType]} tint="red" className="relative w-[20px] h-[20px]" />
             </span>
             <div className="min-w-0">
-            <div className="flex items-center gap-3">
-              <h1 className="font-johnson-display font-bold text-[26px] leading-none tracking-[-.01em] text-jj-gray-08">{DOC_TYPE_LABELS[activeDocType]}</h1>
+            <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap">
+              <h1 className="font-johnson-display font-bold text-[22px] sm:text-[26px] leading-none tracking-[-.01em] text-jj-gray-08">{DOC_TYPE_LABELS[activeDocType]}</h1>
               {(() => {
                 const pill = {
                   vr: { busy: vrBusyAll, at: vrSyncedAt },
@@ -3319,12 +3339,12 @@ export default function Unstructured() {
           </div>
 
           {activeDocType === 'vr' && (
-          <div className="flex-1 flex justify-center min-w-0">
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+          <div className="flex-1 flex justify-center">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {vrScopeIds.includes('internal') && (
                 <button
                   onClick={() => setActiveVrScope('internal')}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeVrScope === 'internal'
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3339,7 +3359,7 @@ export default function Unstructured() {
                     const r = e.currentTarget.getBoundingClientRect();
                     setVrExtMenu(m => m ? null : { top: r.bottom + 6, left: r.left });
                   }}
-                  className={`flex items-center gap-1.5 px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`flex items-center gap-1.5 px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeVrScope !== 'internal'
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3392,14 +3412,14 @@ export default function Unstructured() {
           )}
 
           {activeDocType === 'vr' && (
-          <div className="flex items-center gap-2.5 flex-shrink-0">
+          <div className="flex items-center flex-wrap gap-2.5 min-w-0 max-w-full">
             {(activeVrScope === 'internal' || (activeVrScope === 'external' && vrExtStage === 'data')) && (
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {(vrTableOnly ? ['table'] : activeVrScope === 'internal' ? vrTabIds : vrExternalTabIds).map(id => (
                 <button
                   key={id}
                   onClick={() => setActiveVrTab(id)}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     shownVrTab === id
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3426,7 +3446,7 @@ export default function Unstructured() {
                   setVrSourceMenuOpen(o => !o);
                 }}
                 title="Choose which external table to view"
-                className="flex items-center gap-2 px-[16px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
+                className="flex items-center gap-2 px-[16px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium whitespace-nowrap flex-shrink-0 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
               >
                 {activeVrSourceInfo.label}
                 <Icon src={chevronDownIcon} tint="white" className={`w-[10px] h-[10px] transition-transform ${vrSourceMenuOpen ? 'rotate-180' : ''}`} />
@@ -3484,7 +3504,7 @@ export default function Unstructured() {
               onClick={() => { logInPage('refresh', 'Reloaded Virtual Regulator data'); setVrReloadKey(k => k + 1); }}
               disabled={vrBusyAll}
               title="Reload live data"
-              className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
+              className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium whitespace-nowrap flex-shrink-0 disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
             >
               <Icon src={refreshIcon} tint="white" className={`w-[13px] h-[13px] ${vrBusyAll ? 'animate-spin' : ''}`} />
               {vrBusyAll ? 'Loading…' : 'Reload'}
@@ -3494,12 +3514,12 @@ export default function Unstructured() {
 
           {activeDocType === 'immbot' && (
           <div className="flex items-center flex-wrap gap-2.5 min-w-0">
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {immbotTabIds.map(id => (
                 <button
                   key={id}
                   onClick={() => setActiveImmbotTab(id)}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeImmbotTab === id
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3514,7 +3534,7 @@ export default function Unstructured() {
               onClick={() => { logInPage('refresh', 'Reloaded IMMBOT data'); setImmbotReloadKey(k => k + 1); }}
               disabled={immbotBusy}
               title={'Reload the charts and table.\nThis does not fetch new data from the source; use Pull live data for that.'}
-              className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
+              className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium whitespace-nowrap flex-shrink-0 disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
             >
               <Icon src={refreshIcon} tint="white" className={`w-[13px] h-[13px] ${immbotBusy ? 'animate-spin' : ''}`} />
               {immbotBusy ? 'Loading…' : 'Reload'}
@@ -3523,13 +3543,13 @@ export default function Unstructured() {
           )}
 
           {activeDocType === 'rimdocs' && (
-          <div className="flex items-center gap-2.5 flex-shrink-0">
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+          <div className="flex items-center flex-wrap gap-2.5 min-w-0 max-w-full">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {segTabs.map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeTab === tab.id
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3543,7 +3563,7 @@ export default function Unstructured() {
               onClick={handleRefresh}
               disabled={refreshing}
               title="Reload live data"
-              className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
+              className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium whitespace-nowrap flex-shrink-0 disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
             >
               <Icon src={refreshIcon} tint="white" className={`w-[13px] h-[13px] ${refreshing ? 'animate-spin' : ''}`} />
               {refreshing ? 'Reloading…' : 'Reload'}
@@ -3552,13 +3572,13 @@ export default function Unstructured() {
           )}
 
           {activeDocType === 'epod' && (
-          <div className="flex items-center gap-2.5 flex-shrink-0">
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+          <div className="flex items-center flex-wrap gap-2.5 min-w-0 max-w-full">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {[{ id: 'explore', label: 'Explore' }, { id: 'table', label: 'Data table' }].filter(t => epodTabIds.includes(t.id)).map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveEpodTab(tab.id)}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeEpodTab === tab.id
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3585,7 +3605,7 @@ export default function Unstructured() {
                 }}
                 disabled={epodDatasetsLoading || epodDatasets.length === 0}
                 title="Choose which dataset to explore"
-                className="flex items-center gap-2 px-[16px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
+                className="flex items-center gap-2 px-[16px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium whitespace-nowrap flex-shrink-0 disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
               >
                 {epodDatasetsLoading ? 'Loading…' : (epodDatasets.find(d => d.id === activeEpodDataset)?.label || 'Dataset')}
                 <Icon src={chevronDownIcon} tint="white" className={`w-[10px] h-[10px] transition-transform ${epodDatasetMenuOpen ? 'rotate-180' : ''}`} />
@@ -3624,13 +3644,13 @@ export default function Unstructured() {
           )}
 
           {activeDocType === 'nipo' && (
-          <div className="flex items-center gap-2.5 flex-shrink-0">
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+          <div className="flex items-center flex-wrap gap-2.5 min-w-0 max-w-full">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {[{ id: 'explore', label: 'Explore' }, { id: 'table', label: 'Data table' }].filter(t => nipoTabIds.includes(t.id)).map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveNipoTab(tab.id)}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeNipoTab === tab.id
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3644,13 +3664,13 @@ export default function Unstructured() {
           )}
 
           {activeDocType === 'fda' && (
-          <div className="flex items-center gap-2.5 flex-shrink-0">
-            <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
+          <div className="flex items-center flex-wrap gap-2.5 min-w-0 max-w-full">
+            <div className="flex flex-shrink-0 bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {[{ id: 'explore', label: 'Explore' }, { id: 'table', label: 'Data table' }].filter(t => fdaTabIds.includes(t.id)).map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveFdaTab(tab.id)}
-                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text transition-colors ${
+                  className={`px-4 py-[7px] rounded-full text-[12.5px] font-johnson-text whitespace-nowrap transition-colors ${
                     activeFdaTab === tab.id
                       ? 'bg-jj-gray-08 text-white font-medium'
                       : 'text-jj-gray-07 hover:text-jj-gray-08'
@@ -3676,7 +3696,7 @@ export default function Unstructured() {
                   setFdaDashboardMenuOpen(o => !o);
                 }}
                 title="Choose which FDA dashboard to view"
-                className="flex items-center gap-2 px-[16px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
+                className="flex items-center gap-2 px-[16px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium whitespace-nowrap flex-shrink-0 disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
               >
                 {FDA_DASHBOARDS.find(d => d.id === activeFdaDashboard)?.label || 'Dashboard'}
                 <Icon src={chevronDownIcon} tint="white" className={`w-[10px] h-[10px] transition-transform ${fdaDashboardMenuOpen ? 'rotate-180' : ''}`} />
@@ -3850,7 +3870,7 @@ export default function Unstructured() {
 
         {activeTab === 'overview' && (
             <div className="flex-1 min-w-0 overflow-y-auto">
-              <div className="p-5 flex flex-col gap-3.5 min-h-full">
+              <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
                 {rowsError && <ErrorBanner message={rowsError} onRetry={() => fetchRows(page)} />}
                 {chartsError && <ErrorBanner message={`Couldn't load summary/charts: ${chartsError}`} onRetry={() => loadSummaryAndCharts()} />}
                 {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
@@ -4012,7 +4032,7 @@ export default function Unstructured() {
                   ref={tableCardRef}
                   className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden"
                 >
-                  <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+                  <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                     <div className="flex items-center gap-4">
                       <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                         {distinctOnly ? 'Distinct files' : 'Matching records'} <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{totalCount.toLocaleString()}</span>
@@ -4031,7 +4051,7 @@ export default function Unstructured() {
                         One row per file
                       </label>
                     </div>
-                    <div className="flex items-center gap-3.5">
+                    <div className="flex items-center flex-wrap gap-x-3.5 gap-y-2">
                       {canViewSql && (
                         <button onClick={() => openSqlModal({ title: 'Data table (current page)', sql: rowsSql })} className="text-[11px] font-johnson-text text-jj-blue-03 underline">View SQL</button>
                       )}
@@ -4039,7 +4059,7 @@ export default function Unstructured() {
                       <button
                         onClick={downloadCsv}
                         disabled={rowsLoading || tableRows.length === 0}
-                        className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                        className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                         title="Downloads the current page only"
                       >
                         <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -4048,7 +4068,7 @@ export default function Unstructured() {
                       <button
                         onClick={downloadAllCsv}
                         disabled={rowsLoading || totalCount === 0}
-                        className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                        className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                         title="Streams every matching row as CSV - no row cap"
                       >
                         <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -4057,7 +4077,7 @@ export default function Unstructured() {
                       </>)}
                       <button
                         onClick={toggleTableFullscreen}
-                        className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                        className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                         title={isFullscreen ? 'Exit full screen' : 'View the table full screen'}
                       >
                         {isFullscreen ? '⤳ Exit full screen' : '⛶ Full screen'}
@@ -4085,7 +4105,8 @@ export default function Unstructured() {
                               <th
                                 key={col}
                                 onClick={() => handleSort(col)}
-                                className="relative px-3 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-jj-gray-06 cursor-pointer select-none whitespace-nowrap overflow-hidden hover:bg-jj-gray-02 border-b border-r border-jj-gray-02"
+                                title={col}
+                                className="relative px-3 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-jj-gray-06 cursor-pointer select-none whitespace-nowrap overflow-hidden text-ellipsis hover:bg-jj-gray-02 border-b border-r border-jj-gray-02"
                               >
                                 {col}{sortCol === col && <> <Arrow dir={sortAsc ? 'asc' : 'desc'} /></>}
                                 <div
@@ -4131,7 +4152,7 @@ export default function Unstructured() {
                   </div>
 
                   {/* Pagination */}
-                  <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+                  <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                     <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                       <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                       {totalCount.toLocaleString()} rows
@@ -4152,9 +4173,10 @@ export default function Unstructured() {
 
         {/* ============ DOMAIN BREAKDOWN ============ */}
         {activeTab === 'breakdown' && (
-          <div className="flex-1 min-w-0 flex gap-3.5 p-5 overflow-hidden">
-            <Card className="flex-1 min-w-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+          // side by side on wide screens; stacked (page scrolls) when the breakdown would be squeezed
+          <div className="flex-1 min-w-0 flex flex-col min-[1400px]:flex-row gap-3.5 p-3 sm:p-5 overflow-y-auto min-[1400px]:overflow-hidden">
+            <Card className="flex-1 min-w-0 min-h-[520px] min-[1400px]:min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div>
                   <div className="text-[13.5px] font-johnson-text font-bold text-jj-gray-08">Domain breakdown</div>
                   <div className="text-[11px] font-johnson-text text-jj-gray-05 mt-0.5">
@@ -4163,7 +4185,7 @@ export default function Unstructured() {
                 </div>
                 <div className="flex items-center gap-3.5 flex-shrink-0">
                   {canDownload && (
-                  <button onClick={downloadBreakdownCsv} disabled={breakdownRows.length === 0} className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01">
+                  <button onClick={downloadBreakdownCsv} disabled={breakdownRows.length === 0} className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01">
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
                     Export
                   </button>
@@ -4173,8 +4195,8 @@ export default function Unstructured() {
                   )}
                 </div>
               </div>
-              <div className="flex-shrink-0 flex items-center gap-2 px-[18px] py-2.5 border-b border-jj-gray-01">
-                <div className="relative flex-1 max-w-[300px]">
+              <div className="flex-shrink-0 flex items-center flex-wrap gap-2 px-[18px] py-2.5 border-b border-jj-gray-01">
+                <div className="relative flex-1 min-w-[180px] max-w-[300px]">
                   <Icon src={searchIcon} tint="gray" className="w-3 h-3 absolute left-2.5 top-[9px]" />
                   <input
                     value={breakdownSearch}
@@ -4185,7 +4207,7 @@ export default function Unstructured() {
                 </div>
                 <button
                   onClick={toggleBreakdownGrouping}
-                  className="px-3.5 py-[7px] rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                  className="px-3.5 py-[7px] rounded-full border border-jj-gray-03 whitespace-nowrap text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                   title="Swap which column nests the other"
                 >
                   Group by: {breakdownGrouping === 'ta' ? 'Therapeutic area' : 'Domain'}
@@ -4193,14 +4215,14 @@ export default function Unstructured() {
                 <button
                   onClick={expandAllBreakdown}
                   disabled={searching}
-                  className="px-3.5 py-[7px] rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                  className="px-3.5 py-[7px] rounded-full border border-jj-gray-03 whitespace-nowrap text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                 >
                   Expand all
                 </button>
                 <button
                   onClick={collapseAllBreakdown}
                   disabled={searching}
-                  className="px-3.5 py-[7px] rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                  className="px-3.5 py-[7px] rounded-full border border-jj-gray-03 whitespace-nowrap text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                 >
                   Collapse all
                 </button>
@@ -4239,7 +4261,7 @@ export default function Unstructured() {
               </div>
             </Card>
 
-            <Card className="w-[320px] flex-shrink-0 flex flex-col overflow-hidden">
+            <Card className="w-full min-[1400px]:w-[320px] flex-shrink-0 flex flex-col overflow-hidden">
               <div className="flex-shrink-0 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13.5px] font-johnson-text font-bold text-jj-gray-08">Top artifacts overall</div>
                 <div className="text-[11px] font-johnson-text text-jj-gray-05 mt-0.5">Unique documents across current filters</div>

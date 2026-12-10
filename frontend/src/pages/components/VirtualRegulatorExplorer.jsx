@@ -257,7 +257,7 @@ function ProductTag({ name, color }) {
   );
 }
 
-const btnCls = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
+const btnCls = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
 const selectCls = "border border-jj-gray-03 rounded-lg px-2 py-1 text-[11.5px] font-johnson-text text-jj-gray-08 bg-white focus:outline-none focus:border-jj-blue-03";
 
 /* ============================== OVERVIEW ============================== */
@@ -589,7 +589,7 @@ function LibraryView({ ctx }) {
                     </div>
                   </div>
                   <div className="pr-2"><ProductTag name={r.STUDY_ID} color={productColor(r.STUDY_ID)} /></div>
-                  <div className="pr-2 text-[12px] text-jj-gray-08">
+                  <div className="pr-2 text-[12px] text-jj-gray-08 min-w-0 truncate" title={blank(r.VERSION_LABEL) ? undefined : `v${r.VERSION_LABEL}${r.VERSIONS > 1 ? ` · ${r.VERSIONS} versions` : ''}`}>
                     {blank(r.VERSION_LABEL) ? '—' : `v${r.VERSION_LABEL}`}
                     {r.VERSIONS > 1 && <span className="text-[10.5px] text-jj-gray-05"> · {r.VERSIONS} versions</span>}
                   </div>
@@ -611,7 +611,7 @@ function LibraryView({ ctx }) {
           </div>
         </div>
 
-        <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+        <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
           <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06">
             Latest version shown per document · click a row to open it
             <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))} className={`ml-2 ${selectCls}`}>

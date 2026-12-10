@@ -22,14 +22,14 @@ const TINT_RED = 'brightness(0) saturate(100%) invert(17%) sepia(100%) saturate(
 // surfaced on this screen.
 const EXPLORERS = [
   { id: 'vr',        num: '01', name: 'Virtual Regulator', description: 'Explore Virtual Regulator documents, chunks and ingestion.', icon: leaderIcon },
-  { id: 'immbot',    num: '02', name: 'IMMBOT', description: 'Explore IMMBOT documents, chunks and metadata.', icon: safetyIcon },
+  { id: 'immbot',    num: '02', name: 'IMMBOT', description: 'Explore IMMBOT documents and their metadata.', icon: safetyIcon },
   { id: 'mirai',     num: '03', name: 'MirAI', description: 'Coming soon.', icon: aiIcon, soon: true },
   { id: 'rmwcreate', num: '04', name: 'RMWCreate', description: 'Coming soon.', icon: editIcon, soon: true },
   { id: 'haq',       num: '05', name: 'Q!', description: 'Explore Q! content and metadata.', icon: analysisIcon },
   { id: 'nipo',      num: '06', name: 'Nipocalimab', description: 'Explore Nipocalimab documents and unstructured data.', icon: dataVizIcon },
-  { id: 'rimdocs',   num: '07', name: 'RIMDocs', description: 'Explore RIMDocs documents and unstructured content.', icon: recordsIcon },
+  { id: 'rimdocs',   num: '07', name: 'RimDocs', description: 'Explore RimDocs documents and unstructured content.', icon: recordsIcon },
   { id: 'epod',      num: '08', name: 'EPOD', description: 'Explore EPOD documents and records.', icon: databaseIcon },
-  { id: 'fda',       num: '09', name: 'FDA and Others', description: 'Explore FDA and other unstructured data and metadata.', icon: shieldIcon },
+  { id: 'fda',       num: '09', name: 'FDA & Others', description: 'Explore FDA and other unstructured data and metadata.', icon: shieldIcon },
 ];
 
 // Keyframes are scoped to this screen and injected once, so the component can
@@ -39,6 +39,18 @@ const KEYFRAMES = `
 @keyframes ue-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ue-halo { 0%,100% { opacity: .55; } 50% { opacity: .9; } }
 @keyframes ue-ring { 0% { opacity: .55; transform: scale(.82); } 100% { opacity: 0; transform: scale(1.5); } }
+/* Desktop: one screen, no scrolling. Phones, narrow or short windows: one
+   column without the animation, and the page scrolls instead of clipping. */
+.ue-root { overflow: hidden; }
+.ue-frame { height: 100%; grid-template-rows: minmax(0, 1fr) auto; }
+.ue-hero { grid-template-columns: minmax(340px, 1.06fr) minmax(260px, .94fr); overflow: hidden; }
+.ue-viz { display: flex; }
+@media (max-width: 820px), (max-height: 560px) {
+  .ue-root { overflow-y: auto; }
+  .ue-frame { height: auto; min-height: 100%; grid-template-rows: auto auto; }
+  .ue-hero { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+  .ue-viz { display: none; }
+}
 `;
 
 const DISPLAY = "'JohnsonDisplay', 'Johnson Display', Arial, Helvetica, sans-serif";
@@ -500,8 +512,10 @@ export default function UnstructuredWelcome({ onSelect, allowed }) {
       ref={rootRef}
       onPointerMove={onMove}
       onPointerLeave={onLeave}
+      // fills the screen on desktops; on phones and short windows it scrolls instead of clipping
+      className="ue-root"
       style={{
-        position: 'relative', height: '100%', overflow: 'hidden', color: '#312c2a', fontFamily: TEXT,
+        position: 'relative', height: '100%', color: '#312c2a', fontFamily: TEXT,
         background: 'radial-gradient(120% 96% at 80% 4%, #ffffff 0%, #faf9f7 42%, #f4f1ed 76%, #efebe5 100%)',
       }}
     >
@@ -510,39 +524,15 @@ export default function UnstructuredWelcome({ onSelect, allowed }) {
       <div className="absolute pointer-events-none" style={{ top: '-16%', left: '48%', width: '44vw', height: '44vw', background: 'radial-gradient(circle, rgba(235,23,0,.13) 0%, rgba(140,59,187,.11) 40%, rgba(255,255,255,0) 70%)', animation: 'ue-halo 9s ease-in-out infinite' }} />
 
       <div
-        className="relative"
+        className="relative ue-frame"
         style={{
-          display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr) auto', height: '100%', boxSizing: 'border-box',
-          padding: 'clamp(14px, 2.2vh, 30px) clamp(28px, 4vw, 56px) clamp(16px, 2.6vh, 34px)',
+          display: 'grid', boxSizing: 'border-box',
+          padding: 'clamp(14px, 2.2vh, 30px) clamp(16px, 4vw, 56px) clamp(16px, 2.6vh, 34px)',
           gap: 'clamp(12px, 2.2vh, 28px)',
         }}
       >
-        {/* ═══ header ═══ */}
-        <header className="flex items-center justify-between" style={{ gap: 24, animation: 'ue-fade .8s ease both' }}>
-          <div className="flex items-center" style={{ gap: 16 }}>
-            <img src="/sh_logo.png" alt="GRA SmartHub" draggable={false} className="select-none block" style={{ width: 104, height: 'auto' }} />
-            <span className="block flex-none" style={{ width: 1, height: 30, background: 'rgba(175,165,155,.6)' }} />
-            <div className="flex flex-col" style={{ gap: 3 }}>
-              <span style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 14, letterSpacing: '.16em', textTransform: 'uppercase' }}>
-                Unstructured Explorer
-              </span>
-              <span style={{ fontFamily: TEXT, fontSize: 10, letterSpacing: '.22em', textTransform: 'uppercase', color: '#6e6259' }}>
-                Global Regulatory Affairs
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center" style={{ gap: 10, padding: '7px 14px', borderRadius: 999, background: 'rgba(255,255,255,.72)', border: '1px solid rgba(110,98,89,.16)', boxShadow: '0 10px 26px -20px rgba(49,44,42,.6)' }}>
-            <span className="relative block flex-none rounded-full" style={{ width: 7, height: 7, background: '#328714', boxShadow: '0 0 10px rgba(50,135,20,.55)' }}>
-              <span className="absolute inset-0 block rounded-full" style={{ border: '1px solid rgba(50,135,20,.7)', animation: 'ue-ring 2.4s ease-out infinite' }} />
-            </span>
-            <span style={{ fontFamily: TEXT, fontSize: 10, letterSpacing: '.18em', textTransform: 'uppercase', color: '#6e6259' }}>
-              Index synced · 4m ago
-            </span>
-          </div>
-        </header>
-
         {/* ═══ hero ═══ */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 1.06fr) minmax(260px, .94fr)', alignItems: 'center', gap: 'clamp(24px, 4vw, 56px)', minHeight: 0, overflow: 'hidden' }}>
+        <div className="ue-hero" style={{ display: 'grid', alignItems: 'center', gap: 'clamp(24px, 4vw, 56px)', minHeight: 0 }}>
           <section className="flex flex-col items-start justify-center" style={{ maxWidth: 620, minHeight: 0, maxHeight: '100%', overflow: 'hidden' }}>
             <div className="inline-flex items-center" style={{ gap: 10, padding: '7px 14px 7px 10px', borderRadius: 999, background: 'rgba(255,255,255,.78)', border: '1px solid rgba(110,98,89,.24)', boxShadow: '0 12px 30px -22px rgba(49,44,42,.7)', animation: 'ue-rise .8s cubic-bezier(.16,1,.3,1) .05s both' }}>
               <span className="block flex-none rounded-full" style={{ width: 5, height: 5, background: '#eb1700', boxShadow: '0 0 8px rgba(235,23,0,.7)' }} />
@@ -603,7 +593,7 @@ export default function UnstructuredWelcome({ onSelect, allowed }) {
           </section>
 
           {/* animated visualization, parallaxed against the cursor */}
-          <div className="flex flex-col items-center" style={{ gap: 14, width: '100%', maxWidth: 'min(520px, 46vh)', justifySelf: 'center', alignSelf: 'center' }}>
+          <div className="ue-viz flex-col items-center" style={{ gap: 14, width: '100%', maxWidth: 'min(520px, 46vh)', justifySelf: 'center', alignSelf: 'center' }}>
             <section ref={vizWrapRef} className="relative flex-none w-full" style={{ aspectRatio: '1 / 1', animation: 'ue-fade 1.4s ease .2s both' }}>
               <div className="absolute rounded-full" style={{ inset: '6%', border: '1px solid rgba(175,165,155,.35)' }} />
               <div className="absolute rounded-full" style={{ inset: '20%', border: '1px solid rgba(140,59,187,.16)' }} />
@@ -627,8 +617,9 @@ export default function UnstructuredWelcome({ onSelect, allowed }) {
             <span className="block" style={{ height: 1, flex: 1, background: 'linear-gradient(90deg, rgba(175,165,155,.5), rgba(175,165,155,0))' }} />
           </div>
 
-          {/* More than 5 workspaces wrap to two rows so cards keep room to breathe. */}
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${explorers.length > 5 ? Math.ceil(explorers.length / 2) : Math.max(explorers.length, 1)}, minmax(0, 1fr))`, gap: 'clamp(8px, .9vw, 14px)' }}>
+          {/* As many ~220px cards as fit a row (5 on a laptop, 3 on a tablet, 1 on a
+              phone), so names and descriptions never get squeezed to an ellipsis. */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 'clamp(8px, .9vw, 14px)' }}>
             {explorers.map(item => (
               <button
                 key={item.id}
@@ -663,8 +654,8 @@ export default function UnstructuredWelcome({ onSelect, allowed }) {
                   <span className="truncate" style={{ fontFamily: DISPLAY, fontWeight: 500, fontSize: 'clamp(15px, .8vw + .3vh, 17px)', letterSpacing: '-.015em' }} title={item.name}>{item.name}</span>
                   <span style={{
                     fontFamily: TEXT, fontWeight: item.soon ? 500 : 300, fontSize: 12, lineHeight: 1.45, color: item.soon ? '#eb1700' : '#6e6259',
-                    display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-                  }}>{item.description}</span>
+                    display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', minHeight: '2.9em',
+                  }} title={item.description}>{item.description}</span>
                 </span>
                 <img src={chevronRightIcon} alt="" className="absolute block" style={{ right: 16, top: '50%', marginTop: -6.5, width: 13, height: 13, filter: TINT_RED }} />
               </button>

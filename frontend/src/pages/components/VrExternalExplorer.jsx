@@ -13,6 +13,7 @@ import downloadIcon from "/icons/JJ_Icon_Download_PDF_RGB.svg";
 import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
 import alertIcon from "/icons/JJ_Icon_Alert_RGB.svg";
 import Arrow from '../../components/Arrow';
+import { useRailCollapse } from '../../hooks/useRailCollapse';
 
 // Virtual Regulator -> External. FDA press releases from the RSS feed
 // (DEV_RAW.UNSTRUCTURED_EXPLORER.FDA_PRESS_RELEASE_RSS).
@@ -579,7 +580,7 @@ function PressReleases({ logInPage, activeTab, onBusyChange, onSynced, canViewSq
   // Reload button or Retry skips the server cache; opening the tab doesn't.
   const mountReloadKey = useRef(reloadKey);
 
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const [period, setPeriod] = useState('all');
   const [cats, setCats] = useState([]);
   const [areas, setAreas] = useState([]);
@@ -772,7 +773,7 @@ function PressReleases({ logInPage, activeTab, onBusyChange, onSynced, canViewSq
     logInPage?.('download', `VR External: downloaded ${rows.length} press releases`);
   };
 
-  const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01 whitespace-nowrap";
+  const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01 whitespace-nowrap";
 
   /* ---------- load / error ---------- */
   if (loading && !data) {
@@ -1145,7 +1146,7 @@ function PressReleases({ logInPage, activeTab, onBusyChange, onSynced, canViewSq
                 </table>
               </div>
               {tablePages > 1 && (
-                <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01 text-[11.5px] font-johnson-text text-jj-gray-06">
+                <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01 text-[11.5px] font-johnson-text text-jj-gray-06">
                   <span className="tabular-nums">
                     {(shownPage * TABLE_PAGE + 1).toLocaleString()}–{Math.min(rows.length, (shownPage + 1) * TABLE_PAGE).toLocaleString()} of {rows.length.toLocaleString()}
                   </span>

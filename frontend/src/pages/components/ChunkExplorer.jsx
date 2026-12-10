@@ -1568,7 +1568,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
 
   /* ============================== render ============================== */
 
-  const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
+  const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
 
   return (
     <div className="jj-ui flex-1 min-h-0 flex">
@@ -1948,8 +1948,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                       <tr className="bg-[#faf9f8]">
                         {visibleCols.map(c => (
                           <th key={c} onClick={() => handleSort(c)}
-                            title={columnLabels?.[c] ? c : undefined}
-                            className="relative px-3 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-jj-gray-06 cursor-pointer select-none whitespace-nowrap overflow-hidden hover:bg-jj-gray-02 border-b border-r border-jj-gray-02">
+                            // the full name, since a narrow column cuts it with an ellipsis
+                            title={columnLabels?.[c] ? `${columnLabels[c]} (${c})` : c}
+                            className="relative px-3 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-jj-gray-06 cursor-pointer select-none whitespace-nowrap overflow-hidden text-ellipsis hover:bg-jj-gray-02 border-b border-r border-jj-gray-02">
                             {columnLabels?.[c] || c}{sortCol === c && <> <Arrow dir={sortAsc ? 'asc' : 'desc'} /></>}
                             <div
                               onClick={e => e.stopPropagation()}
@@ -2007,14 +2008,14 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
           <div className="flex-1 min-h-0 flex gap-3.5 p-5 overflow-auto">
             {/* min height: on short screens the tree keeps room and the page scrolls instead */}
             <Card className="flex-1 min-w-0 min-h-[460px] max-[640px]:min-h-[640px] flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01 gap-3 flex-wrap">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01 gap-3 flex-wrap">
                 <div>
                   <div className="text-[13.5px] font-johnson-text font-bold text-jj-gray-08">Breakdown</div>
                   <div className="text-[11px] font-johnson-text text-jj-gray-05 mt-0.5">
                     {levels.map(l => FILTER_LABELS[l]).join(' → ')} · unique documents · follows your filters
                   </div>
                 </div>
-                <div className="flex items-center gap-3.5">
+                <div className="flex items-center flex-wrap gap-x-3.5 gap-y-2">
                   {canDownload && (
                   <button onClick={exportBreakdown} disabled={!breakdown.rows.length} className={btn}>
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />Export

@@ -453,7 +453,7 @@ export default function VrExternalTable({ source, sources = [], facets = {}, onF
     logInPage?.('download', `VR External (${name}): downloaded ${rows.length} rows`);
   };
 
-  const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01 whitespace-nowrap";
+  const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01 whitespace-nowrap";
 
   const tables = sources.filter(t => t.kind === 'table');
   const rail = tables.length > 0 && (
@@ -674,7 +674,7 @@ export default function VrExternalTable({ source, sources = [], facets = {}, onF
               </table>
             </div>
             {pages > 1 && (
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01 text-[11.5px] font-johnson-text text-jj-gray-06">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01 text-[11.5px] font-johnson-text text-jj-gray-06">
                 <span className="tabular-nums">
                   {(page * PAGE + 1).toLocaleString()}–{Math.min(rows.length, (page + 1) * PAGE).toLocaleString()} of {rows.length.toLocaleString()}
                 </span>

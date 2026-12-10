@@ -554,11 +554,15 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
   // Business-friendly labels for the raw yes/no decision - "Confirmed" reads
   // as a completed review, "Needs review" as a call to action, where "YES"/
   // "NO" alone would read as a database value rather than a status.
+  // Anything else keeps its own name: mapping every other value to one
+  // "Unclassified" label merged blanks with any new decision value into
+  // duplicate legend rows.
   const decisionLabel = (raw) => {
     const key = String(raw || "").toUpperCase();
     if (key === "YES") return "Confirmed match";
     if (key === "NO") return "Needs review";
-    return "Unclassified";
+    if (!key || key === "(UNSPECIFIED)") return "Unspecified";
+    return key.charAt(0) + key.slice(1).toLowerCase();
   };
 
   const decisionFallbackIdx = useRef({ i: 0 });
@@ -721,7 +725,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the FDA dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -780,7 +784,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
                 ) : decisionSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={decisionSegments.segments} headerLabel="Match outcome" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {decisionSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -894,7 +898,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={matchesTableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -906,7 +910,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -915,7 +919,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -924,7 +928,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleMatchesFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={matchesFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {matchesFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -988,7 +992,7 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
@@ -1122,7 +1126,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
     return {
       total: sum,
       segments: sorted.map(r => ({
-        status: r.status === "(unspecified)" ? "Unspecified" : r.status.charAt(0) + r.status.slice(1).toLowerCase(),
+        status: r.status === "(unspecified)" ? "Unspecified" : String(r.status ?? "").charAt(0) + String(r.status ?? "").slice(1).toLowerCase(),
         color: LETTERS_STATUS_COLORS[String(r.status || "").toUpperCase()] || FALLBACK_COLORS[statusFallbackIdx.current.i++ % FALLBACK_COLORS.length],
         frac: r.count / sum,
         count: r.count,
@@ -1273,7 +1277,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the CRL letters dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -1332,7 +1336,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                 ) : statusSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={statusSegments.segments} headerLabel="Approval status" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {statusSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -1467,7 +1471,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={lettersTableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -1479,7 +1483,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -1488,7 +1492,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -1497,7 +1501,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleLettersFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={lettersFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {lettersFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -1561,7 +1565,7 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
@@ -1820,7 +1824,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the Pink Sheet letters dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -1879,7 +1883,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                 ) : outcomeSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={outcomeSegments.segments} headerLabel="Approval outcome" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {outcomeSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -1999,7 +2003,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={pinkTableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -2011,7 +2015,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -2020,7 +2024,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -2029,7 +2033,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={togglePinkFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={pinkFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {pinkFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -2093,7 +2097,7 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
@@ -2248,7 +2252,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
     return {
       total: sum,
       segments: sorted.map(r => ({
-        status: r.status === "(unspecified)" ? "Unspecified" : r.status.charAt(0) + r.status.slice(1).toLowerCase(),
+        status: r.status === "(unspecified)" ? "Unspecified" : String(r.status ?? "").charAt(0) + String(r.status ?? "").slice(1).toLowerCase(),
         color: ECTD_STATUS_COLORS[String(r.status || "").toUpperCase()] || FALLBACK_COLORS[statusFallbackIdx.current.i++ % FALLBACK_COLORS.length],
         frac: r.count / sum,
         count: r.count,
@@ -2257,7 +2261,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
   }, [statusChart]);
 
   const groupBars = useMemo(() => groupChart.map(r => ({
-    area: r.group_label === "(unspecified)" ? "Unspecified" : r.group_label.charAt(0) + r.group_label.slice(1).toLowerCase(),
+    area: r.group_label === "(unspecified)" ? "Unspecified" : String(r.group_label ?? "").charAt(0) + String(r.group_label ?? "").slice(1).toLowerCase(),
     count: r.count,
   })), [groupChart]);
   const productBars = useMemo(() => topProductsChart.map(r => ({ area: r.jj_prod_disp_name, count: r.count })), [topProductsChart]);
@@ -2406,7 +2410,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the eCTD documents dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -2465,7 +2469,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
                 ) : statusSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={statusSegments.segments} headerLabel="Document status" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {statusSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -2693,7 +2697,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={ectdTableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -2705,7 +2709,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -2714,7 +2718,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -2723,7 +2727,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleEctdFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={ectdFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {ectdFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -2787,7 +2791,7 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
@@ -2949,7 +2953,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
     return {
       total: sum,
       segments: sorted.map(r => ({
-        status: r.status === "(unspecified)" ? "Unspecified" : r.status.charAt(0) + r.status.slice(1).toLowerCase(),
+        status: r.status === "(unspecified)" ? "Unspecified" : String(r.status ?? "").charAt(0) + String(r.status ?? "").slice(1).toLowerCase(),
         color: FDA_LETTERS_V2_STATUS_COLORS[String(r.status || "").toUpperCase()] || FALLBACK_COLORS[statusFallbackIdx.current.i++ % FALLBACK_COLORS.length],
         frac: r.count / sum,
         count: r.count,
@@ -3116,7 +3120,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the FDA CRL letters dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -3175,7 +3179,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
                 ) : statusSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={statusSegments.segments} headerLabel="Approval status" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {statusSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -3348,7 +3352,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={lettersV2TableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -3360,7 +3364,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -3369,7 +3373,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -3378,7 +3382,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleLettersV2Fullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={lettersV2Fullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {lettersV2Fullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -3446,7 +3450,7 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
@@ -3610,7 +3614,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
     return {
       total: sum,
       segments: sorted.map(r => ({
-        status: r.status === "(unspecified)" ? "Unspecified" : r.status.charAt(0) + r.status.slice(1).toLowerCase(),
+        status: r.status === "(unspecified)" ? "Unspecified" : String(r.status ?? "").charAt(0) + String(r.status ?? "").slice(1).toLowerCase(),
         color: MILVEXIAN_STATUS_COLORS[String(r.status || "").toUpperCase()] || FALLBACK_COLORS[statusFallbackIdx.current.i++ % FALLBACK_COLORS.length],
         frac: r.count / sum,
         count: r.count,
@@ -3619,7 +3623,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
   }, [statusChart]);
 
   const groupBars = useMemo(() => groupChart.map(r => ({
-    area: r.group_label === "(unspecified)" ? "Unspecified" : r.group_label.charAt(0) + r.group_label.slice(1).toLowerCase(),
+    area: r.group_label === "(unspecified)" ? "Unspecified" : String(r.group_label ?? "").charAt(0) + String(r.group_label ?? "").slice(1).toLowerCase(),
     count: r.count,
   })), [groupChart]);
   const productBars = useMemo(() => topProductsChart.map(r => ({ area: r.jj_prod_disp_name, count: r.count })), [topProductsChart]);
@@ -3766,7 +3770,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the Milvexian documents dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -3825,7 +3829,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
                 ) : statusSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={statusSegments.segments} headerLabel="Document status" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {statusSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -4074,7 +4078,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={milvexianTableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -4086,7 +4090,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -4095,7 +4099,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -4104,7 +4108,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleMilvexianFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={milvexianFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {milvexianFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -4168,7 +4172,7 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
@@ -4326,7 +4330,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
     return {
       total: sum,
       segments: sorted.map(r => ({
-        status: r.label === "(unspecified)" ? "Unspecified" : r.label.charAt(0) + r.label.slice(1).toLowerCase(),
+        status: r.label === "(unspecified)" ? "Unspecified" : String(r.label ?? "").charAt(0) + String(r.label ?? "").slice(1).toLowerCase(),
         color: FACILITY_PLACEBO_COLORS[String(r.label || "").toUpperCase()] || FALLBACK_COLORS[placeboFallbackIdx.current.i++ % FALLBACK_COLORS.length],
         frac: r.count / sum,
         count: r.count,
@@ -4487,7 +4491,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
       {/* ============ DASHBOARD ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-3.5 min-h-full">
+          <div className="p-3 sm:p-5 flex flex-col gap-3.5 min-h-full w-full max-w-[1840px] mx-auto">
             {chartsError && <ErrorBanner message={`Couldn't load the RIM facility index dashboard: ${chartsError}`} onRetry={loadDashboard} />}
             {!chartsError && !chartsLoading && Object.keys(cardErrors).length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-jj-gray-01 border border-jj-gray-02 text-xs font-johnson-text text-jj-gray-07">
@@ -4546,7 +4550,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
                 ) : placeboSegments.segments.length ? (
                   <div className="flex items-center gap-5">
                     <StatusDonut segments={placeboSegments.segments} headerLabel="Placebo-related" />
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex-1 min-w-0 max-w-[460px] flex flex-col gap-1.5">
                       {placeboSegments.segments.map(s => (
                         <div key={s.status} className="flex items-center gap-2 text-[11.5px] font-johnson-text">
                           <span className="w-2 h-2 rounded-[2px] flex-shrink-0" style={{ background: s.color }} />
@@ -4714,7 +4718,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
             {rowsError && <ErrorBanner message={rowsError} onRetry={() => setPage(p => p)} />}
             <div ref={facilityTableCardRef} className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
                   Matching records <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{total.toLocaleString()}</span>
                 </div>
@@ -4726,7 +4730,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadPageCsv}
                     disabled={rowsLoading || rows.length === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Downloads the current page only"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -4735,7 +4739,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
                   <button
                     onClick={downloadAllCsv}
                     disabled={rowsLoading || downloadingAll || total === 0}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01"
                     title="Streams every matching row as CSV - no row cap"
                   >
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />
@@ -4744,7 +4748,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
                   </>)}
                   <button
                     onClick={toggleFacilityFullscreen}
-                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
+                    className="flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01"
                     title={facilityFullscreen ? "Exit full screen" : "View the table full screen"}
                   >
                     {facilityFullscreen ? "⤳ Exit full screen" : "⛶ Full screen"}
@@ -4808,7 +4812,7 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows

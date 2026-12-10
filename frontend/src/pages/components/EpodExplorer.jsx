@@ -741,7 +741,9 @@ function Kpi({ label, value, sub, accent, loading }) {
     <div className="relative bg-white px-5 py-[18px] min-w-0 overflow-hidden">
       <span className="absolute left-0 top-4 bottom-4 w-[3px] rounded-r" style={{ background: accent }} />
       <div className="text-[10.5px] font-johnson-text font-medium uppercase tracking-[.12em] text-jj-gray-06">{label}</div>
-      <div className={`mt-2 font-johnson-display font-bold text-jj-gray-08 tabular-nums truncate text-[30px] leading-none`}>
+      {/* scales with the window so a date ("Jan 22, 2015") fits a quarter-width tile */}
+      <div className="mt-2 font-johnson-display font-bold text-jj-gray-08 tabular-nums truncate text-[clamp(22px,2.1vw,30px)] leading-[1.15]"
+        title={!loading && typeof value === 'string' ? value : undefined}>
         {loading ? "…" : value}
       </div>
       <div className="text-[11px] font-johnson-text text-jj-gray-05 mt-2 truncate">{sub}</div>
@@ -975,14 +977,14 @@ export default function EpodExplorer({ logInPage, activeTab, onBusyChange, datas
   const busy = chartsLoading || rowsLoading;
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
-  const pillBtn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
+  const pillBtn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {/* ============ EXPLORE ============ */}
       {activeTab === "explore" && (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="p-5 flex flex-col gap-4 max-w-[1600px] w-full mx-auto">
+          <div className="p-3 sm:p-5 flex flex-col gap-4 max-w-[1840px] w-full mx-auto">
             {failedCards > 0 && !chartsLoading && (
               <ErrorBanner
                 message={failedCards === EXPLORE_SOURCE_COUNT ? "Couldn't load the EPOD overview." : `${failedCards} of ${EXPLORE_SOURCE_COUNT} cards couldn't load.`}
@@ -1222,7 +1224,7 @@ export default function EpodExplorer({ logInPage, activeTab, onBusyChange, datas
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
                 <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
                   {total.toLocaleString()} rows
