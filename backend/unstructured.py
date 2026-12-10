@@ -709,22 +709,46 @@ def _summary_for(payload: Dict[str, Any], auth: dict) -> Dict[str, Any]:
 
 
 @unstructured_router.get("/filter-options")
-def get_filter_options(column: str = Query(...), bypass_cache: bool = Query(False), auth: dict = Depends(require_permission("viewUnstructured"))):
-    """Distinct values for one filterable column, used to populate a checkbox dropdown."""
+def get_filter_options(
+    column: str = Query(...),
+    filters: Optional[str] = Query(None, description="the page's filters; the list then only offers values still possible"),
+    search_file_name: str = Query(""),
+    search_object_name: str = Query(""),
+    search_jj_title: str = Query(""),
+    search_artifact_name: str = Query(""),
+    search_jj_number: str = Query(""),
+    bypass_cache: bool = Query(False),
+    auth: dict = Depends(require_permission("viewUnstructured")),
+):
+    """Distinct values for one filterable column, for its checkbox list
+    (cascading filters): only values found on rows matching every OTHER filter
+    and the search boxes. The column's own filter is left out so a second
+    value can still be ticked. No filters: every value in the table."""
     column = column.upper()
     if column not in FILTERABLE_COLUMNS:
         raise HTTPException(status_code=400, detail=f"'{column}' is not a filterable column")
+    # called directly (tests), the defaults are FastAPI's Query objects
+    txt = lambda v: v.strip() if isinstance(v, str) else ""
+    searches = [txt(search_file_name), txt(search_object_name), txt(search_jj_title),
+                txt(search_artifact_name), txt(search_jj_number)]
+    others = {k: v for k, v in _parse_filters(filters if isinstance(filters, str) else None).items() if k != column}
+    where_sql, params = _build_where(others, *searches)
+    not_null = f'"{column}" IS NOT NULL'
+    where_sql = f"{where_sql} AND {not_null}" if where_sql else f"WHERE {not_null}"
 
-    cache_key = _cache_key("filter-options", {"column": column})
-    if not bypass_cache:
+    key_parts = {"column": column}
+    if others or any(searches):
+        key_parts.update(filters=json.dumps(others, sort_keys=True), search=searches)
+    cache_key = _cache_key("filter-options", key_parts)
+    if bypass_cache is not True:
         cached = _cache_get(cache_key)
         if cached is not None:
             return {**cached, "cached": True}
 
-    sql = f'{BASE_CTE} SELECT DISTINCT "{column}" FROM V WHERE "{column}" IS NOT NULL ORDER BY "{column}"'
+    sql = f'{BASE_CTE} SELECT DISTINCT "{column}" FROM V {where_sql} ORDER BY "{column}"'
 
     try:
-        result = _run(sql)
+        result = _run(sql, params)
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except HTTPException:

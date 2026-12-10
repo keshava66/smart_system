@@ -517,37 +517,42 @@ async function fetchJson(url, opts) {
 
 /* ============================== Filter rail ============================== */
 
-function FacetGroup({ label, column, selected, onChange, dotColors, counts }) {
+export function FacetGroup({ label, column, selected, onChange, dotColors, counts, scopeQuery = "" }) {
   const [open, setOpen] = useState(false);
-  const [options, setOptions] = useState(counts ? Object.keys(counts) : null); // null = not loaded yet
+  // values come from the backend for the page's current filters (cascading):
+  // only values still possible with the OTHER filters. null = not loaded yet.
+  const [loaded, setLoaded] = useState(null);
   const [loading, setLoading] = useState(false);
   const [failedToLoad, setFailedToLoad] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
+  const loadedFor = useRef(null);
+  const retried = useRef(0);
 
-  // When exact counts are already on hand (e.g. ingestion status, sourced
-  // from the same chart data as the KPI donut), skip the network round-trip
-  // and just seed the option list straight from those counts - and re-seed
-  // if the counts arrive/refresh after this group has already mounted.
+  // Load when opened, and again when the filters change while it's open
+  // (a closed list catches up the next time it opens). The old values stay
+  // on screen, dimmed, until the new ones arrive.
   useEffect(() => {
-    if (counts) setOptions(Object.keys(counts));
-  }, [counts]);
-
-  const loadOptions = useCallback(async () => {
-    if (counts) return;
-    if (options !== null) return;
+    if (counts || !open) return undefined;
+    if (loadedFor.current === scopeQuery && retry === retried.current) return undefined;
+    retried.current = retry;
+    const ctl = new AbortController();
     setLoading(true);
     setFailedToLoad(false);
-    try {
-      const data = await fetchJson(`${API_BASE_URL}/api/unstructured/filter-options?column=${column}`);
-      setOptions(data.values || []);
-    } catch {
-      setOptions(null);
-      setFailedToLoad(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [column, options, counts]);
+    fetchJson(`${API_BASE_URL}/api/unstructured/filter-options?column=${column}${scopeQuery ? `&${scopeQuery}` : ''}`, { signal: ctl.signal })
+      .then(data => { loadedFor.current = scopeQuery; setLoaded(data.values || []); setLoading(false); })
+      .catch(e => { if (e.name === 'AbortError') return; setFailedToLoad(true); setLoading(false); });
+    return () => ctl.abort();
+  }, [open, scopeQuery, counts, column, retry]);
 
+  // When exact counts are already on hand (e.g. ingestion status, sourced
+  // from the same chart data as the KPI donut), the list is built from them
+  // instead of a request.
+  // A ticked value the other filters rule out stays in the list so it can be unticked.
+  const options = counts ? Object.keys(counts)
+    : loaded === null ? null
+    : [...loaded, ...selected.filter(v => !loaded.includes(v))];
+  const ruledOut = (v) => !counts && loaded !== null && !loaded.includes(v);
   const toggleValue = (val) => {
     onChange(selected.includes(val) ? selected.filter(v => v !== val) : [...selected, val]);
   };
@@ -563,7 +568,7 @@ function FacetGroup({ label, column, selected, onChange, dotColors, counts }) {
   return (
     <div className="border-b border-jj-gray-01 last:border-0">
       <button
-        onClick={() => { setOpen(o => !o); if (!open) loadOptions(); }}
+        onClick={() => setOpen(o => !o)}
         className="w-full flex items-center justify-between px-[18px] py-3.5 text-left hover:bg-jj-gray-01/50 transition-colors"
       >
         <span className="text-[11px] font-johnson-text font-bold uppercase tracking-wider text-jj-gray-07">
@@ -586,18 +591,19 @@ function FacetGroup({ label, column, selected, onChange, dotColors, counts }) {
               className="w-full mb-2 px-2.5 py-1.5 text-xs font-johnson-text rounded-lg border border-jj-gray-03 focus:outline-none focus:border-jj-blue-03"
             />
           )}
-          <div className="max-h-48 overflow-y-auto overflow-x-hidden">
-            {loading && <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">Loading…</div>}
+          <div className={`max-h-48 overflow-y-auto overflow-x-hidden transition-opacity ${loading && options ? 'opacity-60' : ''}`}>
+            {loading && !options && <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">Loading…</div>}
+            {loading && options && <div className="text-[11px] font-johnson-text text-jj-gray-06 pb-1" role="status">Updating…</div>}
             {!loading && failedToLoad && (
               <div className="py-1.5">
                 <div className="text-xs font-johnson-text text-jj-maroon-05 mb-1">Couldn't load values.</div>
-                <button onClick={loadOptions} className="text-xs font-johnson-text text-jj-blue-03 underline">Retry</button>
+                <button onClick={() => setRetry(r => r + 1)} className="text-xs font-johnson-text text-jj-blue-03 underline">Retry</button>
               </div>
             )}
-            {!loading && !failedToLoad && options !== null && shown.length === 0 && (
-              <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">No values found</div>
+            {!failedToLoad && options !== null && shown.length === 0 && (
+              <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">{query ? 'No values found' : 'No values match your other filters'}</div>
             )}
-            {!loading && !failedToLoad && shown.map(opt => {
+            {!failedToLoad && shown.map(opt => {
               const color = (dotColors && dotColors[opt]) || STATUS_COLOR_MAP[opt] || '#cbc4bc';
               if (counts) {
                 const checked = selected.includes(opt);
@@ -621,8 +627,10 @@ function FacetGroup({ label, column, selected, onChange, dotColors, counts }) {
                   </label>
                 );
               }
+              const out = ruledOut(opt);
               return (
-                <label key={opt} className="flex items-center gap-2 py-[5px] text-[12.5px] font-johnson-text text-jj-gray-08 cursor-pointer hover:bg-jj-gray-01/60 rounded px-1 -mx-1">
+                <label key={opt} title={out ? 'No rows match this together with your other filters' : undefined}
+                  className={`flex items-center gap-2 py-[5px] text-[12.5px] font-johnson-text text-jj-gray-08 cursor-pointer hover:bg-jj-gray-01/60 rounded px-1 -mx-1 ${out ? 'opacity-50' : ''}`}>
                   <input type="checkbox" checked={selected.includes(opt)} onChange={() => toggleValue(opt)} className="accent-[#0f68b2]" />
                   <span className="truncate flex items-center gap-2">
                     {column === 'A_STATUS' && (
@@ -640,7 +648,7 @@ function FacetGroup({ label, column, selected, onChange, dotColors, counts }) {
   );
 }
 
-function FilterRail({ filters, setFilters, searchFileName, setSearchFileName, searchObjectName, setSearchObjectName, searchJjTitle, setSearchJjTitle, searchArtifactName, setSearchArtifactName, searchJjNumber, setSearchJjNumber, activeFilterCount, onClearAll, onCollapse, statusColors, ingestionStatusCounts, ingestionStatusColors, logInPage }) {
+function FilterRail({ scopeQuery = '', filters, setFilters, searchFileName, setSearchFileName, searchObjectName, setSearchObjectName, searchJjTitle, setSearchJjTitle, searchArtifactName, setSearchArtifactName, searchJjNumber, setSearchJjNumber, activeFilterCount, onClearAll, onCollapse, statusColors, ingestionStatusCounts, ingestionStatusColors, logInPage }) {
   return (
     <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
       <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
@@ -691,6 +699,7 @@ function FilterRail({ filters, setFilters, searchFileName, setSearchFileName, se
             dotColors={col === 'A_STATUS' ? statusColors : col === 'STATUS' ? ingestionStatusColors : undefined}
             counts={col === 'STATUS' && ingestionStatusCounts && Object.keys(ingestionStatusCounts).length > 0 ? ingestionStatusCounts : undefined}
             selected={filters[col] || []}
+            scopeQuery={scopeQuery}
             onChange={(vals) => {
               const prevVals = filters[col] || [];
               const added = vals.filter(v => !prevVals.includes(v));
@@ -705,7 +714,7 @@ function FilterRail({ filters, setFilters, searchFileName, setSearchFileName, se
       </div>
 
       <div className="flex-shrink-0 px-[18px] py-3.5 border-t border-jj-gray-01 text-[10.5px] font-johnson-text text-jj-gray-05 leading-relaxed">
-        Charts &amp; table follow your filters.
+        Lists only offer values that fit your other filters. Charts &amp; table follow every filter.
       </div>
     </div>
   );
@@ -3816,6 +3825,7 @@ export default function Unstructured() {
           </div>
         ) : (
           <FilterRail
+              scopeQuery={searchParams.toString()}
               filters={filters}
               setFilters={setFilters}
               searchFileName={searchFileName}

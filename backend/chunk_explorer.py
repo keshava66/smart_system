@@ -253,31 +253,47 @@ def build_chunk_router(spec: Dict[str, Any]) -> Tuple[APIRouter, Callable[[Optio
     @router.get("/filter-options")
     def get_filter_options(
         column: str = Query(...),
+        filters: Optional[str] = Query(None, description="the page's filters; the list then counts only matching documents"),
+        search: Optional[str] = Query(None),
         bypass_cache: bool = Query(False),
         auth: dict = Depends(require_permission("viewUnstructured")),
     ):
-        """Distinct values + document count for one facet (whole table, not filtered)."""
+        """Values + document count for one filter list (cascading filters).
+
+        Counted over the documents matching every OTHER filter and the search
+        boxes; the list's own filter is left out so a second value can still be
+        ticked. No filters: the whole table."""
         column = column.upper()
         if column not in filter_columns:
             raise HTTPException(status_code=400, detail=f"'{column}' is not a filterable column")
+        # called directly (tests), the defaults are FastAPI's Query objects
+        filters = filters if isinstance(filters, str) else None
+        search = search if isinstance(search, str) else None
+        bypass_cache = bypass_cache is True
+        others = {k: v for k, v in load_obj(filters).items() if str(k).upper() != column}
+        others_raw = json.dumps(others, sort_keys=True) if others else None
+        where_sql, params = build_where(others_raw, search)
+        search_key = json.dumps(load_obj(search), sort_keys=True) if where_sql else ""
 
         def build():
             if column == "CONTENT_TYPE":
                 sql = (
                     f'SELECT f.value::STRING AS V, COUNT(DISTINCT t."DOC_ID") AS CNT '
-                    f'FROM {T()} t, LATERAL FLATTEN(input => TRY_PARSE_JSON(t."CONTENT_TYPES")) f '
+                    f'FROM {base(where_sql)} t, LATERAL FLATTEN(input => TRY_PARSE_JSON(t."CONTENT_TYPES")) f '
                     f"GROUP BY V ORDER BY CNT DESC"
                 )
             else:
                 sql = (
-                    f'SELECT TO_VARCHAR("{column}") AS V, COUNT(DISTINCT "DOC_ID") AS CNT FROM {T()} '
+                    f'SELECT TO_VARCHAR("{column}") AS V, COUNT(DISTINCT "DOC_ID") AS CNT FROM {base(where_sql)} t '
                     f'WHERE "{column}" IS NOT NULL AND LOWER(TRIM(TO_VARCHAR("{column}"))) NOT IN {BLANKS} '
                     f"GROUP BY V ORDER BY CNT DESC LIMIT 1000"
                 )
-            res = query(sql, {}, "/filter-options")
-            return {"column": column, "values": [{"value": r[0], "count": r[1]} for r in res.rows]}
+            res = query(sql, params, "/filter-options")
+            return {"column": column, "values": [{"value": r[0], "count": r[1]} for r in res.rows],
+                    "filtered": bool(where_sql)}
 
-        return cached("filter-options", {"column": column}, bypass_cache, build)
+        key = {"column": column, "filters": others_raw or "", "search": search_key}
+        return cached("filter-options", key, bypass_cache, build)
 
     # ---------------- charts ----------------
 

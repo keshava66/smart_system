@@ -877,6 +877,7 @@ const VIRTUAL_REGULATOR_CONFIG = {
   defaultLevels: null,
   // every chunk is repeated once per EDMS version
   distinctChunks: true,
+  cascadingFacets: true,
   views: { explore: OverviewView, library: LibraryView },
   Drawer: VrDocumentDrawer,
 };
