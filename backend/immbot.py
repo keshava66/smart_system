@@ -71,6 +71,8 @@ FILTER_COLUMNS = [
 SEARCH_COLUMNS = ["OBJECT_NAME", "JJ_TITLE", "EDMS_NUMBER", "R_OBJECT_ID", "STUDY_NAME", "PRODUCT_CODE"]
 DEFAULT_LEVELS = ["JJ_COMPOUND_ASSET", "DOMAIN", "ARTIFACT_NAME"]
 
+MAX_FILTER_VALUES = 500   # per column; the facet lists show at most FACET_CAP
+MAX_SEARCH_LEN = 200
 MAX_PAGE_SIZE = 250
 MAX_PAGE = 100_000
 DOWNLOAD_ROWS = 5_000
@@ -218,16 +220,22 @@ def _where(filters_raw: Optional[str], search_raw: Optional[str]) -> Tuple[str, 
         col = str(col).upper()
         if col not in FILTER_COLUMNS or not isinstance(values, list):
             continue
-        values = [str(v) for v in values if v not in (None, "")]
+        # dict.fromkeys: same value twice is one parameter; capped so a crafted
+        # URL can't send a query with thousands of parameters
+        values = list(dict.fromkeys(str(v) for v in values if v not in (None, "") and not isinstance(v, (dict, list))))
+        if len(values) > MAX_FILTER_VALUES:
+            raise HTTPException(status_code=400, detail=f"Too many values picked for {col} (most is {MAX_FILTER_VALUES}).")
         if values:
             clauses.append(f'CAST("{col}" AS TEXT) IN ({", ".join(["%s"] * len(values))})')
             params.extend(values)
     for col, text in _load_obj(search_raw).items():
         col = str(col).upper()
-        text = str(text or "").strip()
+        text = str(text or "").strip()[:MAX_SEARCH_LEN]
         if col in SEARCH_COLUMNS and text:
-            clauses.append(f'"{col}" ILIKE %s')
-            params.append(f"%{text}%")
+            # % and _ typed in a search box mean themselves, not "anything"
+            escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            clauses.append(f'"{col}" ILIKE %s ESCAPE \'\\\'')
+            params.append(f"%{escaped}%")
     return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
 
 
@@ -604,7 +612,7 @@ def download_rows(
 
 
 @immbot_router.get("/document")
-def get_document(doc_id: str = Query(..., min_length=1), bypass_cache: bool = Query(False), auth: dict = VIEW):
+def get_document(doc_id: str = Query(..., min_length=1, max_length=200), bypass_cache: bool = Query(False), auth: dict = VIEW):
     """All rows for one object. Products are listed once each: the table can
     hold several rows per object and product that differ only in other columns."""
     def build():
@@ -775,16 +783,37 @@ def _load_csv(csv_path: str, db_path: str, stamp: Optional[str]) -> int:
         con.close()
 
 
+# How long a replaced copy stays open for queries and downloads already running
+# on it. Closing it frees its memory (each copy has its own buffer pool, up to
+# immbot_snapshot_memory) and lets Windows delete the file, which it refuses
+# while the file is open.
+RETIRE_AFTER_SECONDS = 15 * 60
+
+
 def _use(path: str, stamp: Optional[str], built_at: float):
     con = _duck_open(path, read_only=True)
     rows = con.execute("SELECT row_count FROM snapshot_info").fetchone()[0]
-    old = _snap["path"]
+    old_con, old = _snap["con"], _snap["path"]
     _snap.update(con=con, path=path, stamp=stamp, built_at=built_at, rows=rows)
     with _cache_lock:
         _cache.clear()
-    # queries still running on the old file keep it open; Linux frees it after
     if old and old != path:
-        _remove(old)
+        _retire(old_con, old)
+
+
+def _retire(con, path: str):
+    def close_and_remove():
+        try:
+            if con is not None:
+                con.close()
+        except Exception as e:
+            logger.warning(f"IMMBOT snapshot: couldn't close the old copy: {e}")
+        _remove(path)
+
+    t = threading.Timer(RETIRE_AFTER_SECONDS, close_and_remove)
+    t.daemon = True
+    t.name = "immbot-retire-copy"
+    t.start()
 
 
 def _remove(path: str):

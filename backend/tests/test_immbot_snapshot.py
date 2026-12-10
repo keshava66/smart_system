@@ -1,5 +1,7 @@
 import gzip
 import json
+import os
+import shutil
 import time
 
 import pytest
@@ -194,3 +196,52 @@ def test_all_rows_shows_every_row(snap):
     assert r["total_count"] == 3 and len(r["rows"]) == 2 and r["page_size"] == 2
     # one per object stays the default
     assert m.get_rows(1, 50, "OBJECT_NAME", "asc", _scope(), True, {})["total_count"] == 3
+
+
+def test_search_treats_percent_and_underscore_literally(snap):
+    # "%" would match every name if it were a wildcard
+    assert m.get_rows(1, 50, "OBJECT_NAME", "asc", _scope(search={"OBJECT_NAME": "%"}), True, {})["total_count"] == 0
+    assert m.get_rows(1, 50, "OBJECT_NAME", "asc", _scope(search={"OBJECT_NAME": "obj d_"}), True, {})["total_count"] == 0
+    assert m.get_rows(1, 50, "OBJECT_NAME", "asc", _scope(search={"OBJECT_NAME": "obj d"}), True, {})["total_count"] == 2
+
+
+def test_too_many_filter_values_is_a_clear_400():
+    with pytest.raises(m.HTTPException) as e:
+        _scope(filters={"DOMAIN": [str(i) for i in range(m.MAX_FILTER_VALUES + 1)]})
+    assert e.value.status_code == 400
+
+
+def test_repeated_and_nested_filter_values_are_dropped():
+    sc = _scope(filters={"DOMAIN": ["CMC", "CMC", {"x": 1}, ["y"], ""]})
+    assert sc["params"] == ["CMC"]
+
+
+def test_replaced_copy_is_closed_and_deleted_later(snap, tmp_path, monkeypatch):
+    calls = []
+
+    class FakeTimer:
+        def __init__(self, delay, fn):
+            calls.append(delay)
+            self.fn = fn
+
+        def start(self):
+            self.fn()
+
+    monkeypatch.setattr(m.threading, "Timer", FakeTimer)
+    old_path, old_con = m._snap["path"], m._snap["con"]
+    new_path = str(tmp_path / "immbot_new.duckdb")
+    shutil.copy(old_path, new_path)  # a finished copy is checkpointed, so the file is complete
+    m._use(new_path, "stamp-2", time.time())
+    assert calls == [m.RETIRE_AFTER_SECONDS]
+    assert not os.path.exists(old_path)
+    with pytest.raises(Exception):
+        old_con.execute("SELECT 1")
+    assert m.get_overview(_scope(), True, {})["summary"]["documents"] == 3
+
+
+def test_sql_fields_are_stripped_for_people_without_view_sql():
+    os.environ.setdefault("CORS_ORIGINS", "http://localhost:3000")
+    app = pytest.importorskip("app")
+    out = app._strip_sql({"sql": "x", "compound_sql": "y", "count_sql": "z", "summary": {"documents": 1},
+                          "rows": [{"sql": "q", "v": 1}]})
+    assert out == {"summary": {"documents": 1}, "rows": [{"v": 1}]}

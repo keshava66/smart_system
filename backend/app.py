@@ -718,12 +718,17 @@ app.include_router(
 # the View SQL buttons. For callers without the permission, _sql_visibility
 # (a dependency on the explorer routers) marks the request and this strips
 # those fields, including from the newline-delimited JSON streams.
+# Any "..._sql" key too (IMMBOT's compound_sql), so a new one can't slip past.
 _SQL_KEYS = {"sql", "count_sql"}
+
+
+def _is_sql_key(k) -> bool:
+    return k in _SQL_KEYS or (isinstance(k, str) and k.endswith("_sql"))
 
 
 def _strip_sql(obj):
     if isinstance(obj, dict):
-        return {k: _strip_sql(v) for k, v in obj.items() if k not in _SQL_KEYS}
+        return {k: _strip_sql(v) for k, v in obj.items() if not _is_sql_key(k)}
     if isinstance(obj, list):
         return [_strip_sql(v) for v in obj]
     return obj

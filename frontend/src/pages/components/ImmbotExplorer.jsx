@@ -548,7 +548,7 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
     const early = years.slice(0, half).reduce((a, y) => a + (r.byCol.get(y) || 0), 0);
     const late = years.slice(half).reduce((a, y) => a + (r.byCol.get(y) || 0), 0);
     return { name: r.name, early, late };
-  }).filter(g => g.late > 200).sort((a, b) => (b.late / Math.max(b.early, 1)) - (a.late / Math.max(a.early, 1)))[0];
+  }).filter(g => years.length >= 2 && g.late > 200).sort((a, b) => (b.late / Math.max(b.early, 1)) - (a.late / Math.max(a.early, 1)))[0];
 
   return (
     <Card className="min-w-0">
@@ -598,7 +598,7 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
                           onMouseLeave={tip.hide}
                           className={`h-full rounded-[5px] grid place-items-center text-[10px] font-johnson-text tabular-nums transition-[filter] hover:brightness-95 ${n || folded ? '' : 'border border-dashed border-jj-gray-02'} ${dark ? 'text-white' : folded ? 'text-jj-gray-06' : 'text-jj-gray-07'} ${folded ? 'mr-1.5' : ''}`}
                           style={{ background: bg }}>
-                          {n && width > 700 ? formatCompact(n) : ''}
+                          {width > 700 ? (n ? formatCompact(n) : folded ? '' : <span className="text-jj-gray-04" aria-label="none">–</span>) : ''}
                         </div>
                       );
                     })}
@@ -700,7 +700,7 @@ function ExploreView({ ctx }) {
                   ? <HeroDonut segments={statusSegs} size={heroSmall ? 96 : 116} stroke={heroSmall ? 11 : 13} />
                   : <div className={`${heroSmall ? 'w-[96px] h-[96px] border-[11px]' : 'w-[116px] h-[116px] border-[13px]'} rounded-full border-jj-gray-01 ${loading ? 'animate-pulse' : ''}`} />}
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <span className="font-johnson-display font-bold text-[22px] leading-none text-jj-gray-08 tabular-nums">{status.total ? pctOf(approved, status.total) : '…'}</span>
+                  <span className="font-johnson-display font-bold text-[22px] leading-none text-jj-gray-08 tabular-nums">{status.total ? pctOf(approved, status.total) : loading ? '…' : '—'}</span>
                   <span className="text-[11px] font-johnson-text text-jj-gray-06 mt-1">approved</span>
                 </div>
               </div>
@@ -745,7 +745,7 @@ function ExploreView({ ctx }) {
         </Card>
 
         {/* ranked lists */}
-        <div className="grid gap-4 flex-shrink-0 grid-cols-1 min-[1500px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div className="grid gap-4 flex-shrink-0 items-start grid-cols-1 min-[1500px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Card className="min-w-0">
             <SectionHead title="Documents by" lead={
               <JJSelect value={dimension} label="Group documents by"
@@ -830,13 +830,27 @@ function ImmbotDrawer({ api, metaFields, docId, onClose }) {
   const [error, setError] = useState(null);
   const [tab, setTab] = useState('details');
 
-  const load = useCallback(() => {
+  const [attempt, setAttempt] = useState(0);
+  const load = useCallback(() => setAttempt(a => a + 1), []);
+  const closeRef = useRef(null);
+  // a slower answer for the previous document never lands on this one
+  useEffect(() => {
+    const abort = new AbortController();
     setError(null);
     setData(null);
     setTab('details');
-    fetchJson(`${api}/document?doc_id=${encodeURIComponent(docId)}`).then(setData).catch(e => setError(e.message));
-  }, [api, docId]);
-  useEffect(() => { load(); }, [load]);
+    fetchJson(`${api}/document?doc_id=${encodeURIComponent(docId)}`, { signal: abort.signal })
+      .then(d => { if (!abort.signal.aborted) setData(d); })
+      .catch(e => { if (!abort.signal.aborted) setError(e.message); });
+    return () => abort.abort();
+  }, [api, docId, attempt]);
+
+  // keyboard focus moves into the panel, and back to where it was on close
+  useEffect(() => {
+    const before = document.activeElement;
+    closeRef.current?.focus();
+    return () => { if (before && typeof before.focus === 'function' && document.contains(before)) before.focus(); };
+  }, []);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -850,7 +864,8 @@ function ImmbotDrawer({ api, metaFields, docId, onClose }) {
 
   return ReactDOM.createPortal(
     <div className="jj-ui fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
-      <div className="w-full max-w-[640px] h-full bg-white shadow-2xl flex flex-col" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={`Document ${doc.OBJECT_NAME || docId}`}
+        className="w-full max-w-[640px] h-full bg-white shadow-2xl flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex-shrink-0 px-5 py-4 border-b border-jj-gray-02 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[10.5px] font-johnson-text uppercase tracking-wider text-jj-gray-06">Document</div>
@@ -873,7 +888,7 @@ function ImmbotDrawer({ api, metaFields, docId, onClose }) {
               </div>
             )}
           </div>
-          <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="flex-shrink-0 p-1.5 rounded-lg hover:bg-jj-gray-01"><Icon src={closeIcon} alt="" tint="ink" className="w-4 h-4" /></button>
+          <button ref={closeRef} onClick={onClose} title="Close (Esc)" aria-label="Close" className="flex-shrink-0 p-1.5 rounded-lg hover:bg-jj-gray-01"><Icon src={closeIcon} alt="" tint="ink" className="w-4 h-4" /></button>
         </div>
 
         <div className="flex-1 overflow-y-auto">

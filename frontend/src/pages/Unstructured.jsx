@@ -1977,7 +1977,8 @@ function DocSetTabs({ ids, active, groupEnd, onSelect }) {
               <span className={`flex items-center justify-center w-[20px] h-[20px] rounded-md transition-colors ${
                 on ? 'bg-jj-red/10' : 'bg-jj-gray-02/80 group-hover:bg-jj-gray-02'
               }`}>
-                <Icon src={DOC_TYPE_ICONS[id]} tint={on ? 'red' : 'gray'} className="w-[11px] h-[11px]" />
+                {/* ink, not grey: the line-drawn icons (MirAI, Q!, RimDocs) read as disabled in grey */}
+                <Icon src={DOC_TYPE_ICONS[id]} tint={on ? 'red' : 'ink'} className={`w-[12px] h-[12px] ${on ? '' : 'opacity-60 group-hover:opacity-90'}`} />
               </span>
               {!iconOnly && shown}
             </button>

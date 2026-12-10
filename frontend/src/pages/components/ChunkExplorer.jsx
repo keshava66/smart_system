@@ -183,7 +183,9 @@ async function fetchJson(url, opts) {
   const res = await apiFetch(url, opts);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `Request failed (${res.status})`);
+    // FastAPI validation errors send a list; show their messages, not [object Object]
+    const detail = Array.isArray(body.detail) ? body.detail.map(d => d?.msg).filter(Boolean).join('; ') : body.detail;
+    throw new Error((typeof detail === 'string' && detail) || `Request failed (${res.status})`);
   }
   return res.json();
 }
@@ -573,15 +575,23 @@ function TrendLine({ data, granularity, height = 230, unit = 'Documents' }) {
 
 /* ============================== filter rail ============================== */
 
+const FACET_PAGE = 25;
+
 function FacetGroup({ col, label, selected, onChange, state, onOpen }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  // shown a page at a time instead of a scroll box inside the scrolling rail
+  const [limit, setLimit] = useState(FACET_PAGE);
+  useEffect(() => { setLimit(FACET_PAGE); }, [query, open]);
   // after a Reload wipes the cached values, refetch if this group is open
   useEffect(() => {
     if (open && !state) onOpen(col);
   }, [open, state, col, onOpen]);
   const options = state?.values || [];
-  const shown = options.filter(o => String(o.value).toLowerCase().includes(query.toLowerCase()));
+  const matches = options.filter(o => String(o.value).toLowerCase().includes(query.toLowerCase()));
+  // ticked values stay on screen even past the page
+  const shown = [...matches.slice(0, limit), ...matches.slice(limit).filter(o => selected.includes(String(o.value)))];
+  const hidden = matches.length - shown.length;
   const max = Math.max(1, ...options.map(o => o.count || 0));
   const dot = (v, i) => col === 'A_STATUS' ? colorFrom(STATUS_COLORS, v, i)
     : col === 'STATUS' ? colorFrom(INGESTION_COLORS, v, i)
@@ -617,7 +627,7 @@ function FacetGroup({ col, label, selected, onChange, state, onOpen }) {
               className="w-full mb-2 px-2.5 py-1.5 text-xs font-johnson-text rounded-lg border border-jj-gray-03 focus:outline-none focus:border-jj-blue-03"
             />
           )}
-          <div className="max-h-56 overflow-y-auto overflow-x-hidden">
+          <div className="overflow-x-hidden">
             {state?.loading && <div className="text-xs font-johnson-text text-jj-gray-06 py-1.5">Loading…</div>}
             {state?.error && (
               <div className="py-1.5">
@@ -650,6 +660,12 @@ function FacetGroup({ col, label, selected, onChange, state, onOpen }) {
                 </label>
               );
             })}
+            {hidden > 0 && (
+              <button onClick={() => setLimit(l => l + FACET_PAGE * 2)}
+                className="mt-1 text-xs font-johnson-text text-jj-blue-03 underline">
+                Show {Math.min(hidden, FACET_PAGE * 2).toLocaleString()} more of {hidden.toLocaleString()}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1587,11 +1603,15 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
 
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {chips.length > 0 && (
-          <div className="flex-shrink-0 px-5 pt-3.5 flex items-center gap-2 flex-wrap">
+          // its own row with an edge, so content scrolling under it is cut at a line, not mid-title
+          <div className="flex-shrink-0 px-5 py-2.5 flex items-center gap-2 flex-wrap border-b border-jj-gray-02 bg-jj-gray-01">
             {chips.map(chip => (
-              <span key={chip.key} className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white border border-jj-gray-03 text-[11px] font-johnson-text text-jj-gray-08">
-                {chip.text}
-                <button onClick={chip.onRemove} className="hover:opacity-60"><Icon src={closeIcon} alt="Remove" tint="gray" className="w-2 h-2" /></button>
+              <span key={chip.key} className="inline-flex items-center gap-1.5 max-w-full pl-2.5 pr-1 py-1 rounded-full bg-white border border-jj-gray-03 text-[11px] font-johnson-text text-jj-gray-08">
+                <span className="truncate" title={chip.text}>{chip.text}</span>
+                <button onClick={chip.onRemove} aria-label={`Remove filter ${chip.text}`} title="Remove this filter"
+                  className="flex-shrink-0 grid place-items-center w-4 h-4 rounded-full hover:bg-jj-gray-01 focus-visible:outline focus-visible:outline-2 focus-visible:outline-jj-gray-08">
+                  <Icon src={closeIcon} alt="" tint="gray" className="w-2 h-2" />
+                </button>
               </span>
             ))}
             <button onClick={clearAll} className="text-[11px] font-johnson-text text-jj-blue-03 underline">Clear all</button>
@@ -1911,7 +1931,11 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                     </thead>
                     <tbody>
                       {tableRows.map((r, i) => (
-                        <tr key={`${page}-${i}-${r.CHUNK_ID || r[idCol]}`} onClick={() => openRow(r)} className="hover:bg-jj-blue-03/5 cursor-pointer">
+                        <tr key={`${page}-${i}-${r.CHUNK_ID || r[idCol]}`} onClick={() => openRow(r)}
+                          // reachable by keyboard: Tab to a row, Enter or Space opens it
+                          tabIndex={0} aria-label={`Open ${r[nameCol] || r[idCol] || 'document'}`}
+                          onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openRow(r); } }}
+                          className="hover:bg-jj-blue-03/5 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-jj-blue-03">
                           {visibleCols.map(c => (
                             <td key={c}
                               title={c === 'CHUNK_TEXT' || c === 'JJ_TITLE' || c === 'FILE_PATH' || c === 'SECTION_TITLE' ? cellText(r[c]) : undefined}
