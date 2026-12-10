@@ -223,7 +223,7 @@ d("un.rmwcreate", "RMWCreate", "/unstructured-explorer", {"doctype": "rmwcreate"
 
 d("un.immbot", "IMMBOT", "/unstructured-explorer", {"doctype": "immbot"}, parent="unstructured", perms=("viewUnstructuredIMMBOT",),
   aliases=("immbot", "immbot explorer", "immbot final"),
-  about="IMMBOT documents and chunks from Snowflake (IMMBOT_FINAL): Explore, Data table, Breakdown.")
+  about="IMMBOT RIMDocs documents from Postgres (regulatory.unstructured_metadata.rimdocs_immbot_palm_approved_metadata): Explore, Data table, Breakdown.")
 for tab_id, label, more in (
     ("explore", "Explore", ("immbot explore",)),
     ("table", "Data table", ("immbot data table", "immbot table", "immbot chunks")),

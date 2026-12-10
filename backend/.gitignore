@@ -26,6 +26,7 @@ audit_log.db-shm
 /assistant/knowledge/pending_corrections.jsonl
 eval_failures_*.json
 /audit_spool/
+/immbot_snapshot/
 ingestion_lab.yaml
 # Output of the Denodo probe script (denodo_test.py)
 *.json.nx

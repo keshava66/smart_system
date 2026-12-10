@@ -229,12 +229,14 @@ role allows are shown, numbered by what you see):
    External: pick a health authority, then a table. FDA press releases (from the
    FDA RSS feed) have Explore and Data table; other external tables open as a
    plain data table.
-2. IMMBOT - Snowflake (DEV_RAW.UNSTRUCTURED_EXPLORER.IMMBOT_FINAL),
-   chunk-level. Tabs: Explore, Data table (Documents or Chunks view; click a row
-   to open the document with its chunks and full text), Breakdown (pick any
-   three levels, default Therapeutic area → Compound → Protocol). Explore shows
-   compound × phase, primary indication, trial status and ingestion trends.
-   Counts are distinct documents (DOC_ID).
+2. IMMBOT - Postgres
+   (regulatory.unstructured_metadata.rimdocs_immbot_palm_approved_metadata),
+   RIMDocs document metadata, one row per object per product code, no chunks.
+   Tabs: Explore (status, products, compounds, artifacts, domain, component,
+   version, region, content type, documents approved over time), Data table
+   (one row per document; click a row to see its metadata and every product
+   code it is linked to), Breakdown (pick any three levels, default Compound →
+   Domain → Artifact). Counts are distinct documents (R_OBJECT_ID).
 3. MirAI - coming soon, placeholder page.
 4. RMWCreate - coming soon, placeholder page.
 5. Q! - Q! questions, answers and metadata. One view, no sub-tabs.

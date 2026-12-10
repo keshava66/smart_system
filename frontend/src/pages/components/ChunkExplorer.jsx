@@ -4,6 +4,9 @@ import ReactDOM from 'react-dom';
 import LoadingSpinner from './LoadingSpinner';
 import { apiFetch, downloadFile } from '../../utils/apiClient';
 import { fmtDuration } from '../../utils/duration';
+import { highlightSql, SqlLegend } from '../../utils/sqlHighlight';
+import JJSelect from '../../components/JJSelect';
+import useTitleTips from '../../components/TitleTips';
 
 import searchIcon from "/icons/JJ_Icon_Search_RGB.svg";
 import filterIcon from "/icons/JJ_Icon_Filter.svg";
@@ -57,12 +60,17 @@ const COL_WIDTHS = {
   DCTM_OBJ_LINK: 380, CONTENT_LOCATION: 360, R_VERSION_LABEL_VIZ: 220, OBJECT_NAME_VIZ: 280,
   STUDY_ID: 130, EDMS_NUMBER: 160, TITLE: 320, NAME: 280, VERSION_LABEL: 110, MODIFIED: 140,
   MODIFIED_BY: 130, RANKING: 100, S3_PATH: 380,
+  PRODUCT_CODE: 230, SECURITY_MODEL: 140, JJ_REGION_COUNTRY: 160, LANGUAGES: 110,
+  LANGUAGE_CODE: 130, APPROVED_DATE: 170, COUNTRY: 120, COUNTRY_CODE: 130, JJ_PRODUCT_CLASS: 150,
+  JJ_ARTIFACT_SHORT_NAME: 190, REGION: 100, JJ_COMPONENT_NAME: 190, JJ_APPLICATION_TYPE: 190,
+  JJ_PROD_DISP_NAME: 190, JJ_COMPOUND_ASSET: 170, STUDY_NAME: 150, STUDY_TYPE: 130, I_LATEST_FLAG: 120,
+  A_CONTENT_TYPE: 130,
 };
 const MIN_COL_WIDTH = 60;
 const NUMERIC_COLS = new Set(['CHUNK_TOTAL', 'MATCHING_CHUNKS', 'PAGES_TOTAL', 'FILE_SIZE', 'CHUNK_INDEX', 'PAGE_START', 'PAGE_END', 'PHASE', 'ADAPTOR_JOB_RUN_ID', 'RANKING']);
-const TIME_COLS = new Set(['INGESTED_AT', 'UPDATED_AT', 'LAST_MODIFIED', 'CREATED_AT']);
+const TIME_COLS = new Set(['INGESTED_AT', 'UPDATED_AT', 'LAST_MODIFIED', 'CREATED_AT', 'APPROVED_DATE']);
 
-const STATUS_COLORS = { Approved: "#328714", Superseded: "#0f68b2", Withdrawn: "#eb1700", Retired: "#a39992" };
+const STATUS_COLORS = { Approved: "#328714", "HA Approved": "#3b5a0d", Superseded: "#0f68b2", Withdrawn: "#eb1700", Retired: "#a39992" };
 const INGESTION_COLORS = { SUCCESS: "#328714", ERROR: "#ff6017", FAILED: "#ff6017", RUNNING: "#0f68b2", PENDING: "#0f68b2" };
 const TRIAL_COLORS = { Active: "#0f68b2", Completed: "#328714", "CSR Completed": "#53ce76", Closed: "#6e6259", Archived: "#a39992" };
 const PHASE_COLORS = { 0: "#fbc02d", 1: "#8c3bbb", 2: "#0f68b2", 3: "#328714", 4: "#ff6017" };
@@ -128,6 +136,12 @@ function formatBytes(n) {
 }
 
 function formatEastern(ts) {
+  // a plain date (or a timestamp at exactly midnight with no zone) is a calendar
+  // day, not a moment: show the day as stored, without a made-up "12:00 AM"
+  const day = typeof ts === 'string' && /^(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00(?:\.0+)?)?)?$/.exec(ts);
+  if (day) {
+    return new Date(Date.UTC(+day[1], +day[2] - 1, +day[3])).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  }
   const d = new Date(ts);
   if (isNaN(d)) return String(ts);
   return d.toLocaleString('en-US', {
@@ -177,6 +191,8 @@ async function fetchJson(url, opts) {
 function periodLabel(iso, granularity) {
   const d = new Date(iso);
   if (isNaN(d)) return iso;
+  if (granularity === 'year') return String(d.getUTCFullYear());
+  if (granularity === 'quarter') return `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`;
   if (granularity === 'month') return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
   if (granularity === 'hour') {
     return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', timeZone: 'UTC' })}`;
@@ -654,7 +670,7 @@ function SqlModal({ modal, onClose }) {
     } catch { /* text is still selectable */ }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="jj-ui fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-jj-gray-02 flex-shrink-0 bg-white">
           <div>
@@ -666,7 +682,8 @@ function SqlModal({ modal, onClose }) {
         <div className="p-5 flex-1 min-h-0 overflow-y-auto">
           {modal.sql ? (
             <>
-              <pre className="text-xs font-mono bg-jj-gray-08 text-white/90 rounded-xl p-4 overflow-x-auto whitespace-pre-wrap break-words">{modal.sql}</pre>
+              <pre className="text-xs leading-relaxed font-mono bg-jj-gray-08 text-white/85 rounded-xl p-4 overflow-x-auto whitespace-pre-wrap break-words">{highlightSql(modal.sql)}</pre>
+              <SqlLegend />
               <button onClick={copy} className="mt-3 px-3 py-1.5 rounded-full border border-jj-gray-03 text-xs font-johnson-text text-jj-gray-08 hover:bg-jj-gray-01">
                 {copied ? 'Copied' : 'Copy SQL'}
               </button>
@@ -741,7 +758,7 @@ function DocumentDrawer({ api, metaFields, logKey, docId, focusChunkId, onClose,
   };
 
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
+    <div className="jj-ui fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
       <div className="w-full max-w-[640px] h-full bg-white shadow-2xl flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex-shrink-0 px-5 py-4 border-b border-jj-gray-02 flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -891,8 +908,9 @@ function filterTree(tree, q) {
   return { ...tree, nodes };
 }
 
-function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill }) {
-  const grid = { gridTemplateColumns: 'minmax(0,1fr) 150px 100px 100px 80px' };
+function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill, showChunks = true }) {
+  // the name column never squeezes below 180px; on a phone the tree scrolls sideways instead
+  const grid = { gridTemplateColumns: showChunks ? 'minmax(180px,1fr) 150px 100px 100px 80px' : 'minmax(180px,1fr) 150px 100px 80px' };
   const drill = (path, title) => (
     <button
       onClick={(e) => { e.stopPropagation(); onDrill(path); }}
@@ -905,7 +923,7 @@ function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill }) {
   return (
     <div className="font-johnson-text">
       <div className="grid px-[18px] bg-[#faf9f8] border-b border-jj-gray-01 sticky top-0 z-[5]" style={grid}>
-        {['Category', 'Share', 'Documents', 'Chunks', ''].map((h, i) => (
+        {['Category', 'Share', 'Documents', ...(showChunks ? ['Chunks'] : []), ''].map((h, i) => (
           <div key={i} className={`text-[10.5px] font-bold uppercase tracking-wider text-jj-gray-06 py-2 ${i >= 2 ? 'text-right pl-2' : 'pr-2'}`}>{h}</div>
         ))}
       </div>
@@ -913,7 +931,7 @@ function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill }) {
         <div className="py-[9px]">Grand total</div>
         <div />
         <div className="py-[9px] text-right tabular-nums">{tree.docs.toLocaleString()}</div>
-        <div className="py-[9px] text-right tabular-nums">{tree.chunks.toLocaleString()}</div>
+        {showChunks && <div className="py-[9px] text-right tabular-nums">{tree.chunks.toLocaleString()}</div>}
         <div />
       </div>
       {tree.nodes.map(a => {
@@ -932,7 +950,7 @@ function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill }) {
                 </div>
               </div>
               <div className="py-[9px] text-right tabular-nums text-jj-gray-08">{a.docs.toLocaleString()}</div>
-              <div className="py-[9px] text-right tabular-nums text-jj-gray-07">{a.chunks.toLocaleString()}</div>
+              {showChunks && <div className="py-[9px] text-right tabular-nums text-jj-gray-07">{a.chunks.toLocaleString()}</div>}
               <div className="py-[9px] flex justify-end">{drill([a.raw], `View documents in "${a.label}"`)}</div>
             </div>
             {aOpen && a.kids.map(b => {
@@ -946,7 +964,7 @@ function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill }) {
                     </div>
                     <div />
                     <div className="py-2 text-right tabular-nums text-jj-gray-08">{b.docs.toLocaleString()}</div>
-                    <div className="py-2 text-right tabular-nums text-jj-gray-07">{b.chunks.toLocaleString()}</div>
+                    {showChunks && <div className="py-2 text-right tabular-nums text-jj-gray-07">{b.chunks.toLocaleString()}</div>}
                     <div className="py-2 flex justify-end">{drill([a.raw, b.raw], `View documents in "${a.label} / ${b.label}"`)}</div>
                   </div>
                   {bOpen && b.leaves.map((l, i) => (
@@ -955,7 +973,7 @@ function BreakdownTree({ tree, openA, openB, toggleA, toggleB, onDrill }) {
                       <div className="py-[7px] pr-2 pl-[52px] truncate">{l.label}</div>
                       <div />
                       <div className="py-[7px] text-right tabular-nums">{l.docs.toLocaleString()}</div>
-                      <div className="py-[7px] text-right tabular-nums">{l.chunks.toLocaleString()}</div>
+                      {showChunks && <div className="py-[7px] text-right tabular-nums">{l.chunks.toLocaleString()}</div>}
                       <div className="py-[7px] flex justify-end">{drill([a.raw, b.raw, l.raw], `View documents in "${l.label}"`)}</div>
                     </div>
                   ))}
@@ -979,9 +997,18 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
     docTableOrder: DOC_TABLE_ORDER, chunkTableOrder: CHUNK_TABLE_ORDER, metaFields,
     defaultDimension, defaultLevels, trial = false, compoundPhase: showCompoundPhase = false,
     kpis = ['chunks', 'pages', 'size'], distinctChunks: allowDistinct = false,
+    // tables that store a document more than once (IMMBOT: object x product x ...)
+    // get a "Distinct object IDs" switch; off shows every row as stored
+    distinctRows: allowAllRows = false,
     views = null, Drawer = DocumentDrawer,
+    // tables with no chunks (IMMBOT on Postgres) hide the chunk toggle / columns,
+    // and can name their own id + title columns
+    chunks: hasChunks = true, idCol = 'DOC_ID', nameCol = 'FILE_NAME',
+    // optional readable table headers; columns not listed keep their raw name
+    columnLabels = null,
   } = config;
   const API = `${API_BASE_URL}${apiPath}`;
+  useTitleTips();
   const FILTER_LABELS = useMemo(() => Object.fromEntries(FILTERS.map(f => [f.col, f.label])), [FILTERS]);
   const EMPTY_SEARCH = useMemo(() => Object.fromEntries(SEARCHES.map(s => [s.col, ''])), [SEARCHES]);
   // chart dropdown + breakdown pickers. CHUNK_LEVEL isn't a doc-level column so
@@ -993,7 +1020,17 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
   const [filters, setFilters] = useState({});
   const [search, setSearch] = useState(EMPTY_SEARCH);
   const debouncedSearch = useDebounced(search);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  // narrow windows start with the filter panel folded so the content has room;
+  // shrinking the window past that point folds it, widening leaves it as is
+  const NARROW = 1100;
+  const [railCollapsed, setRailCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < NARROW);
+  useEffect(() => {
+    const mq = window.matchMedia?.(`(max-width: ${NARROW - 1}px)`);
+    if (!mq) return undefined;
+    const onChange = (e) => { if (e.matches) setRailCollapsed(true); };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [facetState, setFacetState] = useState({});
 
   const scope = useMemo(() => {
@@ -1183,7 +1220,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
   }, [activeTab, scopeKey, reloadKey, granularity]);
 
   useEffect(() => {
-    if (activeTab !== 'explore' || !defaultDimension) return;
+    if (activeTab !== 'explore' || !defaultDimension || views?.explore) return;
     const c = claim('by-dimension', `${scopeKey}|${reloadKey}|${dimension}`);
     if (c) loadChart('by-dimension', { dimension }, c.bypass);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1242,14 +1279,16 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
 
   /* ---------- data table ---------- */
   const [mode, setMode] = useState('documents');
-  const [sortCol, setSortCol] = useState('FILE_NAME');
+  const [sortCol, setSortCol] = useState(nameCol);
   const [sortAsc, setSortAsc] = useState(true);
   const [pageSize, setPageSize] = useState(50);
   // Distinct chunks only touches chunk lists (Chunks table + document panel),
   // never documents, KPIs or charts.
   const [distinctChunks, setDistinctChunks] = useState(true); // on by default wherever the option exists
   const useDistinct = allowDistinct && distinctChunks && mode === 'chunks';
-  const tableBaseKey = `${scopeKey}|${mode}|${sortCol}|${sortAsc}|${pageSize}|${useDistinct}`;
+  const [distinctDocs, setDistinctDocs] = useState(true);
+  const allRows = allowAllRows && !distinctDocs && mode === 'documents';
+  const tableBaseKey = `${scopeKey}|${mode}|${sortCol}|${sortAsc}|${pageSize}|${useDistinct}|${allRows}`;
   // page resets to 1 whenever anything but the page itself changes
   const [pageState, setPageState] = useState({ key: tableBaseKey, page: 1 });
   const page = pageState.key === tableBaseKey ? pageState.page : 1;
@@ -1265,6 +1304,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
       const d = await fetchSlot('table', `${API}/rows?${scopeParams({
         mode, page, page_size: pageSize, sort_col: sortCol, sort_dir: sortAsc ? 'asc' : 'desc',
         distinct_chunks: useDistinct ? 'true' : '',
+        all_rows: allRows ? 'true' : '',
         bypass_cache: bypass ? 'true' : '',
       })}`);
       if (isLatest('table', id)) {
@@ -1275,7 +1315,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
       if (isLatest('table', id)) setTable(t => (isAbort(e) ? { ...t, loading: false } : { ...t, rows: [], loading: false, error: e.message }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopeParams, mode, page, pageSize, sortCol, sortAsc, useDistinct]);
+  }, [scopeParams, mode, page, pageSize, sortCol, sortAsc, useDistinct, allRows]);
 
   useEffect(() => {
     if (activeTab !== 'table') return;
@@ -1289,7 +1329,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
     logInPage(`${logKey}_mode_change`, `${LABEL}: data table switched to ${m}`);
     setMode(m);
     const allowed = m === 'documents' ? DOC_TABLE_ORDER : CHUNK_TABLE_ORDER;
-    if (!allowed.includes(sortCol) && sortCol !== 'FILE_NAME') { setSortCol('FILE_NAME'); setSortAsc(true); }
+    if (!allowed.includes(sortCol) && sortCol !== nameCol) { setSortCol(nameCol); setSortAsc(true); }
   };
 
   const tableRows = useMemo(
@@ -1352,15 +1392,15 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
   };
 
   const downloadAll = () => {
-    logInPage('csv_download', `${LABEL}: downloaded all ${mode} (${table.total_count} rows)`);
-    const p = scopeParams({ mode, sort_col: sortCol, sort_dir: sortAsc ? 'asc' : 'desc', distinct_chunks: useDistinct ? 'true' : '' });
-    downloadFile(`${apiPath}/rows/download?${p}`, `${logKey}_${mode}.csv`);
+    logInPage('csv_download', `${LABEL}: downloaded all ${allRows ? 'rows' : mode} (${table.total_count} rows)`);
+    const p = scopeParams({ mode, sort_col: sortCol, sort_dir: sortAsc ? 'asc' : 'desc', distinct_chunks: useDistinct ? 'true' : '', all_rows: allRows ? 'true' : '' });
+    downloadFile(`${apiPath}/rows/download?${p}`, `${logKey}_${allRows ? 'rows' : mode}.csv`);
   };
 
   const openRow = (r) => {
-    if (!r.DOC_ID) return;
-    logInPage('row_detail_view', `${LABEL}: opened ${r.FILE_NAME || r.DOC_ID}${mode === 'chunks' ? ` chunk #${r.CHUNK_INDEX}` : ''}`);
-    setDrawer({ docId: r.DOC_ID, chunkId: mode === 'chunks' ? r.CHUNK_ID : null });
+    if (!r[idCol]) return;
+    logInPage('row_detail_view', `${LABEL}: opened ${r[nameCol] || r[idCol]}${mode === 'chunks' ? ` chunk #${r.CHUNK_INDEX}` : ''}`);
+    setDrawer({ docId: r[idCol], chunkId: mode === 'chunks' ? r.CHUNK_ID : null });
   };
 
   /* ---------- breakdown ---------- */
@@ -1433,7 +1473,8 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
   const exportBreakdown = () => {
     logInPage('csv_download', `${LABEL}: exported breakdown`);
     const esc = (v) => { const s = cellText(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const lines = [[...levels, 'DOCUMENTS', 'CHUNKS'].join(','), ...breakdown.rows.map(r => r.map(esc).join(','))];
+    const head = [...levels, 'DOCUMENTS', ...(hasChunks ? ['CHUNKS'] : [])];
+    const lines = [head.join(','), ...breakdown.rows.map(r => r.slice(0, head.length).map(esc).join(','))];
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: `${logKey}_breakdown.csv` });
     document.body.appendChild(a);
@@ -1483,10 +1524,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
   /* ============================== render ============================== */
 
   const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
-  const selectCls = "border border-jj-gray-03 rounded-lg px-2 py-1 text-[11.5px] font-johnson-text text-jj-gray-08 bg-white focus:outline-none focus:border-jj-blue-03";
 
   return (
-    <div className="flex-1 min-h-0 flex">
+    <div className="jj-ui flex-1 min-h-0 flex">
       {/* ── filter rail ── */}
       {railCollapsed ? (
         <div className="w-10 flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col items-center pt-3 gap-2">
@@ -1665,9 +1705,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                   <div className="flex items-center justify-between mb-1 gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08 whitespace-nowrap">Documents by</div>
-                      <select value={dimension} onChange={e => { logInPage(`${logKey}_dimension_change`, `${LABEL}: chart by ${e.target.value}`); setDimension(e.target.value); }} className={selectCls}>
-                        {DIMENSIONS.map(d => <option key={d.col} value={d.col}>{d.label}</option>)}
-                      </select>
+                      <JJSelect value={dimension} label="Chart documents by" size="sm"
+                        options={DIMENSIONS.map(d => ({ value: d.col, label: d.label }))}
+                        onChange={v => { logInPage(`${logKey}_dimension_change`, `${LABEL}: chart by ${v}`); setDimension(v); }} />
                     </div>
                     <SqlLink title={`Documents by ${FILTER_LABELS[dimension]}`} sql={charts['by-dimension']?.sql} />
                   </div>
@@ -1774,11 +1814,12 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
 
         {/* ============ DATA TABLE ============ */}
         {activeTab === 'table' && !CustomView && (
-          <div className="flex-1 min-h-0 flex flex-col gap-3.5 p-5 overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col gap-3.5 p-5 overflow-auto">
             {table.error && <ErrorBanner message={table.error} onRetry={() => loadTable(false)} />}
-            <div className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)] flex-1 min-h-[420px] flex flex-col overflow-hidden">
               <div className="flex-shrink-0 flex items-center justify-between gap-3 px-[18px] py-3 border-b border-jj-gray-01 flex-wrap">
                 <div className="flex items-center gap-4">
+                  {hasChunks && (
                   <div className="flex bg-[#ece9e6] rounded-full p-[3px] gap-0.5">
                     {[{ id: 'documents', label: 'Documents' }, { id: 'chunks', label: 'Chunks' }].map(m => (
                       <button key={m.id} onClick={() => switchMode(m.id)}
@@ -1787,10 +1828,27 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                       </button>
                     ))}
                   </div>
+                  )}
                   <div className="text-[13px] font-johnson-text font-bold text-jj-gray-08">
-                    {mode === 'documents' ? 'Matching documents' : useDistinct ? 'Distinct chunks' : 'Matching chunks'}{' '}
+                    {mode === 'documents' ? (allRows ? 'Matching rows' : 'Matching documents') : useDistinct ? 'Distinct chunks' : 'Matching chunks'}{' '}
                     <span className="font-normal text-jj-gray-05 text-[11.5px] tabular-nums">{(table.total_count || 0).toLocaleString()}</span>
                   </div>
+                  {allowAllRows && mode === 'documents' && (
+                    <label className="flex items-center gap-1.5 whitespace-nowrap text-[11.5px] font-johnson-text text-jj-gray-07 cursor-pointer"
+                      title={distinctDocs ? 'On: one row per object ID. Turn off to see every row as stored (a document can repeat once per product and other differences).' : 'Off: every row as stored. Turn on to see one row per object ID.'}>
+                      <input
+                        type="checkbox"
+                        checked={distinctDocs}
+                        onChange={e => {
+                          const next = e.target.checked;
+                          logInPage(`${logKey}_distinct_rows`, `${LABEL}: ${next ? 'enabled' : 'disabled'} distinct object IDs`);
+                          setDistinctDocs(next);
+                        }}
+                        className="accent-[#0f68b2]"
+                      />
+                      Distinct object IDs
+                    </label>
+                  )}
                   {allowDistinct && mode === 'chunks' && (
                     <label className="flex items-center gap-1.5 text-[11.5px] font-johnson-text text-jj-gray-07 cursor-pointer" title="Hide chunks repeated by the metadata join (same document, chunk #, level and text)">
                       <input
@@ -1815,7 +1873,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                   <button onClick={downloadPage} disabled={table.loading || !tableRows.length} className={btn} title="Current page only">
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />Download page
                   </button>
-                  <button onClick={downloadAll} disabled={table.loading || !table.total_count} className={btn} title="Every matching row, full chunk text">
+                  <button onClick={downloadAll} disabled={table.loading || !table.total_count} className={btn} title={hasChunks ? 'Every matching row, full chunk text' : 'Every matching document'}>
                     <Icon src={downloadIcon} tint="ink" className="w-3 h-3" />Download all ({(table.total_count || 0).toLocaleString()})
                   </button>
                   </>)}
@@ -1837,8 +1895,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                       <tr className="bg-[#faf9f8]">
                         {visibleCols.map(c => (
                           <th key={c} onClick={() => handleSort(c)}
+                            title={columnLabels?.[c] ? c : undefined}
                             className="relative px-3 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-jj-gray-06 cursor-pointer select-none whitespace-nowrap overflow-hidden hover:bg-jj-gray-02 border-b border-r border-jj-gray-02">
-                            {c}{sortCol === c && <> <Arrow dir={sortAsc ? 'asc' : 'desc'} /></>}
+                            {columnLabels?.[c] || c}{sortCol === c && <> <Arrow dir={sortAsc ? 'asc' : 'desc'} /></>}
                             <div
                               onClick={e => e.stopPropagation()}
                               onMouseDown={e => startResize(e, c)}
@@ -1852,11 +1911,11 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                     </thead>
                     <tbody>
                       {tableRows.map((r, i) => (
-                        <tr key={`${page}-${i}-${r.CHUNK_ID || r.DOC_ID}`} onClick={() => openRow(r)} className="hover:bg-jj-blue-03/5 cursor-pointer">
+                        <tr key={`${page}-${i}-${r.CHUNK_ID || r[idCol]}`} onClick={() => openRow(r)} className="hover:bg-jj-blue-03/5 cursor-pointer">
                           {visibleCols.map(c => (
                             <td key={c}
                               title={c === 'CHUNK_TEXT' || c === 'JJ_TITLE' || c === 'FILE_PATH' || c === 'SECTION_TITLE' ? cellText(r[c]) : undefined}
-                              className={`px-3 py-2.5 truncate border-b border-r border-jj-gray-01 ${c === 'FILE_NAME' ? 'font-medium text-jj-gray-08' : 'text-jj-gray-07'} ${NUMERIC_COLS.has(c) ? 'text-right tabular-nums' : ''}`}>
+                              className={`px-3 py-2.5 truncate border-b border-r border-jj-gray-01 ${c === nameCol ? 'font-medium text-jj-gray-08' : 'text-jj-gray-07'} ${NUMERIC_COLS.has(c) ? 'text-right tabular-nums' : ''}`}>
                               {renderCell(c, r[c])}
                             </td>
                           ))}
@@ -1870,17 +1929,15 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                 </div>
               </div>
 
-              <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-2.5 border-t border-jj-gray-01">
-                <div className="flex items-center gap-2 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums">
+              <div className="flex-shrink-0 flex items-center justify-between flex-wrap gap-x-4 gap-y-2 px-[18px] py-2.5 border-t border-jj-gray-01">
+                <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[11.5px] font-johnson-text text-jj-gray-06 tabular-nums min-w-0">
                   <Icon src={infoIcon} tint="ink" className="w-3.5 h-3.5" />
-                  {(table.total_count || 0).toLocaleString()} {mode}
+                  {(table.total_count || 0).toLocaleString()} {allRows ? 'rows' : mode}
                   {table.elapsed_ms != null && <span className="text-jj-gray-05">· {fmtDuration(table.elapsed_ms)}{table.cached ? ' · cached' : ''}</span>}
-                  <span className="text-jj-gray-05">· click a row to open the document</span>
-                  <select value={pageSize} disabled={table.loading}
-                    onChange={e => { logInPage('page_size_change', `${LABEL}: page size ${e.target.value}`); setPageSize(Number(e.target.value)); }}
-                    className="ml-2 border border-jj-gray-03 rounded-lg px-2 py-1 font-johnson-text">
-                    {[25, 50, 100, 250].map(n => <option key={n} value={n}>{n}/page</option>)}
-                  </select>
+                  <span className="text-jj-gray-05 hidden min-[1400px]:inline">· click a row to open the document</span>
+                  <JJSelect value={pageSize} disabled={table.loading} label="Rows per page" size="sm" className="ml-2"
+                    options={[25, 50, 100, 250].map(n => ({ value: n, label: `${n}/page` }))}
+                    onChange={v => { logInPage('page_size_change', `${LABEL}: page size ${v}`); setPageSize(Number(v)); }} />
                 </div>
                 <Pager page={page} totalPages={table.total_pages || 1} loading={table.loading} onGo={goToPage} />
               </div>
@@ -1890,8 +1947,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
 
         {/* ============ BREAKDOWN ============ */}
         {activeTab === 'breakdown' && !CustomView && (
-          <div className="flex-1 min-h-0 flex gap-3.5 p-5 overflow-hidden">
-            <Card className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 flex gap-3.5 p-5 overflow-auto">
+            {/* min height: on short screens the tree keeps room and the page scrolls instead */}
+            <Card className="flex-1 min-w-0 min-h-[460px] max-[640px]:min-h-[640px] flex flex-col overflow-hidden">
               <div className="flex-shrink-0 flex items-center justify-between px-[18px] py-3 border-b border-jj-gray-01 gap-3 flex-wrap">
                 <div>
                   <div className="text-[13.5px] font-johnson-text font-bold text-jj-gray-08">Breakdown</div>
@@ -1914,9 +1972,9 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                 {levels.map((lvl, i) => (
                   <React.Fragment key={i}>
                     {i > 0 && <span className="text-jj-gray-05 text-xs">→</span>}
-                    <select value={lvl} onChange={e => setLevel(i, e.target.value)} className={selectCls}>
-                      {BREAKDOWN_DIMENSIONS.map(d => <option key={d.col} value={d.col}>{d.label}</option>)}
-                    </select>
+                    <JJSelect value={lvl} label={`Breakdown level ${i + 1}`} size="sm"
+                      options={BREAKDOWN_DIMENSIONS.map(d => ({ value: d.col, label: d.label }))}
+                      onChange={v => setLevel(i, v)} />
                   </React.Fragment>
                 ))}
                 <div className="relative flex-1 min-w-[180px] max-w-[280px] ml-2">
@@ -1940,7 +1998,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
                   )}
                   {!breakdown.error && breakdown.rows.length > 0 && (
                     <BreakdownTree tree={shownTree} openA={effOpenA} openB={effOpenB}
-                      toggleA={toggleSet(setOpenA)} toggleB={toggleSet(setOpenB)} onDrill={drillDown} />
+                      toggleA={toggleSet(setOpenA)} toggleB={toggleSet(setOpenB)} onDrill={drillDown} showChunks={hasChunks} />
                   )}
                 </div>
               </div>
@@ -1949,7 +2007,8 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
               </div>
             </Card>
 
-            <Card className="w-[300px] flex-shrink-0 flex flex-col overflow-hidden">
+            {/* the side list repeats the tree's leaves; it only shows when there's room for both */}
+            <Card className="w-[300px] flex-shrink-0 hidden min-[1280px]:flex flex-col overflow-hidden">
               <div className="flex-shrink-0 px-[18px] py-3 border-b border-jj-gray-01">
                 <div className="text-[13.5px] font-johnson-text font-bold text-jj-gray-08">Top {FILTER_LABELS[levels[2]]?.toLowerCase()}</div>
                 <div className="text-[11px] font-johnson-text text-jj-gray-05 mt-0.5">Documents across current filters</div>
@@ -2030,6 +2089,6 @@ export {
   Donut, RankedBars, ColumnChart, TrendLine, Pager, SqlModal, ChunkText, DocumentDrawer,
   useDebounced, useChartTip, fetchJson, formatCompact, formatBytes, formatEastern, blank, bLabel,
   cellText, colorFrom, parseContentTypes, renderCell,
-  LEVEL_COLORS, CONTENT_COLORS, INGESTION_COLORS, FALLBACK_COLORS,
+  LEVEL_COLORS, CONTENT_COLORS, INGESTION_COLORS, FALLBACK_COLORS, STATUS_COLORS, blankLast,
 };
 /* eslint-enable react-refresh/only-export-components */

@@ -315,3 +315,59 @@ html.reduce-motion .bc li, html.reduce-motion .bc-cur, html.reduce-motion .bc-me
 html.reduce-motion .bc-tip { transform:none; }
 html.reduce-motion .bc-cur::after { display:none; }
 html.reduce-motion .bc-step { transition:none; }
+
+/* ========== SmartHub controls (.jj-ui) ==========
+   Areas marked .jj-ui (the Unstructured Explorer and its panels) swap the
+   browser's default scrollbars, checkboxes, number spinners, text selection
+   and focus ring for J&J-styled ones. Drop-downs are JJSelect, tooltips are
+   useTitleTips(). :where() keeps every rule at zero specificity so a
+   component's own classes still win. */
+
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar { width: 10px; height: 10px; }
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar-track { background: transparent; }
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar-corner { background: transparent; }
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar-thumb {
+  background: #cbc4bc; border: 3px solid transparent; border-radius: 999px;
+  background-clip: padding-box; min-height: 36px; min-width: 36px;
+}
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar-thumb:hover { background-color: #81766f; }
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar-thumb:active { background-color: #eb1700; }
+:where(.jj-ui, .jj-ui *)::-webkit-scrollbar-button { display: none; }
+@supports not selector(::-webkit-scrollbar) {
+  :where(.jj-ui, .jj-ui *) { scrollbar-width: thin; scrollbar-color: #cbc4bc transparent; }
+}
+
+:where(.jj-ui) ::selection { background: rgba(235, 23, 0, .14); color: #312c2a; }
+
+:where(.jj-ui) :where(button, a, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid #0f68b2; outline-offset: 2px; border-radius: 8px;
+}
+
+:where(.jj-ui) input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; flex-shrink: 0; margin: 0;
+  width: 16px; height: 16px; border: 1.5px solid #cbc4bc; border-radius: 5px;
+  background: #fff center / 11px 11px no-repeat; cursor: pointer;
+  transition: background-color .12s, border-color .12s, box-shadow .12s;
+}
+:where(.jj-ui) input[type="checkbox"]:hover { border-color: #81766f; }
+:where(.jj-ui) input[type="checkbox"]:checked {
+  background-color: #eb1700; border-color: #eb1700;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 8.5 3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:where(.jj-ui) input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(15, 104, 178, .25); border-color: #0f68b2; }
+:where(.jj-ui) input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
+
+:where(.jj-ui) input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+:where(.jj-ui) input[type="number"]::-webkit-inner-spin-button,
+:where(.jj-ui) input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+:where(.jj-ui) input::placeholder { color: #a39992; }
+
+.jj-tip {
+  position: fixed; z-index: 90; max-width: 300px; padding: 6px 10px; border-radius: 8px;
+  background: #312c2a; color: #fff; font: 11.5px/1.45 'JohnsonText', Arial, sans-serif;
+  white-space: pre-line; pointer-events: none; opacity: 0; transform: translateY(2px);
+  box-shadow: 0 6px 20px -6px rgba(49, 44, 42, .45);
+  transition: opacity .12s ease-out, transform .12s ease-out;
+}
+.jj-tip.on { opacity: 1; transform: none; }
+html.reduce-motion .jj-tip { transition: none; }

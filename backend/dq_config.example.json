@@ -181,7 +181,11 @@
     "user_3": "report_user",
     "password_3": "",
     "default_database_3": "reports",
-    "label_3": "Reporting server"
+    "label_3": "Reporting server",
+
+    "immbot_snapshot": true,
+    "immbot_snapshot_dir": "",
+    "immbot_snapshot_memory": "2GB"
   },
 
   "_comment_sfqr": "Optional - Data Studio (Snowflake pane). Anything left out falls back to the 'snowflake' section above, so a minimal setup can be just allow_writes. Use either password or private_key_path, not both. The nested 'sqrn_write' block is only for deployments where reads and writes are two different logins - leave it out and everything runs on the one login, as before. When it is present, the Table Copier browses target databases with it and writes with it; if that login cannot read the source, the copier moves the rows through the portal instead of running a single INSERT inside Snowflake (clone is not possible in that case). Credentials in 'sqrn_write' are taken as a set: name a password or a private_key_path there and only those are used. Several logins and roles for worksheets: numbered keys (user_1, private_key_1 or password_1, private_key_password_1, roles_1, role_1, warehouse_1, database_1, schema_1, account_1, allow_writes_1, label_1, then _2, _3...) each make one entry in the worksheet's connection dropdown; keys without a number are shared. roles_N fills the role dropdown and its first role is where a worksheet starts; leave it out to list every role the login has. A key file given as a bare name is looked up in private_key_path_base; a shared private_key_password covers every key that has no private_key_password_N. If a user has both a key and a password, the key is used. With only numbered users, user 1 is also the Table Copier's read login. Delete the numbered keys if you have one login.",

@@ -389,6 +389,86 @@ function formatTimeAgo(ts) {
   return formatEasternTimestamp(ts);
 }
 
+// IMMBOT reads a local copy of its Postgres table (backend immbot.py), which
+// refreshes by itself after the daily load. This asks for a fresh copy now
+// and reloads the page once it's in.
+function ImmbotLiveButton({ logInPage, onPulled }) {
+  const [st, setSt] = useState(null);
+  const [note, setNote] = useState(null);
+  const lastBuilt = useRef(undefined);
+  const wasBuilding = useRef(false);
+
+  const load = useCallback(() => apiJson('/api/immbot/snapshot').then(setSt).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+
+  // poll while a copy is being made, ours or someone else's
+  useEffect(() => {
+    if (!st?.building) return undefined;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [st?.building, load]);
+
+  useEffect(() => {
+    if (!st) return;
+    const prev = lastBuilt.current;
+    lastBuilt.current = st.built_at;
+    if (prev !== undefined && st.built_at && st.built_at !== prev) {
+      onPulled();
+      setNote('Live data loaded');
+    } else if (wasBuilding.current && !st.building && st.error) {
+      setNote("Couldn't pull live data");
+    }
+    wasBuilding.current = st.building;
+  }, [st, onPulled]);
+
+  useEffect(() => {
+    if (!note) return undefined;
+    const t = setTimeout(() => setNote(null), 6000);
+    return () => clearTimeout(t);
+  }, [note]);
+
+  if (!st?.enabled) return null;
+
+  const pull = async () => {
+    logInPage('immbot_pull_live', 'Pulled live IMMBOT data');
+    setNote(null);
+    try {
+      const r = await apiJson('/api/immbot/snapshot/refresh', { method: 'POST' });
+      setSt(r);
+      if (r.result === 'current') setNote('Already up to date');
+    } catch (e) {
+      setNote(`Couldn't start: ${e.message}`);
+    }
+  };
+
+  const tip = st.building
+    ? `Copying the live table (started ${formatTimeAgo(st.building_since * 1000)}). Usually takes 1 to 2 minutes.\nThe page reloads by itself when it's done. You can keep working meanwhile.`
+    : [
+        st.live || !st.built_at
+          ? 'No copy yet, so this page is reading the source database directly (slow).'
+          : `This page shows a copy of the source table taken ${formatEasternTimestamp(st.built_at * 1000)}.`,
+        'Press to pull the latest data from the source now (about 1 to 2 minutes). The page reloads when it\'s done.',
+        'The copy also refreshes by itself about 20 minutes after each daily load.',
+        st.error ? `Last attempt failed: ${st.error}` : null,
+      ].filter(Boolean).join('\n');
+
+  return (
+    <div className="flex items-center gap-2">
+      {note && <span className="text-[11px] font-johnson-text text-jj-gray-06 whitespace-nowrap" role="status">{note}</span>}
+      <button
+        onClick={pull}
+        disabled={st.building}
+        title={tip}
+        aria-label={st.building ? 'Pulling live data' : 'Pull live data from the source'}
+        className="flex items-center gap-2 px-[16px] py-[8px] rounded-full bg-white border border-jj-gray-03 text-jj-gray-08 text-[12.5px] font-johnson-text font-medium hover:border-jj-gray-05 disabled:opacity-70 disabled:cursor-wait transition-colors"
+      >
+        <Icon src={databaseIcon} tint="ink" className={`w-[13px] h-[13px] ${st.building ? 'animate-pulse' : ''}`} />
+        {st.building ? 'Pulling live data…' : 'Pull live data'}
+      </button>
+    </div>
+  );
+}
+
 // Shared pagination controls: « first ‹ prev [page input] of N next › last ».
 // The page input commits on Enter or blur and clamps to [1, totalPages].
 function Pager({ page, totalPages, loading, onGo }) {
@@ -1891,6 +1971,7 @@ export default function Unstructured() {
   const [immbotBusy, setImmbotBusy] = useState(false);
   const [immbotSyncedAt, setImmbotSyncedAt] = useState(null);
   const [immbotReloadKey, setImmbotReloadKey] = useState(0);
+  const pullImmbotDone = useCallback(() => setImmbotReloadKey(k => k + 1), []);
   const [epodDatasets, setEpodDatasets] = useState([]);
   const [epodDatasetsLoading, setEpodDatasetsLoading] = useState(false);
   const [epodDatasetMenuOpen, setEpodDatasetMenuOpen] = useState(false);
@@ -3033,7 +3114,7 @@ export default function Unstructured() {
     // height (percentage heights can resolve to auto at some zoom levels),
     // cap at the viewport so the header/tabs stay pinned and the inner
     // regions scroll - instead of the whole page growing past the viewport.
-    <div className="h-full max-h-screen flex flex-col overflow-hidden bg-jj-gray-01 relative">
+    <div className="jj-ui h-full max-h-screen flex flex-col overflow-hidden bg-jj-gray-01 relative">
       <IconDefs />
       {busy && (
         <div className="fixed top-0 left-0 right-0 h-0.5 bg-jj-blue-03 z-50 animate-pulse" />
@@ -3318,7 +3399,7 @@ export default function Unstructured() {
           )}
 
           {activeDocType === 'immbot' && (
-          <div className="flex items-center gap-2.5 flex-shrink-0">
+          <div className="flex items-center flex-wrap gap-2.5 min-w-0">
             <div className="flex bg-jj-gray-01/90 border border-jj-gray-02 rounded-full p-[3px] gap-0.5">
               {immbotTabIds.map(id => (
                 <button
@@ -3334,10 +3415,11 @@ export default function Unstructured() {
                 </button>
               ))}
             </div>
+            <ImmbotLiveButton logInPage={logInPage} onPulled={pullImmbotDone} />
             <button
               onClick={() => { logInPage('refresh', 'Reloaded IMMBOT data'); setImmbotReloadKey(k => k + 1); }}
               disabled={immbotBusy}
-              title="Reload live data"
+              title={'Reload the charts and table.\nThis does not fetch new data from the source; use Pull live data for that.'}
               className="flex items-center gap-2 px-[18px] py-[9px] rounded-full bg-jj-red text-white text-[12.5px] font-johnson-text font-medium disabled:opacity-60 hover:bg-[#c91400] transition-colors shadow-[0_2px_8px_rgba(235,23,0,.25)]"
             >
               <Icon src={refreshIcon} tint="white" className={`w-[13px] h-[13px] ${immbotBusy ? 'animate-spin' : ''}`} />
@@ -4095,3 +4177,4 @@ export default function Unstructured() {
     </div>
   );
 }
+export { ImmbotLiveButton };

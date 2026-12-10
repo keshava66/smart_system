@@ -798,12 +798,14 @@ app.include_router(
     dependencies=[Depends(require_permission("viewUnstructured", "viewUnstructuredRimDocs")), Depends(_sql_visibility)],
 )
 
-# Virtual Regulator + IMMBOT tabs - same Snowflake connection as above (see chunk_explorer.py)
+# Virtual Regulator tab - same Snowflake connection as above (see chunk_explorer.py).
+# IMMBOT is Postgres now (regulatory.unstructured_metadata.rimdocs_immbot_palm_approved_metadata), see immbot.py
 from virtual_regulator import virtual_regulator_router, set_virtual_regulator_dependencies
-from immbot import immbot_router, set_immbot_dependencies
+from immbot import immbot_router, set_immbot_dependencies, start_warming as start_immbot_warming
 
 set_virtual_regulator_dependencies(CONFIG.get("unstructured") if CONFIG else None)
-set_immbot_dependencies(CONFIG.get("unstructured") if CONFIG else None)
+set_immbot_dependencies(CONFIG.get("postgres_query_runner") if CONFIG else None)
+start_immbot_warming()  # keeps the no-filter IMMBOT screens cached, see immbot.py
 from vr_external import vr_external_router, set_vr_external_dependencies
 
 set_vr_external_dependencies(CONFIG.get("unstructured") if CONFIG else None)
