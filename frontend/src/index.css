@@ -378,3 +378,39 @@ html.reduce-motion .bc-step { transition:none; }
 }
 .jj-tip.on { opacity: 1; transform: none; }
 html.reduce-motion .jj-tip { transition: none; }
+
+/* IMMBOT Explore: bento grid. Sized by the page's own width (container
+   queries), since the filter panel can be open or closed.
+   one column on phones -> 6 columns -> 12 columns:
+     hero  hero  | t1 t2
+     hero  hero  | t3 t4
+     dims        | heatmap
+     approvals   | heatmap   (approvals grows, so both columns end level)
+     status & versions, full width */
+.ib-wrap { container-type: inline-size; }
+.ib-bento { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.ib-bento > * { min-width: 0; }
+.ib-mix-bars { display: grid; gap: 14px; }
+@container (min-width: 700px) {
+  .ib-bento { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .ib-hero, .ib-dims, .ib-heat, .ib-time, .ib-mix { grid-column: span 6; }
+  .ib-tile { grid-column: span 3; }
+}
+@container (min-width: 900px) {
+  .ib-mix-bars { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 28px; }
+}
+@container (min-width: 1180px) {
+  .ib-bento {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-template-areas:
+      "hero hero hero hero hero hero t1 t1 t1 t2 t2 t2"
+      "hero hero hero hero hero hero t3 t3 t3 t4 t4 t4"
+      "dims dims dims dims dims heat heat heat heat heat heat heat"
+      "time time time time time heat heat heat heat heat heat heat"
+      "mix  mix  mix  mix  mix  mix  mix  mix  mix  mix  mix  mix";
+    grid-template-rows: auto auto auto 1fr auto;
+  }
+  .ib-hero { grid-area: hero; } .ib-t1 { grid-area: t1; } .ib-t2 { grid-area: t2; }
+  .ib-t3 { grid-area: t3; } .ib-t4 { grid-area: t4; }
+  .ib-dims { grid-area: dims; } .ib-heat { grid-area: heat; } .ib-time { grid-area: time; } .ib-mix { grid-area: mix; }
+}

@@ -248,22 +248,6 @@ function HeroDonut({ segments, size = 116, stroke = 13 }) {
   );
 }
 
-function Tile({ icon, label, value, sub, warn, title }) {
-  return (
-    <div className="flex items-start gap-3 rounded-xl border border-jj-gray-02 bg-white/80 px-4 py-3.5 min-w-0" title={title}>
-      <span className="relative flex items-center justify-center w-9 h-9 rounded-[10px] bg-white border border-jj-gray-02 flex-shrink-0">
-        <span className={`absolute inset-[3px] rounded-[7px] ${warn ? 'bg-jj-orange-03/[.12]' : 'bg-jj-red/[.08]'}`} />
-        <Icon src={icon} tint="red" className="relative w-[16px] h-[16px]" />
-      </span>
-      <div className="min-w-0">
-        <div className="text-[11.5px] font-johnson-text text-jj-gray-06">{label}</div>
-        <div className={`font-johnson-display font-bold text-[22px] leading-tight tabular-nums ${warn ? 'text-[#a14800]' : 'text-jj-gray-08'}`}>{value}</div>
-        <div className="text-[11px] font-johnson-text text-jj-gray-06 truncate">{sub}</div>
-      </div>
-    </div>
-  );
-}
-
 /* ---- ranked list: rank, label, bar, docs, share (and optional running share) ---- */
 
 function RankList({ ctx, col, rows, total, colLabel, running = false, max = 15, compact = false }) {
@@ -321,6 +305,20 @@ function ListFoot({ shown, vals, blanks, total }) {
 
 // years with under 1% of the peak year's documents before the data really
 // starts (outlier dates back to 1935) are noted under the chart, not drawn
+// width and height of an element, kept current (the approvals chart fills its bento tile)
+function useSize() {
+  const ref = useRef(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(([e]) => setSize({ w: Math.round(e.contentRect.width), h: Math.round(e.contentRect.height) }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size];
+}
+
 function trimEarly(months) {
   const byYear = new Map();
   months.forEach(([p, n]) => { const y = new Date(p).getUTCFullYear(); if (!isNaN(y)) byYear.set(y, (byYear.get(y) || 0) + n); });
@@ -508,15 +506,129 @@ function ProfileRow({ ctx, col, rows, open, onToggle, compact }) {
 /* ---- artifacts x approval year heatmap ---- */
 
 // J&J blue ramp, light to dark; cells pick a step by their share of the max
+/* ---- bento tiles ---- */
+
+const TILE = 'bg-white border border-jj-gray-02 rounded-[14px] shadow-[0_1px_3px_rgba(49,44,42,.05)]';
+
+// last 24 months of approvals as a small line, so the 12-month number has a shape
+function Sparkline({ values }) {
+  if (values.length < 2) return null;
+  const W = 96, H = 30, max = Math.max(...values, 1);
+  const x = (i) => (i / (values.length - 1)) * W;
+  const y = (n) => H - 3 - (n / max) * (H - 6);
+  const d = values.map((n, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(n).toFixed(1)}`).join(' ');
+  const half = Math.floor(values.length / 2);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-[96px] h-[30px]" aria-hidden="true">
+      <defs>
+        <linearGradient id="immbot-spark" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#eb1700" stopOpacity=".14" />
+          <stop offset="1" stopColor="#eb1700" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {/* the last 12 months sit on a faint band */}
+      <rect x={x(half)} y="0" width={W - x(half)} height={H} rx="4" fill="#eb1700" opacity=".04" />
+      <path d={`${d} L${W} ${H} L0 ${H} Z`} fill="url(#immbot-spark)" />
+      <path d={d} fill="none" stroke="#eb1700" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(values.length - 1)} cy={y(values[values.length - 1])} r="2.4" fill="#fff" stroke="#eb1700" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+function StatTile({ className = '', icon, label, value, sub, trend, extra, title }) {
+  return (
+    <div className={`${TILE} ${className} relative flex items-center px-5 py-4 transition-shadow hover:shadow-[0_6px_18px_rgba(49,44,42,.08)]`} title={title}>
+      <div className="flex items-start gap-3 min-w-0 flex-1">
+        <span className="relative flex items-center justify-center w-9 h-9 rounded-[10px] bg-white border border-jj-gray-02 flex-shrink-0">
+          <span className="absolute inset-[3px] rounded-[7px] bg-jj-red/[.08]" />
+          <Icon src={icon} tint="red" className="relative w-[16px] h-[16px]" />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[11.5px] font-johnson-text text-jj-gray-06 truncate">{label}</div>
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="font-johnson-display font-bold text-[24px] leading-tight tabular-nums text-jj-gray-08">{value}</span>
+            {trend}
+          </div>
+          <div className="text-[11px] font-johnson-text text-jj-gray-06 truncate">{sub}</div>
+        </div>
+      </div>
+      {/* bottom-right, beside the number and date; the label above keeps the full width */}
+      {extra && <div className="absolute right-4 bottom-3.5 pointer-events-none">{extra}</div>}
+    </div>
+  );
+}
+
+// a change against the period before, said plainly: neither up nor down is good or bad here
+function TrendChip({ change }) {
+  if (change == null) return null;
+  const flat = change === 0;
+  return (
+    <span className="inline-flex items-center gap-0.5 px-1.5 h-[18px] rounded-full bg-jj-gray-01 text-[10.5px] font-johnson-text font-bold text-jj-gray-07 tabular-nums">
+      {flat ? '±' : change > 0 ? '▲' : '▼'} {Math.abs(change)}%
+    </span>
+  );
+}
+
+// three stacked bars: status, latest version, revised. Status segments filter on click.
+function StatusVersions({ ctx, statusSegs, statusTotal, docs, latest, versions }) {
+  const tip = useChartTip();
+  const bars = [
+    { key: 'status', label: 'Status', col: 'A_STATUS', parts: statusSegs.map(x => [x.label, x.count, x.color]), total: statusTotal },
+    docs ? { key: 'latest', label: 'Versions', parts: [['Latest version', latest, '#0f68b2'], ['Older versions', Math.max(docs - latest, 0), '#a39992']], total: docs } : null,
+    versions.total ? { key: 'rev', label: 'Revisions', parts: [['Version 1.0', versions.total - versions.revised, '#d5cfc9'], ['Past version 1.0', versions.revised, '#ff6017']], total: versions.total } : null,
+  ].filter(Boolean);
+  return (
+    <div className={`${TILE} ib-mix`}>
+      <div className="flex items-center gap-3 px-5 pt-4 pb-2.5 flex-wrap">
+        <div className="text-[14px] font-johnson-text font-bold text-jj-gray-08 whitespace-nowrap">Status &amp; versions</div>
+        <div className="text-[11.5px] font-johnson-text text-jj-gray-06 min-w-0">{docs ? `Share of all ${docs.toLocaleString()} documents` : ''}</div>
+      </div>
+      <div className="ib-mix-bars px-5 pb-4">
+        {bars.map(b => (
+          <div key={b.key} className="min-w-0">
+            <div className="flex items-center justify-between gap-3 text-[12px] font-johnson-text mb-1.5">
+              <span className="font-bold text-jj-gray-08">{b.label}</span>
+              <span className="flex items-center gap-3 text-[11.5px] text-jj-gray-06 flex-wrap justify-end min-w-0">
+                {b.parts.filter(p => p[1] > 0).slice(0, 3).map(([l, n, c]) => (
+                  <span key={l} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-2 h-2 rounded-[2px]" style={{ background: c }} />{l} <b className="text-jj-gray-08 tabular-nums">{formatCompact(n)}</b>
+                  </span>
+                ))}
+              </span>
+            </div>
+            <div className="flex h-2.5 rounded-full overflow-hidden bg-jj-gray-01 gap-[2px]">
+              {b.parts.filter(p => p[1] > 0).map(([l, n, c]) => {
+                const sel = b.col && isSel(ctx, b.col, l);
+                return (
+                  <span key={l} role={b.col ? 'button' : undefined} tabIndex={b.col ? 0 : undefined}
+                    onClick={b.col ? () => ctx.toggleFilter(b.col, l) : undefined}
+                    onKeyDown={b.col ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ctx.toggleFilter(b.col, l); } } : undefined}
+                    aria-label={b.col ? `${l}: ${n.toLocaleString()} documents. Click to filter.` : undefined}
+                    onMouseMove={(e) => tip.show(e, [{ label: b.label, header: true }, { label: l, value: n, color: c }, { label: 'Share', value: pctOf(n, b.total) }])}
+                    onMouseLeave={tip.hide}
+                    className={`block h-full transition-[filter] hover:brightness-95 ${b.col ? 'cursor-pointer' : ''} ${sel ? 'ring-2 ring-inset ring-white' : ''}`}
+                    style={{ width: `${(n / (b.total || 1)) * 100}%`, background: c }} />
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+      {tip.node}
+    </div>
+  );
+}
+
 const HEAT = ['#eef4fa', '#d3e3f3', '#aecbe8', '#7fade0', '#4a8fcb', '#1f72bb', '#0f68b2', '#004685'];
 
-function ArtifactHeatmap({ ctx, artifacts, total }) {
+function ArtifactHeatmap({ ctx, total, className = '' }) {
   const st = useScoped(ctx, 'immbot-art-years', '/chart/artifact-years');
   const [scale, setScale] = useState('row');
   const [boxRef, width] = useWidth();
   const tip = useChartTip();
 
-  const cells = st.data?.rows || [];
+  // placeholder dates (0001-01-01, year 1) are left out, as on the approvals chart
+  const cells = (st.data?.rows || []).filter(([a, y]) => !blank(a) && Number(y) >= 1900);
   const allYears = [...new Set(cells.map(r => Number(r[1])).filter(Boolean))].sort((a, b) => a - b);
   // as many recent years as fit at ~44px a column; earlier ones fold into one column
   const labelW = width < 560 ? 130 : 220;
@@ -526,7 +638,13 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
   const hasEarlier = allYears.some(y => y < first);
   const cols = [...(hasEarlier ? ['earlier'] : []), ...years];
 
-  const rows = artifacts.slice(0, 14).map(([name]) => {
+  // ranked by documents that have an approved date (what the cells count), so the
+  // order, the cells and the Total agree; an artifact that's mostly undated
+  // no longer takes a row with a handful of documents
+  const dated = new Map();
+  cells.forEach(([a, , n]) => dated.set(String(a), (dated.get(String(a)) || 0) + n));
+  const ranked = [...dated.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14);
+  const rows = ranked.map(([name]) => {
     const byCol = new Map();
     cells.forEach(([a, y, n]) => {
       if (String(a) !== String(name)) return;
@@ -551,7 +669,7 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
   }).filter(g => years.length >= 2 && g.late > 200).sort((a, b) => (b.late / Math.max(b.early, 1)) - (a.late / Math.max(a.early, 1)))[0];
 
   return (
-    <Card className="min-w-0">
+    <Card className={`min-w-0 flex flex-col ${className}`}>
       <SectionHead title="Artifacts by approval year">
         <div className="flex bg-jj-gray-01 rounded-full p-[3px] gap-0.5" role="group" aria-label="Shade cells">
           {[['row', 'Within each artifact'], ['all', 'Across all']].map(([k, l]) => (
@@ -562,15 +680,15 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
         </div>
         <SqlLink ctx={ctx} title="Artifacts by approval year" sql={st.data?.sql} />
       </SectionHead>
-      <div className="px-5 pb-4" ref={boxRef}>
+      <div className="px-5 pb-4 flex-1 flex flex-col" ref={boxRef}>
         {growth && (
           <div className="mb-3 rounded-xl px-3.5 py-2.5 text-[12.5px] font-johnson-text text-jj-gray-07" style={{ background: 'linear-gradient(90deg, rgba(15,104,178,.07), rgba(15,104,178,0))' }}>
             <b className="text-jj-gray-08">{String(growth.name)}</b> grew the most: {growth.late.toLocaleString()} documents in {years[Math.floor(years.length / 2)]}–{years[years.length - 1]} against {growth.early.toLocaleString()} in {years[0]}–{years[Math.floor(years.length / 2) - 1]}.
           </div>
         )}
-        <Body st={{ ...st, data: st.data ? { rows: cells.length && artifacts.length ? cells : [] } : null }} height={480} render={() => (
-          <div className="overflow-x-auto">
-            <div className="min-w-max">
+        <Body st={{ ...st, data: st.data ? { rows: cells.length ? cells : [] } : null }} height={480} render={() => (
+          <div className="overflow-x-auto flex-1 flex flex-col">
+            <div className="min-w-max flex-1 flex flex-col">
               <div className="grid gap-[3px] items-end h-7 text-[10.5px] font-johnson-text text-jj-gray-05 tabular-nums" style={grid}>
                 <span>Artifact</span>
                 {cols.map(c => <span key={c} className="text-center whitespace-nowrap">{c === 'earlier' ? `<${String(first).slice(2)}` : `'${String(c).slice(2)}`}</span>)}
@@ -579,7 +697,8 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
               {rows.map(r => {
                 const sel = isSel(ctx, 'ARTIFACT_NAME', r.name);
                 return (
-                  <div key={String(r.name)} className="grid gap-[3px] items-center h-[34px] mt-[3px]" style={grid}>
+                  // rows share the tile's height (34 to 52px each), so the grid ends where the tile does
+                  <div key={String(r.name)} className="grid gap-[3px] items-center mt-[3px]" style={{ ...grid, flex: '1 1 34px', minHeight: 34, maxHeight: 52 }}>
                     <button onClick={() => ctx.toggleFilter('ARTIFACT_NAME', r.name)} title={`${r.name}. Click to ${sel ? 'remove the filter' : 'filter'}.`}
                       className={`text-left truncate pr-2 text-[12px] font-johnson-text rounded-md h-full px-1.5 -ml-1.5 ${sel ? 'text-jj-red font-bold bg-jj-red/[.06]' : 'text-jj-gray-08 hover:bg-jj-gray-01'}`}>{String(r.name)}</button>
                     {cols.map(c => {
@@ -615,7 +734,7 @@ function ArtifactHeatmap({ ctx, artifacts, total }) {
             <span className="flex gap-[2px]" aria-hidden="true">{HEAT.map(c => <span key={c} className="w-4 h-2.5 rounded-[2px]" style={{ background: c }} />)}</span>
             More{scale === 'row' ? ' (per artifact)' : ''}
           </span>
-          <span>{hasEarlier ? `Grey column: all years before ${first} added together. ` : ''}Top {rows.length} artifacts. Click a name to filter.</span>
+          <span>{hasEarlier ? `Grey column: all years before ${first} added together. ` : ''}Top {rows.length} artifacts by documents with an approved date. Click a name to filter.</span>
         </div>
       </div>
       {tip.node}
@@ -632,9 +751,9 @@ function ExploreView({ ctx }) {
   const [openRows, setOpenRows] = useState(() => new Set());
   const [heroRef, heroWidth] = useWidth();
   // the hero lays out by its own width: side by side, stacked, or phone-sized
-  const heroWide = heroWidth >= 1080;
-  const heroSmall = heroWidth > 0 && heroWidth < 600;
+  const heroSmall = heroWidth > 0 && heroWidth < 540;
   const [dimRef, dimWidth] = useWidth();
+  const [timeRef, timeSize] = useSize();
   const [profRef, profWidth] = useWidth();
   const profCompact = profWidth > 0 && profWidth < 820;
 
@@ -667,10 +786,11 @@ function ExploreView({ ctx }) {
     const end = new Date(m[m.length - 1][0]);
     const monthsAgo = (iso) => { const d = new Date(iso); return (end.getUTCFullYear() - d.getUTCFullYear()) * 12 + end.getUTCMonth() - d.getUTCMonth(); };
     let now = 0, before = 0;
-    m.forEach(([p, n]) => { const a = monthsAgo(p); if (a < 12) now += n; else if (a < 24) before += n; });
+    const spark = new Array(24).fill(0);
+    m.forEach(([p, n]) => { const a = monthsAgo(p); if (a < 12) now += n; else if (a < 24) before += n; if (a < 24) spark[23 - a] += n; });
     const from = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 11, 1));
     const fmtM = (d) => d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
-    return { now, before, change: before ? Math.round(((now - before) / before) * 100) : null, from: fmtM(from), to: fmtM(end) };
+    return { now, before, spark, change: before ? Math.round(((now - before) / before) * 100) : null, from: fmtM(from), to: fmtM(end) };
   })();
   const versions = (() => {
     const { vals, total } = splitBlanks(f.R_VERSION_LABEL);
@@ -687,104 +807,114 @@ function ExploreView({ ctx }) {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       {/* capped on very wide screens so rows stay readable edge to edge */}
-      <div className="p-5 flex flex-col gap-4 w-full max-w-[1840px] mx-auto">
+      <div className="p-3 sm:p-5 flex flex-col gap-4 w-full max-w-[1840px] mx-auto">
         {overview.error && <ErrorBanner message={`Couldn't load IMMBOT: ${overview.error}`} onRetry={overview.retry} />}
 
-        {/* hero */}
-        <Card className="relative overflow-hidden flex-shrink-0">
-          <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(560px 240px at 0% 0%, rgba(235,23,0,.06), transparent 70%)' }} />
-          <div ref={heroRef} className={`relative grid gap-4 ${heroSmall ? 'p-4' : 'p-5'} items-center ${heroWide ? 'grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
-            <div className={`flex min-w-0 ${heroSmall ? 'flex-col items-start gap-4 px-1' : 'items-center gap-7 px-2'}`}>
-              <div className="relative flex-shrink-0">
-                {statusSegs.length
-                  ? <HeroDonut segments={statusSegs} size={heroSmall ? 96 : 116} stroke={heroSmall ? 11 : 13} />
-                  : <div className={`${heroSmall ? 'w-[96px] h-[96px] border-[11px]' : 'w-[116px] h-[116px] border-[13px]'} rounded-full border-jj-gray-01 ${loading ? 'animate-pulse' : ''}`} />}
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <span className="font-johnson-display font-bold text-[22px] leading-none text-jj-gray-08 tabular-nums">{status.total ? pctOf(approved, status.total) : loading ? '…' : '—'}</span>
-                  <span className="text-[11px] font-johnson-text text-jj-gray-06 mt-1">approved</span>
+        {/* Bento grid (index.css .ib-*): tiles on a 12-column grid that close as one
+            block. Left of the heatmap, "Documents by" sits on the approvals chart,
+            which grows to fill, so both columns always end on the same line. */}
+        <div className="ib-wrap">
+          <div className="ib-bento">
+            {/* hero */}
+            <section className={`${TILE} ib-hero relative overflow-hidden`}>
+              <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(560px 240px at 0% 0%, rgba(235,23,0,.06), transparent 70%), radial-gradient(420px 220px at 100% 100%, rgba(15,104,178,.035), transparent 70%)' }} />
+              <div ref={heroRef} className={`relative h-full flex min-w-0 ${heroSmall ? 'flex-col items-start gap-4 p-5' : 'items-center gap-7 px-7 py-6'}`}>
+                <div className="relative flex-shrink-0">
+                  {statusSegs.length
+                    ? <HeroDonut segments={statusSegs} size={heroSmall ? 96 : 120} stroke={heroSmall ? 11 : 13} />
+                    : <div className={`${heroSmall ? 'w-[96px] h-[96px] border-[11px]' : 'w-[120px] h-[120px] border-[13px]'} rounded-full border-jj-gray-01 ${loading ? 'animate-pulse' : ''}`} />}
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="font-johnson-display font-bold text-[22px] leading-none text-jj-gray-08 tabular-nums">{status.total ? pctOf(approved, status.total) : loading ? '…' : '—'}</span>
+                    <span className="text-[11px] font-johnson-text text-jj-gray-06 mt-1">approved</span>
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-3">
+                    <span className={`font-johnson-display font-bold leading-none tracking-[-.02em] text-jj-gray-08 tabular-nums ${heroSmall ? 'text-[36px]' : 'text-[50px]'}`} title={docs != null ? `${docs.toLocaleString()} unique documents` : undefined}>
+                      {docs != null ? docs.toLocaleString() : loading ? '…' : '—'}
+                    </span>
+                    <SqlLink ctx={ctx} title="Overview" sql={o.sql} />
+                  </div>
+                  <div className="mt-2.5 text-[13.5px] font-johnson-text text-jj-gray-07 leading-relaxed max-w-[52ch]">
+                    documents linked to <b className="text-jj-gray-08">{dim(s.products)} {s.products === 1 ? 'product' : 'products'}</b> across <b className="text-jj-gray-08">{dim(s.compounds)} {s.compounds === 1 ? 'compound' : 'compounds'}</b>
+                    {lastDate ? <>, approved up to <b className="text-jj-gray-08">{lastDate}</b>.</> : '.'}
+                  </div>
+                  <div className="flex gap-2 mt-3.5 flex-wrap">
+                    {statusSegs.map(x => {
+                      const sel = isSel(ctx, 'A_STATUS', x.label);
+                      return (
+                        <button key={x.label} onClick={() => ctx.toggleFilter('A_STATUS', x.label)}
+                          title={`${x.count.toLocaleString()} documents (${pctOf(x.count, status.total)}). Click to ${sel ? 'remove the filter' : 'filter'}.`}
+                          className={`inline-flex items-center gap-2 h-8 pl-3 pr-3.5 rounded-full border bg-white text-[12.5px] font-johnson-text text-jj-gray-07 whitespace-nowrap transition-colors ${sel ? 'border-jj-red ring-[3px] ring-jj-red/10' : 'border-jj-gray-03 hover:border-jj-gray-05'}`}>
+                          <span className="w-2 h-2 rounded-full" style={{ background: x.color }} />
+                          {x.label}
+                          <b className="text-jj-gray-08 tabular-nums">{formatCompact(x.count)}</b>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-3">
-                  <span className={`font-johnson-display font-bold leading-none tracking-[-.02em] text-jj-gray-08 tabular-nums ${heroSmall ? 'text-[36px]' : 'text-[48px]'}`} title={docs != null ? `${docs.toLocaleString()} unique documents` : undefined}>
-                    {docs != null ? docs.toLocaleString() : loading ? '…' : '—'}
-                  </span>
-                  <SqlLink ctx={ctx} title="Overview" sql={o.sql} />
-                </div>
-                <div className="mt-2.5 text-[13.5px] font-johnson-text text-jj-gray-07 leading-relaxed max-w-[52ch]">
-                  documents linked to <b className="text-jj-gray-08">{dim(s.products)} {s.products === 1 ? 'product' : 'products'}</b> across <b className="text-jj-gray-08">{dim(s.compounds)} {s.compounds === 1 ? 'compound' : 'compounds'}</b>
-                  {lastDate ? <>, approved up to <b className="text-jj-gray-08">{lastDate}</b>.</> : '.'}
-                </div>
-                <div className="flex gap-2 mt-3.5 flex-wrap">
-                  {statusSegs.map(x => {
-                    const sel = isSel(ctx, 'A_STATUS', x.label);
-                    return (
-                      <button key={x.label} onClick={() => ctx.toggleFilter('A_STATUS', x.label)}
-                        title={`${x.count.toLocaleString()} documents (${pctOf(x.count, status.total)}). Click to ${sel ? 'remove the filter' : 'filter'}.`}
-                        className={`inline-flex items-center gap-2 h-8 pl-3 pr-3.5 rounded-full border bg-white text-[12.5px] font-johnson-text text-jj-gray-07 transition-colors ${sel ? 'border-jj-red ring-[3px] ring-jj-red/10' : 'border-jj-gray-03 hover:border-jj-gray-05'}`}>
-                        <span className="w-2 h-2 rounded-full" style={{ background: x.color }} />
-                        {x.label}
-                        <b className="text-jj-gray-08 tabular-nums">{formatCompact(x.count)}</b>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-            <div className={`grid gap-3 ${heroWide ? 'grid-cols-2' : heroWidth >= 900 ? 'grid-cols-4' : heroWidth >= 440 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              <Tile icon={recordsIcon} label="Artifact types" value={dim(s.artifacts)} sub={art.total ? `Top 5 hold ${pctOf(top5, art.total)}` : ' '} />
-              <Tile icon={checkIcon} label="Latest versions" value={dim(s.latest_documents)} sub={docs ? `${pctOf(s.latest_documents || 0, docs)} of documents` : ' '} />
-              <Tile icon={calendarIcon} label="Approved, last 12 months" value={recent ? formatCompact(recent.now) : dim(null)}
-                sub={recent?.change == null ? ' ' : recent.change === 0 ? 'Same as the 12 months before' : `${recent.change > 0 ? 'Up' : 'Down'} ${Math.abs(recent.change)}% on the year before`}
-                title={recent ? `${recent.now.toLocaleString()} documents approved ${recent.from} to ${recent.to}; ${recent.before.toLocaleString()} in the 12 months before` : undefined} />
-              <Tile icon={editIcon} label="Revised documents" value={versions.total ? formatCompact(versions.revised) : dim(null)}
-                sub={versions.total ? `${pctOf(versions.revised, versions.total)} are past version 1.0` : ' '}
-                title="Documents whose version label is anything other than 1.0" />
-            </div>
-          </div>
-        </Card>
+            </section>
 
-        {/* ranked lists */}
-        <div className="grid gap-4 flex-shrink-0 items-start grid-cols-1 min-[1500px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <Card className="min-w-0">
-            <SectionHead title="Documents by" lead={
-              <JJSelect value={dimension} label="Group documents by"
-                options={FILTERS.map(x => ({ value: x.col, label: x.label }))}
-                onChange={v => { ctx.logInPage('immbot_dimension_change', `${ctx.label}: chart by ${v}`); setDimension(v); }} />
-            }>
-              <SqlLink ctx={ctx} title={`Documents by ${LABELS[dimension]}`} sql={dimSql} />
-            </SectionHead>
-            <div className="px-5 pb-4" ref={dimRef}>
-              <Body st={ownRequest ? dimChart : { ...overview, data: overview.data ? { rows: dimSplit.vals } : null }} height={480}
-                render={() => <RankList ctx={ctx} col={dimension} rows={dimSplit.vals} total={dimSplit.total} colLabel={LABELS[dimension]} compact={dimWidth > 0 && dimWidth < 440} />} />
-              <ListFoot shown={15} {...dimSplit} />
-            </div>
-          </Card>
-          <ArtifactHeatmap ctx={ctx} artifacts={art.vals} total={art.total} />
+            {/* four stat tiles */}
+            <StatTile className="ib-tile ib-t1" icon={recordsIcon} label="Artifact types" value={dim(s.artifacts)} sub={art.total ? `Top 5 hold ${pctOf(top5, art.total)}` : ' '} />
+            <StatTile className="ib-tile ib-t2" icon={checkIcon} label="Latest versions" value={dim(s.latest_documents)} sub={docs ? `${pctOf(s.latest_documents || 0, docs)} of documents` : ' '} />
+            <StatTile className="ib-tile ib-t3" icon={calendarIcon} label="Approved, last 12 months" value={recent ? formatCompact(recent.now) : dim(null)}
+              trend={<TrendChip change={recent?.change} />}
+              sub={recent ? `${recent.from} – ${recent.to}` : ' '}
+              extra={recent?.spark?.length > 1 ? <Sparkline values={recent.spark} /> : null}
+              title={recent ? `${recent.now.toLocaleString()} documents approved ${recent.from} to ${recent.to}; ${recent.before.toLocaleString()} in the 12 months before` : undefined} />
+            <StatTile className="ib-tile ib-t4" icon={editIcon} label="Revised documents" value={versions.total ? formatCompact(versions.revised) : dim(null)}
+              sub={versions.total ? `${pctOf(versions.revised, versions.total)} are past version 1.0` : ' '}
+              title="Documents whose version label is anything other than 1.0" />
+
+            {/* documents by */}
+            <section className={`${TILE} ib-dims flex flex-col`}>
+              <SectionHead title="Documents by" lead={
+                <JJSelect value={dimension} label="Group documents by"
+                  options={FILTERS.map(x => ({ value: x.col, label: x.label }))}
+                  onChange={v => { ctx.logInPage('immbot_dimension_change', `${ctx.label}: chart by ${v}`); setDimension(v); }} />
+              }>
+                <SqlLink ctx={ctx} title={`Documents by ${LABELS[dimension]}`} sql={dimSql} />
+              </SectionHead>
+              <div className="px-5 pb-4" ref={dimRef}>
+                <Body st={ownRequest ? dimChart : { ...overview, data: overview.data ? { rows: dimSplit.vals } : null }} height={420}
+                  render={() => <RankList ctx={ctx} col={dimension} rows={dimSplit.vals} total={dimSplit.total} colLabel={LABELS[dimension]} compact={dimWidth > 0 && dimWidth < 440} max={12} />} />
+                <ListFoot shown={12} {...dimSplit} />
+              </div>
+            </section>
+
+            {/* approvals: under "Documents by", growing to fill the column */}
+            <section className={`${TILE} ib-time flex flex-col`}>
+              <SectionHead title="Approvals over time" sub="Unique documents by approved date">
+                <div className="flex bg-jj-gray-01 rounded-full p-[3px] gap-0.5">
+                  {['month', 'quarter', 'year'].map(g => (
+                    <button key={g} onClick={() => setGranularity(g)} aria-pressed={granularity === g}
+                      className={`px-3 py-[4px] rounded-full text-[11.5px] font-johnson-text capitalize transition-colors ${granularity === g ? 'bg-white text-jj-red font-medium shadow-[0_1px_3px_rgba(49,44,42,.12)]' : 'text-jj-gray-07 hover:text-jj-gray-08'}`}>
+                      {g}
+                    </button>
+                  ))}
+                </div>
+                <SqlLink ctx={ctx} title="Approvals over time" sql={o.sql} />
+              </SectionHead>
+              <div className="px-5 pb-4 pt-1 flex-1 flex flex-col">
+                <div ref={timeRef} className="flex-1 min-h-[214px]">
+                  <Body st={{ ...overview, data: overview.data ? { rows: series } : null }} height={190}
+                    render={() => <ApprovalsChart rows={series} granularity={granularity} height={Math.max(190, Math.min(440, timeSize.h - 26))} />} />
+                </div>
+                <div className="flex justify-between gap-x-4 gap-y-1 flex-wrap mt-2 pt-2.5 border-t border-dashed border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-06">
+                  <span>{time.earlyCount > 0 ? `${time.earlyCount.toLocaleString()} documents have outlier dates before ${time.start} (oldest ${time.oldest}) and are left off the chart.` : lastYear ? `Approvals from ${time.start} to ${lastYear}.` : ''}</span>
+                  <span>Placeholder 0001-01-01 dates are excluded.</span>
+                </div>
+              </div>
+            </section>
+
+            <ArtifactHeatmap ctx={ctx} total={art.total} className="ib-heat" />
+
+            <StatusVersions ctx={ctx} statusSegs={statusSegs} statusTotal={status.total} docs={docs || 0} latest={s.latest_documents || 0} versions={versions} />
+          </div>
         </div>
-
-        {/* approvals */}
-        <Card className="flex-shrink-0">
-          <SectionHead title="Approvals over time" sub="Unique documents by approved date">
-            <div className="flex bg-jj-gray-01 rounded-full p-[3px] gap-0.5">
-              {['month', 'quarter', 'year'].map(g => (
-                <button key={g} onClick={() => setGranularity(g)} aria-pressed={granularity === g}
-                  className={`px-3 py-[4px] rounded-full text-[11.5px] font-johnson-text capitalize transition-colors ${granularity === g ? 'bg-white text-jj-red font-medium shadow-[0_1px_3px_rgba(49,44,42,.12)]' : 'text-jj-gray-07 hover:text-jj-gray-08'}`}>
-                  {g}
-                </button>
-              ))}
-            </div>
-            <SqlLink ctx={ctx} title="Approvals over time" sql={o.sql} />
-          </SectionHead>
-          <div className="px-5 pb-4 pt-1">
-            <Body st={{ ...overview, data: overview.data ? { rows: series } : null }} height={240}
-              render={() => <ApprovalsChart rows={series} granularity={granularity} />} />
-            <div className="flex justify-between gap-4 flex-wrap mt-2 pt-2.5 border-t border-dashed border-jj-gray-03 text-[11.5px] font-johnson-text text-jj-gray-06">
-              <span>{time.earlyCount > 0 ? `${time.earlyCount.toLocaleString()} documents have outlier dates before ${time.start} (oldest ${time.oldest}) and are left off the chart.` : lastYear ? `Approvals from ${time.start} to ${lastYear}.` : ''}</span>
-              <span>Placeholder 0001-01-01 dates are excluded.</span>
-            </div>
-          </div>
-        </Card>
 
         {/* field profile */}
         <Card className="flex-shrink-0 pb-2.5">
