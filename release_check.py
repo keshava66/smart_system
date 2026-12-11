@@ -536,15 +536,23 @@ class Browser:
         self.api_base = None
         self.failed = []
         self.console = []
-        kw = dict(user_data_dir=str(profile), headless=headless, viewport={"width": 1440, "height": 900})
-        for channel in ("chrome", "msedge", None):
-            try:
-                self.ctx = pw.chromium.launch_persistent_context(**({**kw, "channel": channel} if channel else kw))
+        self.ctx = None
+        errors = []
+        # the saved profile keeps you signed in between runs; if a browser left
+        # over from an earlier run still holds it, fall back to a fresh one
+        for prof in (profile, Path(f"{profile}_{int(time.time())}")):
+            kw = dict(user_data_dir=str(prof), headless=headless, viewport={"width": 1440, "height": 900})
+            for channel in ("chrome", "msedge", None):
+                try:
+                    self.ctx = pw.chromium.launch_persistent_context(**({**kw, "channel": channel} if channel else kw))
+                    break
+                except Exception as e:
+                    errors.append(f"[{channel or 'playwright chromium'} @ {prof}] {str(e).splitlines()[0][:300]}")
+            if self.ctx:
                 break
-            except Exception as e:
-                last = e
-        else:
-            sys.exit(f"couldn't start a browser ({last}). Run: python -m playwright install chromium")
+        if not self.ctx:
+            raise RuntimeError("couldn't start a browser. Close any Chrome/Edge windows left from an earlier check run, "
+                               "or run: python -m playwright install chromium\n" + "\n".join(errors))
         self.ctx.on("request", self._request)
         self.ctx.on("response", self._response)
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
@@ -775,8 +783,8 @@ def main():
     report_path = repo / args.report
     env_info(repo, args)
 
+    background = None
     try:
-        background = None
         if not args.skip_local:
             # tests, lint, build and the import check run while the browser works
             def local_all():
@@ -797,6 +805,9 @@ def main():
         import traceback
         report("FAIL", "run", f"the check itself crashed: {e!r}"[:200], traceback.format_exc())
     finally:
+        if background and background.is_alive():
+            print("\n== waiting for the background tests to finish before writing the report ==")
+            background.join()
         counts = write_report(report_path)
         print(f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['WARN']} warnings, {counts['SKIP']} skipped")
         print(f"\nReport: {report_path}")
