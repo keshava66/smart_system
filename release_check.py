@@ -139,10 +139,10 @@ FACET_EXPLORERS = {
     "Nipo": ("/api/nipo", ("search_filename", "filename")),
     "EPOD": ("/api/epod", ("search_file_name", "file_name")),
     "FDA CRL matches": ("/api/fda", ("search_fda_sponsor", "fda_sponsor")),
-    "FDA letters": ("/api/fda/letters", ("search_sponsor", "sponsor")),
+    "FDA letters": ("/api/fda/letters", [("search_sponsor", "sponsor"), ("search_product_name", "product_name"), ("search_file_name", "file_name")]),
     "FDA pink letters": ("/api/fda/pink-letters", ("search_sponsor_product", "Sponsor & Product")),
     "FDA eCTD": ("/api/fda/ectd", ("search_jj_title", "jj_title")),
-    "FDA letters v2": ("/api/fda/fda-letters", ("search_sponsor", "sponsor")),
+    "FDA letters v2": ("/api/fda/fda-letters", [("search_sponsor", "sponsor"), ("search_product_name", "product_name"), ("search_file_name", "file_name")]),
     "FDA milvexian": ("/api/fda/milvexian", ("search_jj_title", "jj_title")),
     "FDA facility index": ("/api/fda/facility-index", ("search_facility_name", "facility_name")),
 }
@@ -169,8 +169,13 @@ def check_facet_explorer(api, area, prefix, search, extra):
 
     # columns where every row has exactly one value: counts add up to the table total
     exact = [c for c, lst in facets.items() if isinstance(lst, list) and len(lst) > 1 and facet_sum(lst) == total]
-    if not exact:
-        report("WARN", area, "no filter list adds up to the table total, skipped cascade checks")
+    single = [c for c, lst in facets.items() if isinstance(lst, list) and len(lst) == 1 and facet_sum(lst) == total]
+    if not exact and single:
+        report("PASS", area, f"every list holds one value covering all {total} rows ({', '.join(single)}); nothing to cascade")
+    elif not exact:
+        report("WARN", area, "no filter list adds up to the table total, skipped cascade checks",
+               "lists and their totals vs table total " + str(total) + ":\n" +
+               "\n".join(f"{c}: {len(l)} values, sum {facet_sum(l)}" for c, l in facets.items() if isinstance(l, list)))
     else:
         col = exact[0]
         top = facets[col][0]
@@ -196,8 +201,11 @@ def check_facet_explorer(api, area, prefix, search, extra):
                     report("FAIL", area, f"{others[0]} list sums to {s}, expected {top['count']}")
 
     # search box narrows the filter lists the same as the table
-    param, field = search
-    word = next((str(r.get(field))[:4] for r in rows if r.get(field) and len(str(r.get(field)).strip()) >= 4), None)
+    word = None
+    for param, field in (search if isinstance(search, list) else [search]):
+        word = next((str(r.get(field))[:4] for r in rows if r.get(field) and len(str(r.get(field)).strip()) >= 4), None)
+        if word:
+            break
     if not word:
         report("SKIP", area, f"no {field} value to search with")
     else:
@@ -217,8 +225,16 @@ def check_facet_explorer(api, area, prefix, search, extra):
             continue
         if t.get("total", 0) < total:
             report("PASS", area, f"search {ch!r} matches {t.get('total')} of {total} (literal)")
+            continue
+        # every row matched: fine if every value really holds the character
+        sample = ok_call(api, area, prefix + "/data", {**extra, param: ch, "page_size": 100})
+        vals = [str(r.get(field) or "") for r in (sample or {}).get("rows", [])]
+        if vals and all(ch in v for v in vals):
+            report("PASS", area, f"search {ch!r} matches all {total}: every {field} checked has a {ch}")
         else:
-            report("WARN", area, f"search {ch!r} matched every row; fine only if every {field} has a {ch}")
+            missing = [v for v in vals if ch not in v][:5]
+            report("FAIL", area, f"search {ch!r} matched every row, but some {field} values have no {ch}",
+                   f"examples without {ch!r}: {missing}")
 
 
 def epod_all(api, prefix, search):
@@ -323,7 +339,36 @@ def sql_keys(obj, path=""):
     return found
 
 
-def non_admin(api):
+def token_email(token):
+    import base64
+    try:
+        part = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return (claims.get("preferred_username") or claims.get("upn") or claims.get("email") or "?").lower()
+    except Exception:
+        return "?"
+
+
+def who(api):
+    """(email, role, may see SQL) for the token's user. Email from the token, the rest from the API."""
+    email = token_email(api.token)
+    status, data, _ = api.get("/api/rbac/config")
+    perms = (data or {}).get("caller_permissions", {}) if status == 200 and isinstance(data, dict) else {}
+    role = (data or {}).get("caller_role", "?") if isinstance(data, dict) else "?"
+    return email, role, perms.get("viewUnstructuredSQL") is True
+
+
+def non_admin(api, admin_api):
+    email, role, sees_sql = who(api)
+    admin_email = who(admin_api)[0]
+    sections["Accounts"] = f"admin: {admin_email}\nsecond: {email}  role={role}  View SQL={sees_sql}"
+    if email != "?" and email == admin_email:
+        report("FAIL", "non-admin", f"the second sign-in was the same account ({email}); Windows sign-in may have "
+               "picked it automatically. Run again and choose a different account in the second window")
+        return
+    if sees_sql:
+        report("WARN", "non-admin", f"{email} (role {role}) has the View SQL permission, so seeing SQL is expected; "
+               "use an account without it to test the hiding")
     paths = [("/api/immbot/overview", None), ("/api/immbot/rows", {"page_size": 2}),
              ("/api/immbot/filter-options", {"column": "DOMAIN"}), ("/api/unstructured/rows", {"page_size": 2}),
              ("/api/virtual-regulator/rows", {"page_size": 2}), ("/api/immbot/breakdown", None)]
@@ -336,7 +381,10 @@ def non_admin(api):
             report("FAIL", "non-admin", f"{p} -> {status}")
             continue
         leaks = sql_keys(data)
-        report("FAIL" if leaks else "PASS", "non-admin", f"{p} " + (f"leaks {leaks[:3]}" if leaks else "has no SQL in it"))
+        if sees_sql:
+            report("PASS", "non-admin", f"{p} loads (this account may see SQL)")
+        else:
+            report("FAIL" if leaks else "PASS", "non-admin", f"{p} " + (f"leaks {leaks[:3]} to {email}, who has no View SQL" if leaks else "has no SQL in it"))
 
 
 # ------------------------------------------------------------- local repo
@@ -520,7 +568,11 @@ WIDTHS = [390, 768, 1280, 1920]
 
 LAYOUT = """() => {
   const W = innerWidth;
-  const banners = [...document.querySelectorAll('*')].filter(e => e.children.length === 0 && /Couldn't load|Something went wrong|Failed to/i.test(e.textContent || '') && e.offsetParent).map(e => e.textContent.trim().slice(0, 90));
+  const START = /^(Couldn.t load|Could not load|Something went wrong|Failed to load|Error loading)/i;
+  const inData = e => e.closest('td, th, [role="cell"], [role="gridcell"], table, pre, code, [role="dialog"]');
+  const alerts = [...document.querySelectorAll('[role="alert"]')].filter(e => e.offsetParent && !inData(e) && (e.textContent || '').trim());
+  const texts = [...document.querySelectorAll('body *')].filter(e => e.children.length === 0 && e.offsetParent && !inData(e) && START.test((e.textContent || '').trim()));
+  const banners = [...alerts, ...texts].map(e => e.textContent.trim().replace(/\\s+/g, ' ').slice(0, 120));
   return {overflow: document.documentElement.scrollWidth > W + 1 ? document.documentElement.scrollWidth : 0, banners: [...new Set(banners)].slice(0, 3)};
 }"""
 RAIL = "() => { const p = [...document.querySelectorAll('.rail-panel')].find(e => e.offsetParent); return p ? getComputedStyle(p).position : null; }"
@@ -835,6 +887,18 @@ def browser_part(args):
             # second sign-in now, so the rest runs without you
             br2 = Browser(pw, args.url, home / ".smarthub_check_user", args.headless)
             br2.sign_in("a NON-ADMIN user (a different account)")
+            # Windows can sign the second window in as you without asking
+            admin_email = token_email(br.token)
+            if admin_email != "?" and token_email(br2.token) == admin_email:
+                print(f"\n>>> The second window signed in as {admin_email}, the admin account.")
+                print("    In that window: sign out, then sign in with a different (non-admin) account. Waiting...")
+                end = time.time() + 300
+                br2.token = None
+                while time.time() < end and (not br2.token or token_email(br2.token) == admin_email):
+                    if br2.token:
+                        br2.token = None  # still the admin, keep waiting
+                    br2.page.wait_for_timeout(1000)
+                print(f"    Second account: {token_email(br2.token)}")
             print("\n>>> Both signed in. You can leave it now.")
         sections["Environment"] += f"\napi: {br.api_base}"
         api = Api(br.api_base, lambda: br.token, args.insecure)
@@ -852,7 +916,7 @@ def browser_part(args):
 
         if br2:
             print("\n== non-admin user ==")
-            non_admin(Api(br2.api_base, lambda: br2.token, args.insecure))
+            non_admin(Api(br2.api_base, lambda: br2.token, args.insecure), api)
             if not args.skip_frontend:
                 for name in ("welcome", "immbot-explore", "rimdocs-table", "vr-table"):
                     br2.open(VIEWS[name], 1440)

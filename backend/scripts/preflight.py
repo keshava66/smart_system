@@ -24,9 +24,10 @@ sys.path.insert(0, str(BACKEND))
 # The reviewed version of every file this change touched. A mismatch means the
 # copy here is older (or newer) than the one that was tested.
 EXPECTED = {
+    ".gitignore": "c1303a79883694d801e27a3e385f51ed11c4999ae0dfacaebbdf4973f1af3d28",
     "Readme.md": "ce47eed64f753b09f9a4e32ac43661010330817e365b94da0785b9d8b6283eb9",
     "backend/.env.example": "985d569edef249e8ba6313b95d1b7ee61e3ac4af41015be5f1914bc4abb623a0",
-    "backend/app.py": "2791bdb1bd6db9824ffeafa02e85e38d1474f32673c794eb8d6ccb4aba853240",
+    "backend/app.py": "5345c2b212ccfc06bf3a2b298139f92ae55c1089ea7ad13add308bd59d81a278",
     "backend/assistant/knowledge/portal_overview.md": "214b2d5e6f2d9161a1ccada2bf43f09a8d8b9dc33e3b98ba59ac7b4d3b3624c5",
     "backend/assistant/memory.py": "d0a96d52e4979156502b11f7b682ed27fbe5c04b29c4ee8dab6e20d32ad22c06",
     "backend/assistant/portal_map.py": "6ec75973811fc366efd9f3ebaa4169d8dbd73ecbacb5231eae97ed0c90863272",
@@ -45,7 +46,7 @@ EXPECTED = {
     "backend/data_shuttle.py": "02856b29faa7de768f5309fe422d83947f17d85d69e9da983dfcd69574faa65a",
     "backend/db.py": "2f57e871e9dc4b14773e57301b729e5ee95fbe3cbeba84239a1979d609d7716a",
     "backend/dq_config.example.json": "b6570a86f20ba69db9a8f6bb48e1b6707e5bc1362a7344f368fbe2dcfd9adc68",
-    "backend/epod.py": "cd7395371eebd53e6577b1d44ce268cdc0ae1f9e1bab193b83ebe01a46760e58",
+    "backend/epod.py": "be2d9fda1815fd600a3bdc5ba12d10dec569bd3ba6a2e1903e9baaf5c9770467",
     "backend/fda.py": "cf9b36250a070e3318b9e666dee3da8885b64c486689a548a017887afd20674c",
     "backend/fuzzy_search.py": "27580b356e0270860b19558e5d8586c47ab1f6217a0f11d60c07da49e0649327",
     "backend/haq.py": "66758dccffd5c60eb3bdaf8fed1c36c3ea0f921df287bcb324c2aeeb5e868d12",
@@ -63,6 +64,7 @@ EXPECTED = {
     "backend/nipo.py": "fc82c814445dbc203fee704c1fa6116edb1eb7ed7ea6445c1f880d3496cc7244",
     "backend/postgres_studio.py": "0dbb0584c1edd8dd72d65ff2df11181d33b70a8b361b5da3ee9e629743f18797",
     "backend/release_notes.py": "f1114f94d9ea1bc740b3048e6e38fc7cff767d6a0adc132a6e1ca38da9d28cb9",
+    "backend/requirements-dev.txt": "d53b81c1fc6e78a7e300a639a122a3b7588ce657f8d547744273bb3014184392",
     "backend/scripts/check_timestamps.py": "78f4df3012ea5e75c1d8682497f06b9edd68c80a9d84248d34e3fa12058a94fd",
     "backend/scripts/migrate_sqlite_to_postgres.py": "85c73dc2ae5b83f1dffe1df4ae35766f1011fc79929dfac1742c5308cdedd97e",
     "backend/scripts/retrieval_demo.py": "50f2fddfa35ed2015c7bd45028b79ad594a307da6628e3380455fbb188e98232",
@@ -74,13 +76,16 @@ EXPECTED = {
     "backend/tests/test_bdc_executive.py": "25137426a5774ed154ab957e954b1d9fc7a493aef120a79e802c4ce109b95fe9",
     "backend/tests/test_chunk_explorer_cascade.py": "78a8636fb3478c28d50fa1ebbecf024b43576c60482a03580cd8f22b067d748c",
     "backend/tests/test_data_api_retrieval_pg.py": "213f99c233fd9ba78f975ecca4693dfb0ac42290ceaf19ba8c0c3ef473a96d6c",
-    "backend/tests/test_immbot_snapshot.py": "17a54a3e183ce0e426fe8ac06f0a218f37a5050045b977a9138dc687545539ee",
+    "backend/tests/test_immbot_snapshot.py": "9b032cb300d5ace50e7da26c5a22a0692b87453ece713641b00788200089c0ca",
+    "backend/tests/test_ingestion_lab.py": "49c2af38edfa23615f299857b00a784a84b632a8d3ed940e1b0bf26fe3d1c61e",
     "backend/tests/test_it_checks_api.py": "11f47cd9d5bd64f6d0b1964d36fdda9a6afe678e31987fa655707352e61f44c5",
+    "backend/tests/test_release_changes.py": "9b1d031deb1fd7fa47d7a60f32c645be35a2db68e61ca154a730dae2e015f337",
     "backend/tests/test_rimdocs_cascade.py": "238726d4f2d86bd6926addcf507a87e13a7f2ffb975d61a153c17d853aa96159",
-    "backend/tests/test_search_text.py": "4f2a9b75159099065ced3e14a322148ef74f541c68bc440ff49fc3a44b457ea4",
+    "backend/tests/test_search_text.py": "546524eedb4c58412b2d851c29e31fd8c39cdf6b33e71e956aadda5ed5632efc",
     "backend/tests/test_sf_pool.py": "78f12e53b04f09242a9ac3f08e3eaf7c220f4962337e51705ef057ca4fe4ddd9",
     "backend/tests/test_system_logs.py": "ddfe968656c46c18a3482e637a2ed1402bc022953c687623f0b0944947b6b505",
     "backend/unstructured.py": "5631e4d1c18e6acccb57167500f8ee17ffdfda641dd25e561b69a3aa387c500e",
+    "frontend/server.mjs": "0bf40e2d2136890cbde08532048ffe14b05ef615c04882a7c4f4e70658697e5c",
     "frontend/src/App.jsx": "825ec59bab1a74bc10ce3892385ae125fa4c635d1a44e3483bfa08a32e290f26",
     "frontend/src/assistant/AssistantAvatar3D.jsx": "1347efbee02f48688a411fa34c56132c65b1d5ce2c7b5f18be7c801b47613308",
     "frontend/src/assistant/FloatingAssistant.jsx": "744c9419ea9303d6926f6ea3f42b53b26d32dd6b0105b09721f8468a6842ccff",
@@ -150,6 +155,7 @@ EXPECTED = {
     "frontend/tests/studioTips.test.jsx": "74e09807da8b870efc8cbe3561fc8f8b3c0fd1d09e8d3c2ed122c0bf53ecde4c",
     "frontend/tests/studioValueViewer.test.jsx": "d6c2851fee5b93bad454a64beb2f36dc29ca43c6d30e94da2037e89913d88559",
     "frontend/tests/systemLogs.test.jsx": "8ed5e7e164f504a95c4e779c4356645342887518aa5df74f3c90e88884d0be9f",
+    "release_check.py": "21c7d9c141dc7372a2c7a830494b463947cb6d14cbdac405e5a4ae55cb91aa53",
 }
 
 TABLES = [

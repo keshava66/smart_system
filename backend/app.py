@@ -627,7 +627,6 @@ configure_api_keys(CONFIG.get("api_keys") if CONFIG else None)
 import fuzzy_search
 fuzzy_search.configure(CONFIG)
 app.include_router(fuzzy_search.router)
-fuzzy_search.warm_up()
 
 # Initialize BDC components
 try:
@@ -810,7 +809,6 @@ from immbot import immbot_router, set_immbot_dependencies, start_warming as star
 
 set_virtual_regulator_dependencies(CONFIG.get("unstructured") if CONFIG else None)
 set_immbot_dependencies(CONFIG.get("postgres_query_runner") if CONFIG else None)
-start_immbot_warming()  # keeps the no-filter IMMBOT screens cached, see immbot.py
 from vr_external import vr_external_router, set_vr_external_dependencies
 
 set_vr_external_dependencies(CONFIG.get("unstructured") if CONFIG else None)
@@ -5759,6 +5757,17 @@ def _it_shutdown():
 
 @app.on_event("startup")
 def _start_background_warmers():
+    # Background work starts with the server, not on import: a plain
+    # "import app" (tests, scripts) used to kick off the IMMBOT snapshot build
+    # and the Denodo lists, then hang on exit while they were mid-query.
+    try:
+        fuzzy_search.warm_up()
+    except Exception as e:
+        logger.warning(f"Fuzzy Match warm-up not started: {e}")
+    try:
+        start_immbot_warming()  # keeps the no-filter IMMBOT screens cached, see immbot.py
+    except Exception as e:
+        logger.warning(f"IMMBOT warmer not started: {e}")
     # Keeps the default RIM Docs page in cache (UNSTRUCTURED_WARM_SECONDS, 0 = off).
     try:
         import unstructured

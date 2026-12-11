@@ -90,3 +90,50 @@ def test_fda_facility_lists_follow_every_search_box(facility_db):
     assert lists(search_facility_name="plant") == (["OK"], ["CORK", "GHENT"])
     assert lists(search_facility_name="Plant_1") == (["OK"], ["GHENT"])
     assert lists(search_doc_sha256="cc3") == (["NEW"], ["LEIDEN"])
+
+
+def test_epod_lists_are_counted_side_by_side_and_cached(monkeypatch):
+    import epod
+    ds = {"id": "nda", "label": "NDA", "chunks_table": "s.doc_chunks_nda", "log_table": "s.ingestion_log_nda", "has_log": True}
+    monkeypatch.setattr(epod, "_resolve_dataset", lambda _id: ds)
+    monkeypatch.setattr(epod, "_facet_cache", {})
+    calls = []
+
+    def run(sql, params=None):
+        calls.append(sql)
+        return [{"value": "x", "count": len(calls)}]
+
+    monkeypatch.setattr(epod, "_run", run)
+    args = dict(dataset="nda", filters=None, search_file_name="", search_section_title="", search_chunk_text="",
+                search_doc_id="", search_file_path="", search_chunk_id="", search_ingestion_error_message="")
+    first = epod.epod_facets(**args)
+    assert set(first) == set(epod._filter_sql_map(ds)) | set(epod.ARRAY_FILTER_SQL)
+    n = len(calls)
+    assert epod.epod_facets(**args) == first and len(calls) == n          # second time from the cache
+    epod.epod_facets(**{**args, "search_file_name": "abc"})
+    assert len(calls) == 2 * n                                           # a new search counts again
+
+
+def test_epod_table_count_is_kept_across_pages(monkeypatch):
+    import epod
+    ds = {"id": "nda", "label": "NDA", "chunks_table": "s.doc_chunks_nda", "log_table": "s.ingestion_log_nda", "has_log": True}
+    monkeypatch.setattr(epod, "_resolve_dataset", lambda _id: ds)
+    monkeypatch.setattr(epod, "_count_cache", {})
+    counts = []
+
+    def run(sql, params=None):
+        if sql.startswith("SELECT COUNT(*)"):
+            counts.append(sql)
+            return [{"c": 120}]
+        return [{"file_name": "a"}]
+
+    monkeypatch.setattr(epod, "_run", run)
+    args = dict(dataset="nda", filters=None, search_file_name="", search_section_title="", search_chunk_text="",
+                search_doc_id="", search_file_path="", search_chunk_id="", search_ingestion_error_message="",
+                page=1, page_size=50, sort_col="file_name", sort_dir="asc")
+    first = epod.epod_data(**args)
+    assert first["total"] == 120 and first["total_pages"] == 3 and first["rows"] == [{"file_name": "a"}]
+    assert epod.epod_data(**{**args, "page": 2, "sort_dir": "desc"})["total"] == 120
+    assert len(counts) == 1                                              # paging and sorting don't recount
+    epod.epod_data(**{**args, "search_file_name": "x"})
+    assert len(counts) == 2

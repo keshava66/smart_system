@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from datetime import date, datetime, time as time_, timedelta
 from typing import Any, Dict, List, Optional
@@ -542,30 +545,50 @@ def epod_facets(
         search_file_name, search_section_title, search_chunk_text, search_doc_id,
         search_file_path, search_chunk_id, search_ingestion_error_message,
     )
-    out: Dict[str, List[Dict[str, Any]]] = {}
+    key = json.dumps([ds["chunks_table"], parsed, search], sort_keys=True, default=str)
+    hit = _facet_cache.get(key)
+    if hit and time.time() - hit[0] < FACET_CACHE_SECONDS:
+        return hit[1]
 
+    queries = {}
     for col, col_sql in filter_sql_map.items():
         other_filters = {k: v for k, v in parsed.items() if k != col}
         where_sql, params = _build_where(other_filters, search, filter_sql_map, ds["has_log"])
-        rows = _run(
+        queries[col] = (
             f"SELECT {_facet_expr(col_sql)} AS value, COUNT(*) AS count {join_sql} {where_sql} "
             f"GROUP BY 1 ORDER BY count DESC",
             params,
         )
-        out[col] = rows
-
     for col, col_sql in ARRAY_FILTER_SQL.items():
         other_filters = {k: v for k, v in parsed.items() if k != col}
         where_sql, params = _build_where(other_filters, search, filter_sql_map, ds["has_log"])
-        rows = _run(
+        queries[col] = (
             f"SELECT COALESCE(value, '(none)') AS value, COUNT(*) AS count {join_sql} "
             f"CROSS JOIN LATERAL unnest({col_sql}) AS value {where_sql} "
             f"GROUP BY value ORDER BY count DESC",
             params,
         )
-        out[col] = rows
 
+    # Each list is its own scan of a table that can hold millions of chunks:
+    # run them side by side (the pool allows it) instead of one after another.
+    with ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:
+        futures = {col: pool.submit(_run, sql, params) for col, (sql, params) in queries.items()}
+        out: Dict[str, List[Dict[str, Any]]] = {col: f.result() for col, f in futures.items()}
+
+    with _facet_cache_lock:
+        if len(_facet_cache) >= FACET_CACHE_MAX:
+            _facet_cache.pop(min(_facet_cache, key=lambda k: _facet_cache[k][0]))
+        _facet_cache[key] = (time.time(), out)
     return out
+
+
+# The filter lists of the big datasets take a minute or more to count and
+# change only when new documents are ingested, so they're kept for a while.
+FACET_CACHE_SECONDS = 10 * 60
+FACET_CACHE_MAX = 200
+_facet_cache: Dict[str, Any] = {}
+_count_cache: Dict[str, Any] = {}
+_facet_cache_lock = threading.Lock()
 
 
 @epod_router.get("/data")
@@ -596,17 +619,30 @@ def epod_data(
     )
     where_sql, params = _build_where(parsed, search, filter_sql_map, ds["has_log"])
 
-    total = _run(f"SELECT COUNT(*) AS c {join_sql} {where_sql}", params)[0]["c"]
-
     order_sql = order_sql_map.get(sort_col) or order_sql_map["file_name"]
     order_dir = "ASC" if sort_dir == "asc" else "DESC"
     offset = (page - 1) * page_size
-    rows = _run(
+    page_sql = (
         f'SELECT {_select_columns_sql(ds)} {join_sql} {where_sql} '
         f'ORDER BY {order_sql} {order_dir} NULLS LAST, c."chunk_index" ASC NULLS LAST '
-        f'LIMIT %s OFFSET %s',
-        params + [page_size, offset],
+        f'LIMIT %s OFFSET %s'
     )
+    # The count is the slow part on the big sets and doesn't change with the
+    # page or the sort, so it's kept for a while and runs beside the page query.
+    count_key = json.dumps([ds["chunks_table"], parsed, search], sort_keys=True, default=str)
+    hit = _count_cache.get(count_key)
+    if hit and time.time() - hit[0] < FACET_CACHE_SECONDS:
+        total = hit[1]
+        rows = _run(page_sql, params + [page_size, offset])
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            count_f = pool.submit(_run, f"SELECT COUNT(*) AS c {join_sql} {where_sql}", params)
+            rows_f = pool.submit(_run, page_sql, params + [page_size, offset])
+            total, rows = count_f.result()[0]["c"], rows_f.result()
+        with _facet_cache_lock:
+            if len(_count_cache) >= FACET_CACHE_MAX:
+                _count_cache.pop(min(_count_cache, key=lambda k: _count_cache[k][0]))
+            _count_cache[count_key] = (time.time(), total)
 
     return {
         "rows": rows,

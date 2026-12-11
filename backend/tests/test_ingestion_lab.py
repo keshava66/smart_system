@@ -956,13 +956,14 @@ def test_own_config_file_legacy_fallback_and_typos(tmp_path):
 
 
 def test_find_venv_looks_near_the_run_folder_and_never_falls_back(tmp_path):
+    exe = ("Scripts", "python.exe") if il.IS_WINDOWS else ("bin", "python")  # where a venv keeps its python
     deep = tmp_path / "repo" / "a" / "b"
     deep.mkdir(parents=True)
     found, looked = il._find_venv(str(deep))
     assert found is None and len(looked) == 9                       # 3 names x the folder and 2 above
-    assert looked[0] == str(deep / ".venv" / "bin" / "python")
-    assert str(tmp_path / "repo" / "env" / "bin" / "python") in looked
-    py = tmp_path / "repo" / ".venv" / "bin" / "python"
+    assert looked[0] == str(deep.joinpath(".venv", *exe))
+    assert str(tmp_path.joinpath("repo", "env", *exe)) in looked
+    py = tmp_path.joinpath("repo", ".venv", *exe)
     py.parent.mkdir(parents=True)
     py.write_text("#!/bin/sh\n")
     py.chmod(0o755)

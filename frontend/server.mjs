@@ -21,7 +21,8 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import net from 'node:net';
 import {
-  createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
+  closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync,
+  writeFileSync, writeSync,
 } from 'node:fs';
 import { access, open, stat } from 'node:fs/promises';
 import readline from 'node:readline';
@@ -449,24 +450,28 @@ export class RotatingLog {
   }
 
   openStream() {
-    // Open synchronously so the file exists before the first rotation check.
-    const fd = openSync(this.file, 'a');
-    this.size = fstatSync(fd).size;
-    this.stream = createWriteStream(null, { fd });
-    this.stream.on('error', (error) => process.stderr.write(`Log write to ${this.file} failed: ${error.message}\n`));
+    this.fd = openSync(this.file, 'a');
+    this.size = fstatSync(this.fd).size;
   }
 
+  // Plain synchronous writes: rotating has to close the file before renaming
+  // it, and Windows refuses to rename a file a stream still holds open (the
+  // log then never rotated there). Only the supervisor writes here, a line at
+  // a time, so blocking for a write is fine.
   write(line) {
     const text = `${line}\n`;
     const bytes = Buffer.byteLength(text);
     if (this.size > 0 && this.size + bytes > this.maxBytes) this.rotate();
-    this.stream.write(text);
-    this.size += bytes;
+    try {
+      writeSync(this.fd, text);
+      this.size += bytes;
+    } catch (error) {
+      process.stderr.write(`Log write to ${this.file} failed: ${error.message}\n`);
+    }
   }
 
   rotate() {
-    // The old stream keeps its descriptor, so writes still queued land in .1.
-    this.stream.end();
+    closeSync(this.fd);
     try {
       for (let n = this.keep - 1; n >= 1; n -= 1) {
         const older = `${this.file}.${n}`;
@@ -480,7 +485,9 @@ export class RotatingLog {
   }
 
   close() {
-    return new Promise((resolve) => this.stream.end(resolve));
+    if (this.fd !== null) closeSync(this.fd);
+    this.fd = null;
+    return Promise.resolve();
   }
 }
 

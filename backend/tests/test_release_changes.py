@@ -537,3 +537,23 @@ def test_denodo_down_logs_one_line_per_server_and_list(monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="fuzzy_search"):
         assert fs._load_all_names()
     assert not [r for r in caplog.records if r.name == "fuzzy_search"]
+
+
+def test_background_work_waits_for_the_server_not_the_import():
+    # A plain "import app" used to start the IMMBOT snapshot build and the
+    # Denodo lists, then hang on exit (seen on Windows with a real .env).
+    code = (
+        "import threading, app\n"
+        "names = [t.name for t in threading.enumerate()]\n"
+        "assert 'immbot-warm' not in names, names\n"
+        "seen = []\n"
+        "app.start_immbot_warming = lambda: seen.append('immbot')\n"
+        "app.fuzzy_search.warm_up = lambda: seen.append('fuzzy')\n"
+        "app._start_background_warmers()\n"
+        "assert {'immbot', 'fuzzy'} <= set(seen), seen\n"
+        "print('OK')\n"
+    )
+    env = {**os.environ, "CORS_ORIGINS": os.environ.get("CORS_ORIGINS") or "http://localhost:5173"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=120)
+    assert out.returncode == 0 and "OK" in out.stdout, out.stderr[-2000:]

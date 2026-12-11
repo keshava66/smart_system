@@ -43,7 +43,16 @@ def snap(tmp_path, monkeypatch):
     assert m._load_csv(csv_path, db, "stamp-1") == 5
     m._use(db, "stamp-1", time.time())
     yield
+    # close it: on Windows an open DuckDB file stays locked into the next test
+    con = m._snap.get("con")
+    if con is not None:
+        try:
+            con.close()
+        except Exception:
+            pass
     m._snap.update(con=None, path=None, stamp=None, built_at=0.0, rows=None, building_since=None, error=None)
+    with m._cache_lock:
+        m._cache.clear()
 
 
 def _scope(filters=None, search=None):
