@@ -575,7 +575,9 @@ function IngestionStatusPill({ value }) {
 // for the largest-documents-by-file-size card, where formatCompact's plain
 // number would read as a meaningless raw byte count.
 function formatContentTypes(arr) {
-  if (!arr || arr.length === 0) return null;
+  // text[] normally arrives as a list; a driver that doesn't parse it sends "{a,b}"
+  if (typeof arr === "string") arr = arr.replace(/^\{|\}$/g, "").split(",").map(v => v.replace(/^"|"$/g, "").trim()).filter(Boolean);
+  if (!Array.isArray(arr) || arr.length === 0) return null;
   return arr.map(v => String(v).charAt(0).toUpperCase() + String(v).slice(1)).join(", ");
 }
 

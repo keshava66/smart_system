@@ -614,6 +614,7 @@ function FacetGroup({ col, label, selected, onChange, state, want = '', cascadin
   return (
     <div className="border-b border-jj-gray-01 last:border-0">
       <button
+        aria-expanded={open}
         onClick={() => { if (!open) onOpen(col); setOpen(o => !o); }}
         className="w-full flex items-center justify-between px-[18px] py-3.5 text-left hover:bg-jj-gray-01/50 transition-colors"
       >
