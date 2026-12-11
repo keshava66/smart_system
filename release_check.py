@@ -885,19 +885,28 @@ def browser_part(args):
         br2 = None
         if args.non_admin:
             # second sign-in now, so the rest runs without you
-            br2 = Browser(pw, args.url, home / ".smarthub_check_user", args.headless)
-            br2.sign_in("a NON-ADMIN user (a different account)")
+            # a brand-new profile each run: a saved one remembers whoever signed
+            # in last (often the admin) and signs them straight back in
+            second_profile = home / f".smarthub_check_user_{int(time.time())}"
+            br2 = Browser(pw, args.url, second_profile, args.headless)
+            br2.sign_in("a NON-ADMIN user (a different account)", wait_minutes=10)
             # Windows can sign the second window in as you without asking
             admin_email = token_email(br.token)
             if admin_email != "?" and token_email(br2.token) == admin_email:
-                print(f"\n>>> The second window signed in as {admin_email}, the admin account.")
-                print("    In that window: sign out, then sign in with a different (non-admin) account. Waiting...")
-                end = time.time() + 300
+                print("\a")
+                print("=" * 70)
+                print(f">>> ACTION NEEDED: the second window signed in as {admin_email} (the admin).")
+                print("    In that window: sign out, then sign in with a different, non-admin account.")
+                print("    Waiting up to 10 minutes...")
+                print("=" * 70)
+                end = time.time() + 600
                 br2.token = None
                 while time.time() < end and (not br2.token or token_email(br2.token) == admin_email):
                     if br2.token:
                         br2.token = None  # still the admin, keep waiting
                     br2.page.wait_for_timeout(1000)
+                if not br2.token:
+                    report("FAIL", "non-admin", "no different account signed in within 10 minutes")
                 print(f"    Second account: {token_email(br2.token)}")
             print("\n>>> Both signed in. You can leave it now.")
         sections["Environment"] += f"\napi: {br.api_base}"
@@ -914,7 +923,7 @@ def browser_part(args):
             br.page.wait_for_timeout(1000)  # keeps the browser answering (token refresh) while API checks finish
         br.close()
 
-        if br2:
+        if br2 and br2.token:
             print("\n== non-admin user ==")
             non_admin(Api(br2.api_base, lambda: br2.token, args.insecure), api)
             if not args.skip_frontend:
@@ -925,6 +934,10 @@ def browser_part(args):
                     report("FAIL" if bad else "PASS", "non-admin page", f"{name}" + (f": {bad[:2]}" if bad else " loads"),
                            "\n".join(bad) if bad else None)
             br2.close()
+        if br2:
+            if not br2.token:
+                br2.close()
+            shutil.rmtree(second_profile, ignore_errors=True)
         else:
             report("SKIP", "non-admin", "run again with --non-admin to check a normal user")
 

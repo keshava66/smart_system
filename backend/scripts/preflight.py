@@ -155,7 +155,7 @@ EXPECTED = {
     "frontend/tests/studioTips.test.jsx": "74e09807da8b870efc8cbe3561fc8f8b3c0fd1d09e8d3c2ed122c0bf53ecde4c",
     "frontend/tests/studioValueViewer.test.jsx": "d6c2851fee5b93bad454a64beb2f36dc29ca43c6d30e94da2037e89913d88559",
     "frontend/tests/systemLogs.test.jsx": "8ed5e7e164f504a95c4e779c4356645342887518aa5df74f3c90e88884d0be9f",
-    "release_check.py": "21c7d9c141dc7372a2c7a830494b463947cb6d14cbdac405e5a4ae55cb91aa53",
+    "release_check.py": "eec523884203bfcbffca7f2f7d2693ae102e154d2f598640932530a39a6c9eb0",
 }
 
 TABLES = [
