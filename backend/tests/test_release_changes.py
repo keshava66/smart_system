@@ -557,3 +557,68 @@ def test_background_work_waits_for_the_server_not_the_import():
     out = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True,
                          encoding="utf-8", errors="replace", timeout=120)
     assert out.returncode == 0 and "OK" in out.stdout, out.stderr[-2000:]
+
+
+SQL_HIDING_CHECK = r'''
+import json, app
+from fastapi import Depends, FastAPI
+from fastapi.responses import StreamingResponse
+from fastapi.testclient import TestClient
+
+# 1. every explorer route carries the View SQL check
+prefixes = ("/api/immbot", "/api/unstructured", "/api/virtual-regulator", "/api/vr-external",
+            "/api/cortellis", "/api/haq", "/api/epod", "/api/nipo", "/api/fda")
+def deps(d):
+    for sub in d.dependencies:
+        yield sub.call
+        yield from deps(sub)
+
+def walk(routes, prefix="", inherited=()):
+    """(path, every dependency) for each route, through included routers in old and new FastAPI."""
+    for r in routes:
+        if hasattr(r, "original_router"):   # FastAPI >= 0.16x keeps included routers nested
+            ctx = r.include_context
+            extra = tuple(d.dependency for d in (ctx.dependencies or []))
+            yield from walk(r.original_router.routes, prefix + (ctx.prefix or "") + r.original_router.prefix,
+                            inherited + extra)
+        elif hasattr(r, "dependant"):
+            yield prefix + r.path, set(inherited) | set(deps(r.dependant))
+
+routes = [(p, d) for p, d in walk(app.app.routes) if p.startswith(prefixes)]
+assert len(routes) > 50, len(routes)
+missing = [p for p, d in routes if app._sql_visibility not in d]
+assert not missing, missing
+
+# 2. the real middleware strips SQL from JSON and NDJSON for people without it
+probe = FastAPI()
+probe.add_middleware(app._HideSqlMiddleware)
+body = {"rows": [{"a": 1, "sql": "x"}], "sql": "s", "count_sql": "c", "compound_sql": "k", "nested": {"breakdown_sql": "b"}}
+
+@probe.get("/api/t/json", dependencies=[Depends(app._sql_visibility)])
+def j():
+    return body
+
+@probe.get("/api/t/ndjson", dependencies=[Depends(app._sql_visibility)])
+def n():
+    return StreamingResponse(iter([json.dumps(body) + "\n", json.dumps({"sql": "y", "ok": 1}) + "\n"]),
+                             media_type="application/x-ndjson")
+
+def get(perms):
+    probe.dependency_overrides[app.require_auth] = lambda: {"permissions": perms, "user": {}, "role": "t"}
+    c = TestClient(probe)
+    return c.get("/api/t/json").text, c.get("/api/t/ndjson").text
+
+hidden = get({})
+assert all("_sql" not in t and '"sql"' not in t for t in hidden), hidden
+assert '"a":1' in hidden[0].replace(" ", "") and '"ok": 1' in hidden[1] or '"ok":1' in hidden[1], hidden
+shown = get({"viewUnstructuredSQL": True})
+assert '"compound_sql"' in shown[0] and '"sql"' in shown[1], shown
+print("OK", len(routes))
+'''
+
+
+def test_sql_is_hidden_from_people_without_view_sql():
+    env = {**os.environ, "CORS_ORIGINS": os.environ.get("CORS_ORIGINS") or "http://localhost:5173"}
+    out = subprocess.run([sys.executable, "-c", SQL_HIDING_CHECK], cwd=BACKEND, env=env, capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=180)
+    assert out.returncode == 0 and "OK" in out.stdout, (out.stdout[-500:], out.stderr[-3000:])

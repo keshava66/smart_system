@@ -79,7 +79,7 @@ EXPECTED = {
     "backend/tests/test_immbot_snapshot.py": "9b032cb300d5ace50e7da26c5a22a0692b87453ece713641b00788200089c0ca",
     "backend/tests/test_ingestion_lab.py": "49c2af38edfa23615f299857b00a784a84b632a8d3ed940e1b0bf26fe3d1c61e",
     "backend/tests/test_it_checks_api.py": "11f47cd9d5bd64f6d0b1964d36fdda9a6afe678e31987fa655707352e61f44c5",
-    "backend/tests/test_release_changes.py": "9b1d031deb1fd7fa47d7a60f32c645be35a2db68e61ca154a730dae2e015f337",
+    "backend/tests/test_release_changes.py": "d13086ec376aea5a6240a9f2bf24c14b60a40e70831894ec365bab00250e60d4",
     "backend/tests/test_rimdocs_cascade.py": "238726d4f2d86bd6926addcf507a87e13a7f2ffb975d61a153c17d853aa96159",
     "backend/tests/test_search_text.py": "546524eedb4c58412b2d851c29e31fd8c39cdf6b33e71e956aadda5ed5632efc",
     "backend/tests/test_sf_pool.py": "78f12e53b04f09242a9ac3f08e3eaf7c220f4962337e51705ef057ca4fe4ddd9",
