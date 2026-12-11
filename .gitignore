@@ -12,3 +12,8 @@ __pycache__/
 # Server-local start scripts (copied from the .example files)
 /start_frontend.sh
 /start_backend.sh
+
+# release_check.py output
+release_check_report.md
+release_check_logs/
+live_check_shots/
