@@ -118,3 +118,41 @@ describe('DQ Engine routing', () => {
     expect(document.title).toBe('Safety · Data Quality Engine · SmartHub');
   });
 });
+
+describe('DQ Engine picker', () => {
+  const cards = () => [...host.querySelectorAll('.dqw-suite')];
+  const press = (key, target = window) => act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+
+  it('numbers only the suites this role can open, and says which keys open them', async () => {
+    await open('/dqe');
+    expect(cards().map((b) => b.dataset.check)).toEqual(['Data_Validation', 'Business_defined_checks', 'Safety_DQ']);
+    expect(cards().map((b) => b.getAttribute('aria-keyshortcuts'))).toEqual(['1', '2', '3']);
+    expect(host.querySelector('.dqw-keys').textContent).toBe('Press 1 to 3 to open a suite');
+    // the visible name is the button's name; the description is read after it
+    const dv = cards()[0];
+    expect(dv.getAttribute('aria-labelledby').split(' ').map((id) => document.getElementById(id).textContent).join(' ')).toBe('Data Validation Beta');
+    expect(document.getElementById(dv.getAttribute('aria-describedby')).textContent).toMatch(/source-to-target/);
+  });
+
+  it('opens a suite from its card', async () => {
+    await open('/dqe');
+    act(() => cards()[2].click());
+    await flush();
+    expect(search).toBe('?check=Safety_DQ');
+    expect(suite()?.dataset.suite).toBe('safety');
+  });
+
+  it('opens a suite from its number key, but not while typing', async () => {
+    await open('/dqe');
+    const input = document.createElement('input');
+    host.appendChild(input);
+    press('2', input);
+    expect(search).toBe('');
+    press('9');
+    expect(search).toBe('');
+    press('2');
+    await flush();
+    expect(search).toBe('?check=Business_defined_checks');
+    expect(suite()?.dataset.suite).toBe('bdc');
+  });
+});

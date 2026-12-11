@@ -4,12 +4,13 @@ import { MOD_KEY } from "../utils/platform";
 const mod = MOD_KEY;
 
 // Only keys the portal actually listens for; keep in step with the handlers
-// in Dashboard.jsx, Sidebar.jsx and BusinessDefinedChecks.jsx.
+// in Dashboard.jsx, Sidebar.jsx, BusinessDefinedChecks.jsx and DQEWelcome.jsx.
 const SHORTCUTS = [
   [[mod, "K"], "Search tools on the dashboard, or rules on Business Defined Checks"],
   [["/"], "Jump to the search box"],
   [["["], "Collapse or expand the sidebar"],
   [["1", "–", "9"], "Switch tabs on Business Defined Checks"],
+  [["1", "–", "5"], "Open a suite on the Data Quality Engine"],
   [["Esc"], "Close a menu, dialog or panel"],
 ];
 

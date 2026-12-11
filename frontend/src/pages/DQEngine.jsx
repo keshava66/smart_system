@@ -1,22 +1,16 @@
-import React, { Suspense, useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { useSearchParams, Navigate } from 'react-router-dom';
+import React, { Suspense, useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams, useLocation, Navigate } from 'react-router-dom';
 import { useRBAC } from '../context/RBACContext';
 import { lazyPage } from '../utils/lazyPage';
 import LoadingSpinner from './components/LoadingSpinner';
 import { NARROW, useMediaQuery } from '../hooks/useMediaQuery';
-import { useReducedMotion } from '../utils/motion';
-import { usePerfTier } from '../utils/perfTier';
 
 // J&J Custom Icons
 import alertTriangleIcon from "/icons/JJ_Icon_Alert_RGB.svg";
-import databaseIcon from "/icons/JJ_Icon_Database_RGB.svg";
-import checkIcon from "/icons/JJ_Icon_Check_RGB.svg";
-import analysisIcon from "/icons/JJ_Icon_Analysis_RGB.svg";
-import recordsIcon from "/icons/JJ_Icon_Records_Information_RGB.svg";
 import shieldCheckIcon from "/icons/JJ_Icon_Safety.svg";
-import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
 import { apiFetch, apiJson } from '../utils/apiClient';
 import { BreadcrumbSlot } from '../components/Breadcrumbs';
+import DQEWelcome from './components/DQEWelcome';
 
 // Each suite is its own download, fetched the first time it's needed (or ahead of
 // time from the picker), so opening one suite doesn't pay for the other four.
@@ -138,70 +132,6 @@ const NoSuites = () => (
   </div>
 );
 
-// ─── URL param allowlists ─────────────────────────────────────────────────────
-// Scales its content down (never up) so it always fits the box height.
-// Nothing gets hidden or scrolled on short screens, it just gets smaller.
-// On phones, tablets and short windows shrinking would make the text unreadable,
-// so `scroll` lays the content out normally and lets the box scroll instead.
-const FitToBox = ({ children, className = '', align = 'center', scroll = false }) => {
-  const outerRef = useRef(null);
-  const innerRef = useRef(null);
-  const [scale, setScale] = useState(1);
-
-  useLayoutEffect(() => {
-    const outer = outerRef.current;
-    const inner = innerRef.current;
-    if (scroll || !outer || !inner) return undefined;
-    const fit = () => {
-      const avail = outer.clientHeight;
-      const need = inner.offsetHeight;
-      setScale(avail > 0 && need > avail ? avail / need : 1);
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(outer);
-    ro.observe(inner);
-    return () => ro.disconnect();
-  }, [scroll]);
-
-  if (scroll) return <div className={`relative min-h-0 overflow-y-auto overscroll-contain ${className}`}>{children}</div>;
-
-  const centered = align === 'center';
-  return (
-    <div ref={outerRef} className={`relative min-h-0 overflow-hidden ${className}`}>
-      <div
-        ref={innerRef}
-        style={{
-          position: 'absolute', left: 0, right: 0,
-          top: centered ? '50%' : 0,
-          transform: `${centered ? 'translateY(-50%) ' : ''}scale(${scale})`,
-          transformOrigin: centered ? 'center center' : 'top left',
-        }}
-      >
-        {children}
-      </div>
-    </div>
-  );
-};
-
-// Chrome/Edge page zoom. outerWidth ignores page zoom, innerWidth doesn't,
-// so their ratio is the zoom level. Snapped so window borders don't count.
-const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
-const readZoom = () => {
-  if (typeof window === 'undefined' || !window.innerWidth || !window.outerWidth) return 1;
-  const raw = window.outerWidth / window.innerWidth;
-  return ZOOM_STEPS.reduce((a, b) => (Math.abs(b - raw) < Math.abs(a - raw) ? b : a), 1);
-};
-const useBrowserZoom = () => {
-  const [zoom, setZoom] = useState(readZoom);
-  useEffect(() => {
-    const onResize = () => setZoom(readZoom());
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return zoom;
-};
-
 // Polls the backend /health route so the welcome badge shows real status.
 // 'checking' until the first answer, then 'online' | 'degraded' | 'offline'.
 const HEALTH_POLL_MS = 60_000;
@@ -256,9 +186,6 @@ const EngineBadge = ({ status }) => (
   </div>
 );
 
-// The picker scrolls instead of shrinking below lg width or on short windows.
-const COMPACT = `${NARROW}, (max-height: 559.98px)`;
-
 // What the IT Checks page says when its results can't be loaded.
 function reportErrorText(err) {
   if (err?.status === 404) return "The selected runs aren't saved anymore.";
@@ -270,175 +197,14 @@ function reportErrorText(err) {
 
 const VALID_CHECKS = ['IT_Checks', 'Data_Validation', 'Business_defined_checks', 'IND_CTA_DQ', 'Safety_DQ'];
 
-// still: one frame, no animation loop (reduced motion, weak hardware). Also
-// pauses while the tab is hidden.
-const NetworkCanvas = ({ still = false }) => {
-  const wrapRef = useRef(null);
-  const canvasRef = useRef(null);
-
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    const canvas = canvasRef.current;
-    if (!wrap || !canvas) return undefined;
-    const ctx = canvas.getContext('2d');
-    // No 2D context (blocked canvas, exhausted GPU): the decoration is simply left out.
-    if (!ctx) return undefined;
-
-    let raf = 0;
-    let frame = () => {};
-    const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = canvas.offsetWidth * dpr;
-      canvas.height = canvas.offsetHeight * dpr;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.scale(dpr, dpr);
-      if (still) frame();
-    };
-
-    const NODES = [
-      { fx: .82, fy: .12, r: 7, hue: 'blue', pulse: 0,   ps: .007 },
-      { fx: .94, fy: .38, r: 9, hue: 'red',  pulse: 1.6, ps: .005 },
-      { fx: .70, fy: .62, r: 6, hue: 'blue', pulse: 3.1, ps: .008 },
-      { fx: .58, fy: .22, r: 5, hue: 'red',  pulse: .9,  ps: .009 },
-      { fx: .88, fy: .78, r: 7, hue: 'blue', pulse: 2.4, ps: .006 },
-      { fx: .50, fy: .48, r: 5, hue: 'blue', pulse: 4.2, ps: .010 },
-      { fx: .96, fy: .60, r: 6, hue: 'red',  pulse: 1.1, ps: .007 },
-      { fx: .65, fy: .88, r: 5, hue: 'red',  pulse: 5.0, ps: .008 },
-      { fx: .78, fy: .46, r: 6, hue: 'blue', pulse: 0.5, ps: .006 },
-    ];
-    const EDGES = [
-      [0, 1], [1, 2], [0, 3], [3, 1], [2, 4], [1, 4],
-      [3, 5], [5, 2], [1, 6], [4, 6], [1, 8], [8, 2],
-      [8, 4], [0, 8], [5, 7], [2, 7], [6, 4],
-    ];
-    const PACKETS = EDGES.map(([a, b], i) => ({
-      a, b, t: Math.random(), speed: .0025 + Math.random() * .003,
-      hue: i % 3 === 0 ? 'red' : 'blue',
-    }));
-
-    const BLUE = (a) => `rgba(15,104,178,${a})`;
-    const RED = (a) => `rgba(235,23,0,${a})`;
-    const col = (hue, a) => (hue === 'blue' ? BLUE(a) : RED(a));
-
-    const draw = () => {
-      const W = canvas.offsetWidth, H = canvas.offsetHeight;
-      ctx.clearRect(0, 0, W, H);
-
-      // Edges
-      EDGES.forEach(([ai, bi]) => {
-        const na = NODES[ai], nb = NODES[bi];
-        const ax = na.fx * W, ay = na.fy * H, bx = nb.fx * W, by = nb.fy * H;
-        const grad = ctx.createLinearGradient(ax, ay, bx, by);
-        grad.addColorStop(0, BLUE(.18));
-        grad.addColorStop(.5, BLUE(.28));
-        grad.addColorStop(1, BLUE(.18));
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      });
-
-      // Packets travelling along edges
-      PACKETS.forEach(p => {
-        p.t = (p.t + p.speed) % 1;
-        const na = NODES[p.a], nb = NODES[p.b];
-        const x = na.fx * W + (nb.fx * W - na.fx * W) * p.t;
-        const y = na.fy * H + (nb.fy * H - na.fy * H) * p.t;
-        const tx = na.fx * W + (nb.fx * W - na.fx * W) * Math.max(0, p.t - .06);
-        const ty = na.fy * H + (nb.fy * H - na.fy * H) * Math.max(0, p.t - .06);
-        const grad = ctx.createLinearGradient(tx, ty, x, y);
-        grad.addColorStop(0, col(p.hue, 0));
-        grad.addColorStop(1, col(p.hue, .65));
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(x, y);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(x, y, 2.8, 0, Math.PI * 2);
-        ctx.fillStyle = col(p.hue, .85);
-        ctx.fill();
-      });
-
-      // Nodes with pulsing glow
-      NODES.forEach(n => {
-        n.pulse = (n.pulse + n.ps) % (Math.PI * 2);
-        const x = n.fx * W, y = n.fy * H;
-        const sin = (Math.sin(n.pulse) + 1) / 2;
-
-        const pR = n.r + 8 + sin * 22;
-        ctx.beginPath();
-        ctx.arc(x, y, pR, 0, Math.PI * 2);
-        ctx.strokeStyle = col(n.hue, .08 + sin * .18);
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        const mR = n.r + 3 + sin * 10;
-        ctx.beginPath();
-        ctx.arc(x, y, mR, 0, Math.PI * 2);
-        ctx.strokeStyle = col(n.hue, .18 + sin * .22);
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        ctx.shadowColor = n.hue === 'blue' ? 'rgba(15,104,178,.5)' : 'rgba(235,23,0,.5)';
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.arc(x, y, n.r, 0, Math.PI * 2);
-        ctx.fillStyle = col(n.hue, .22 + sin * .18);
-        ctx.fill();
-        ctx.strokeStyle = col(n.hue, .55 + sin * .3);
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-
-        ctx.beginPath();
-        ctx.arc(x, y, n.r * .4, 0, Math.PI * 2);
-        ctx.fillStyle = col(n.hue, .7 + sin * .3);
-        ctx.fill();
-      });
-
-    };
-    const loop = () => {
-      draw();
-      raf = document.visibilityState === 'visible' ? requestAnimationFrame(loop) : 0;
-    };
-    frame = draw;
-    const onVisible = () => { if (!still && !raf && document.visibilityState === 'visible') raf = requestAnimationFrame(loop); };
-
-    resize();
-    const resizeObs = new ResizeObserver(resize);
-    resizeObs.observe(wrap);
-    if (still) draw(); else loop();
-    document.addEventListener('visibilitychange', onVisible);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      resizeObs.disconnect();
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [still]);
-
-  return (
-    <div ref={wrapRef} className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 1 }}>
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />
-    </div>
-  );
-};
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // Main Component
 // ═══════════════════════════════════════════════════════════════════════════════
 function DataQualityEngine() {
   const { hasPermission } = useRBAC();
-  const zoom = useBrowserZoom();
-  const compact = useMediaQuery(COMPACT);
   const narrow = useMediaQuery(NARROW);
-  const reduceMotion = useReducedMotion();
-  const perfTier = usePerfTier();
   const [searchParams, setSearchParams] = useSearchParams();
+  const picked = useLocation().state?.picked === true;
   // The URL is the only record of which suite is open. Back, Forward, Switch check,
   // a refresh or a pasted link all land on the same screen because nothing else decides it.
   const rawCheck = searchParams.get('check') ?? '';
@@ -474,6 +240,10 @@ function DataQualityEngine() {
   const canSwitch = availableCheckTypes.length > 1;
   // Effects key on this string, not the array, so they only re-run when access really changes.
   const suitesKey = availableCheckTypes.join(',');
+  const welcomeSuites = useMemo(
+    () => (suitesKey ? suitesKey.split(',') : []).map((id) => ({ id, name: SUITE_TITLES[id] })),
+    [suitesKey],
+  );
 
 
   // On the picker, download the suites in the background so opening one is instant.
@@ -497,7 +267,8 @@ function DataQualityEngine() {
   availableRunsRef.current = availableRuns;
 
   // Opening a suite or going back to the picker is just a URL change (a new history entry).
-  const openCheckType = useCallback((t) => setSearchParams({ check: t }), [setSearchParams]);
+  // picked: the picker's wipe is still on screen, so the suite fades in out of it
+  const openCheckType = useCallback((t) => setSearchParams({ check: t }, { state: { picked: true } }), [setSearchParams]);
   const resetState = useCallback(() => setSearchParams({}), [setSearchParams]);
 
   // Which runs the report on screen belongs to (null = none). A failed load for
@@ -644,265 +415,17 @@ function DataQualityEngine() {
       return <Navigate to={{ search: `?check=${availableCheckTypes[0]}` }} replace />;
     }
 
-    const checkTypeOptions = [
-      {
-        value: 'IT_Checks', icon: databaseIcon, label: 'IT Checks',
-        desc: 'Row counts, schema validation, constraint reconciliation etc.',
-      },
-      {
-        value: 'Data_Validation', icon: checkIcon, label: 'Data Validation',
-        desc: 'Guided source-to-target validation with a redesigned setup flow.',
-        beta: true,
-      },
-      {
-        value: 'Business_defined_checks', icon: analysisIcon, label: 'Business Defined Checks',
-        desc: 'Custom logic and data-quality rules tailored to your domain.',
-      },
-      {
-        value: 'IND_CTA_DQ', icon: recordsIcon, label: 'IND/CTA Data Quality',
-        desc: 'Live IND/CTA issue tracker: open vs fixed, rule hotspots, name match scores.',
-      },
-      {
-        value: 'Safety_DQ', icon: shieldCheckIcon, label: 'Safety',
-        desc: 'Safety data quality dashboard: pass rates by dimension, domain and rule.',
-      },
-    ]
-      .filter(item => availableCheckTypes.includes(item.value))
-      // number after filtering so a user with three suites sees 01-03, not 01, 03, 05
-      .map((item, i) => ({ ...item, num: String(i + 1).padStart(2, '0') }));
-
     return (
-      <div
-        className="overflow-hidden flex bg-jj-gray-01"
-        // Zoomed in: lay out as if at 100% (zoom x the visible height) so the
-        // page grows and <main> scrolls, instead of shrinking to undo the zoom.
-        style={{ height: zoom > 1 ? `${zoom * 100}%` : '100%', fontFamily: "'JohnsonText', Arial, sans-serif" }}
-      >
-        {/* Engine status at the right edge of the breadcrumb bar. Wide screens only, as before */}
+      <>
+        {/* engine status sits in the breadcrumb bar on wide screens, beside the suites heading on small ones */}
         {!narrow && <BreadcrumbSlot><EngineBadge status={engineStatus} /></BreadcrumbSlot>}
-
-        {/* ═══ LEFT PANEL ═══ */}
-        <div className="hidden lg:flex relative overflow-hidden flex-col" style={{ flex: '0 0 58%' }}>
-          {/* BG: warm base + dot grid */}
-          <div className="absolute inset-0" style={{ background: '#f7f5f2' }} />
-          <div className="absolute inset-0" style={{ backgroundImage: 'radial-gradient(circle, rgba(175,165,155,.45) 1px, transparent 1px)', backgroundSize: '26px 26px' }} />
-
-          {/* BG: concentric data rings */}
-          <div className="absolute" style={{
-            right: -180, top: '50%', transform: 'translateY(-50%)', width: 760, height: 760, borderRadius: '50%',
-            border: '1px solid rgba(15,104,178,.13)',
-            boxShadow: '0 0 0 70px rgba(15,104,178,.05), 0 0 0 140px rgba(15,104,178,.04), 0 0 0 210px rgba(15,104,178,.03), 0 0 0 290px rgba(235,23,0,.025), 0 0 0 380px rgba(235,23,0,.015)',
-            animation: 'dqe-ring 6s ease-in-out infinite',
-          }} />
-          <div className="absolute" style={{
-            right: -180, top: '50%', transform: 'translateY(-50%)', width: 340, height: 340, borderRadius: '50%',
-            border: '1.5px solid rgba(235,23,0,.12)', animation: 'dqe-ring 5s ease-in-out 1s infinite',
-          }} />
-
-          {/* BG: horizontal data streams */}
-          <div className="absolute left-0 right-0" style={{ top: '28%', height: 1, overflow: 'hidden', opacity: .35 }}>
-            <div style={{ height: 1, background: 'linear-gradient(90deg,transparent 0%,rgba(15,104,178,.6) 30%,rgba(15,104,178,.6) 70%,transparent 100%)', animation: 'dqe-stream 7s linear 0s infinite' }} />
-          </div>
-          <div className="absolute left-0 right-0" style={{ top: '44%', height: 1, overflow: 'hidden', opacity: .22 }}>
-            <div style={{ height: 1, background: 'linear-gradient(90deg,transparent 0%,rgba(235,23,0,.5) 35%,rgba(235,23,0,.5) 65%,transparent 100%)', animation: 'dqe-stream 9s linear 2.5s infinite' }} />
-          </div>
-          <div className="absolute left-0 right-0" style={{ top: '66%', height: 1, overflow: 'hidden', opacity: .28 }}>
-            <div style={{ height: 1, background: 'linear-gradient(90deg,transparent 0%,rgba(15,104,178,.5) 30%,rgba(15,104,178,.5) 70%,transparent 100%)', animation: 'dqe-stream 8s linear 1.2s infinite' }} />
-          </div>
-
-          {/* BG: radar sweep + dashed orbits */}
-          <div className="absolute" style={{
-            right: -180, top: '50%', width: 760, height: 760, borderRadius: '50%',
-            background: 'conic-gradient(from 0deg,rgba(15,104,178,.07) 0deg,rgba(15,104,178,.03) 40deg,transparent 80deg,transparent 360deg)',
-            animation: 'dqe-radar 12s linear infinite', transformOrigin: 'center center', transform: 'translateY(-50%)',
-          }} />
-          <div className="absolute" style={{ right: -180, top: '50%', width: 920, height: 920, borderRadius: '50%', border: '1.5px dashed rgba(15,104,178,.1)', animation: 'dqe-orbit 28s linear infinite' }} />
-          <div className="absolute" style={{ right: -180, top: '50%', width: 480, height: 480, borderRadius: '50%', border: '1px dashed rgba(235,23,0,.1)', animation: 'dqe-radar 18s linear infinite' }} />
-
-          {/* BG: scanline sweeps */}
-          <div className="absolute left-0 right-0" style={{ height: '1.5px', background: 'linear-gradient(90deg,transparent 0%,rgba(15,104,178,.18) 25%,rgba(15,104,178,.3) 50%,rgba(15,104,178,.18) 75%,transparent 100%)', animation: 'dqe-scan 9s linear 0s infinite' }} />
-          <div className="absolute left-0 right-0" style={{ height: 1, background: 'linear-gradient(90deg,transparent 0%,rgba(235,23,0,.15) 30%,rgba(235,23,0,.25) 50%,rgba(235,23,0,.15) 70%,transparent 100%)', animation: 'dqe-scan 9s linear 4.5s infinite' }} />
-
-          {/* BG: vertical data streams */}
-          <div className="absolute top-0 bottom-0" style={{ left: '62%', width: 1, overflow: 'hidden', opacity: .3 }}>
-            <div style={{ width: 1, height: '100%', background: 'linear-gradient(180deg,transparent 0%,rgba(15,104,178,.55) 30%,rgba(15,104,178,.55) 70%,transparent 100%)', animation: 'dqe-vstream 6s linear 1s infinite' }} />
-          </div>
-          <div className="absolute top-0 bottom-0" style={{ left: '40%', width: 1, overflow: 'hidden', opacity: .18 }}>
-            <div style={{ width: 1, height: '100%', background: 'linear-gradient(180deg,transparent 0%,rgba(235,23,0,.5) 35%,rgba(235,23,0,.5) 65%,transparent 100%)', animation: 'dqe-vstream 8s linear 3s infinite' }} />
-          </div>
-
-          {/* BG: floating data particles */}
-          {[
-            { right: '22%', top: '20%', size: 5, color: 'rgba(15,104,178,.4)',  dur: '5s',   delay: '0s' },
-            { right: '38%', top: '35%', size: 4, color: 'rgba(235,23,0,.35)',  dur: '6.5s', delay: '.8s' },
-            { right: '15%', top: '58%', size: 6, color: 'rgba(15,104,178,.3)', dur: '7s',   delay: '.4s' },
-            { right: '45%', top: '72%', size: 3, color: 'rgba(235,23,0,.32)',  dur: '5.5s', delay: '1.6s' },
-            { right: '28%', top: '12%', size: 4, color: 'rgba(15,104,178,.28)', dur: '8s',  delay: '2.2s' },
-            { right: '52%', top: '52%', size: 5, color: 'rgba(235,23,0,.22)',  dur: '6s',   delay: '3s' },
-            { right: '10%', top: '82%', size: 4, color: 'rgba(15,104,178,.25)', dur: '7.5s', delay: '1s' },
-            { right: '33%', top: '88%', size: 3, color: 'rgba(235,23,0,.2)',   dur: '5.8s', delay: '4s' },
-          ].map((p, i) => (
-            <div key={i} className="absolute rounded-full" style={{ right: p.right, top: p.top, width: p.size, height: p.size, background: p.color, animation: `dqe-float ${p.dur} ease-in-out ${p.delay} infinite` }} />
-          ))}
-
-          {/* Animated canvas network graph, layered above the decorative backdrop */}
-          {!narrow && <NetworkCanvas still={reduceMotion || perfTier !== 'full'} />}
-
-          {/* BG: fades for text legibility */}
-          <div className="absolute inset-0" style={{ background: 'linear-gradient(100deg,rgba(247,245,242,.96) 0%,rgba(247,245,242,.88) 36%,rgba(247,245,242,.5) 58%,rgba(247,245,242,0) 100%)' }} />
-          <div className="absolute bottom-0 left-0 right-0" style={{ height: 160, background: 'linear-gradient(to top,rgba(247,245,242,.92) 0%,transparent 100%)' }} />
-
-          {/* ── Content layer ── */}
-          <div className="relative flex flex-col h-full" style={{ zIndex: 2, padding: 'clamp(18px,4vh,36px) 52px' }}>
-
-            {/* SmartHub logo */}
-            <img
-              src="/sh_logo.png"
-              alt="GRA SmartHub"
-              className="select-none"
-              draggable={false}
-              style={{ width: 'clamp(160px, 15vw, 220px)', height: 'auto', maxHeight: '9vh', objectFit: 'contain', alignSelf: 'flex-start' }}
-            />
-
-            {/* Hero typography — stacked from the top so gaps stay fixed; the
-                leftover vertical space falls below the text instead of being
-                distributed between the badge, logo and headline */}
-            <FitToBox className="flex-1" align="start" scroll={compact}>
-            <div style={{ padding: 'clamp(12px,3vh,28px) 0 clamp(8px,2vh,20px)' }}>
-              <p className="font-johnson-text font-bold uppercase" style={{ fontSize: 11, letterSpacing: '.26em', color: '#0f68b2', margin: '0 0 clamp(10px,3vh,28px)' }}>
-                Data Quality Suite
-              </p>
-              <h1 className="font-johnson-display" style={{ fontWeight: 700, fontSize: 'clamp(32px,min(4.6vw,7.5vh),72px)', lineHeight: .97, color: '#312c2a', margin: 0, letterSpacing: '-.025em' }}>
-                Data Quality
-              </h1>
-              <h1 className="font-johnson-display italic" style={{ fontWeight: 300, fontSize: 'clamp(40px,4.6vw,72px)', lineHeight: .97, color: '#eb1700', margin: 0, letterSpacing: '-.025em' }}>
-                Engine.
-              </h1>
-              <div style={{ margin: 'clamp(12px,3vh,28px) 0' }}>
-                <div style={{ width: 52, height: 3, background: '#eb1700' }} />
-              </div>
-              <p className="font-johnson-text" style={{ fontWeight: 300, fontSize: 'clamp(14px,1.1vw,17px)', lineHeight: 1.55, color: '#6e6259', maxWidth: 380, margin: '0 0 clamp(12px,3.5vh,36px)' }}>
-                IT checks, source-to-target validation and business rules, plus
-                live IND/CTA and Safety quality dashboards, in one place.
-              </p>
-
-              {/* Connected environments */}
-              <div className="flex items-center flex-wrap" style={{ gap: 10 }}>
-                <span className="font-johnson-text font-bold uppercase" style={{ fontSize: 10, letterSpacing: '.14em', color: '#a39992', marginRight: 4 }}>
-                  Connected
-                </span>
-                {[
-                  { label: 'DEV', dot: '#69d0ff' },
-                  { label: 'QA',  dot: '#0f68b2' },
-                  { label: 'PRD', dot: '#328714' },
-                ].map(env => (
-                  <span
-                    key={env.label}
-                    className="inline-flex items-center font-johnson-text font-bold"
-                    style={{ gap: 6, padding: '5px 12px', borderRadius: 999, background: 'rgba(255,255,255,.72)', border: '1px solid #e8e6e3', fontSize: 11, letterSpacing: '.08em', color: '#312c2a' }}
-                  >
-                    <span className="block flex-none rounded-full" style={{ width: 6, height: 6, background: env.dot }} />
-                    {env.label}
-                  </span>
-                ))}
-              </div>
-            </div>
-            </FitToBox>
-
-            {/* Footer */}
-            <p className="font-johnson-text" style={{ fontWeight: 300, fontSize: 11, color: '#a39992', margin: 0, letterSpacing: '.02em' }}>
-              Confidential · Internal Use Only · © {new Date().getFullYear()} Regulatory Integrated Data · Johnson &amp; Johnson
-            </p>
-          </div>
-        </div>
-
-        {/* ═══ RIGHT PANEL ═══ */}
-        <div
-          className="relative flex-1 flex flex-col bg-white overflow-hidden"
-          style={{ backgroundImage: 'radial-gradient(circle, rgba(203,196,188,.22) 1px, transparent 1px)', backgroundSize: '24px 24px', borderLeft: '1px solid #e8e6e3' }}
-        >
-          <FitToBox className="flex-1" scroll={compact}>
-          <div className="mx-auto w-full" style={{ padding: 'clamp(16px,4vh,56px) clamp(16px,5vw,52px)', maxWidth: 480 }}>
-
-            {/* Compact hero — shown only when the left panel is hidden (small screens) */}
-            <div className="lg:hidden text-center mb-8">
-              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-jj-red shadow-lg mb-4">
-                <Icon src={shieldCheckIcon} alt="Shield" className="w-8 h-8 text-white" />
-              </div>
-              <h1 className="font-johnson-display text-2xl text-jj-gray-08" style={{ lineHeight: '110%' }}>
-                Data Quality Engine
-              </h1>
-            </div>
-
-            <p className="font-johnson-text font-bold uppercase" style={{ fontSize: '10.5px', letterSpacing: '.22em', color: '#a39992', margin: '0 0 14px' }}>
-              Validation Suite
-            </p>
-            <h2 className="font-johnson-display" style={{ fontWeight: 700, fontSize: 26, lineHeight: 1.08, color: '#312c2a', margin: '0 0 8px', letterSpacing: '-.01em' }}>
-              Choose your check type
-            </h2>
-            <p className="font-johnson-text" style={{ fontWeight: 400, fontSize: 14, color: '#81766f', margin: '0 0 clamp(12px,3.5vh,36px)', lineHeight: 1.5 }}>
-              Pick a suite to open its latest results.
-            </p>
-
-            {/* Suites: one click opens the suite */}
-            <ul className="flex flex-col list-none p-0 m-0" style={{ gap: 'clamp(6px,1.4vh,14px)' }}>
-              {checkTypeOptions.map(item => {
-                return (
-                  <li key={item.value}>
-                    <button
-                      type="button"
-                      onClick={() => openCheckType(item.value)}
-                      onMouseEnter={() => preloadSuite(item.value)}
-                      onFocus={() => preloadSuite(item.value)}
-                      className="group flex items-center w-full text-left rounded-[14px] border-[1.5px] border-[#e8e6e3] bg-[#faf9f8] shadow-[0_1px_3px_rgba(49,44,42,.04)] transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out hover:border-jj-red hover:bg-[#fff5f4] hover:translate-x-[3px] hover:shadow-[0_10px_28px_-12px_rgba(235,23,0,.28)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-jj-red focus-visible:ring-offset-2"
-                      style={{ gap: 18, padding: 'clamp(8px,1.8vh,18px) 20px' }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="flex-none text-right font-johnson-display italic text-[#cbc4bc] transition-colors duration-200 group-hover:text-jj-red"
-                        style={{ fontWeight: 300, fontSize: 30, lineHeight: 1, width: 32 }}
-                      >
-                        {item.num}
-                      </span>
-                      <span className="flex-1 min-w-0">
-                        <span className="flex items-center" style={{ gap: 10, marginBottom: 6 }}>
-                          <span className="flex items-center justify-center flex-none rounded-lg" style={{ width: 30, height: 30, background: 'rgba(235,23,0,.07)' }}>
-                            <Icon src={item.icon} alt="" className="w-4 h-4 text-jj-red" />
-                          </span>
-                          <span className="font-johnson-display" style={{ fontWeight: 700, fontSize: 16, color: '#312c2a', letterSpacing: '-.01em' }}>
-                            {item.label}
-                          </span>
-                          {item.beta && (
-                            <span
-                              className="flex-none font-johnson-text"
-                              style={{
-                                fontSize: 10, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase',
-                                padding: '2px 7px', borderRadius: 999,
-                                color: '#eb1700', background: 'rgba(235,23,0,.08)', border: '1px solid rgba(235,23,0,.25)',
-                              }}
-                            >
-                              Beta
-                            </span>
-                          )}
-                        </span>
-                        <span className="block font-johnson-text" style={{ fontSize: '13.5px', color: '#6e6259', lineHeight: 1.45 }}>
-                          {item.desc}
-                        </span>
-                      </span>
-                      <span className="flex-none flex items-center justify-center" style={{ width: 20, height: 20 }}>
-                        <Icon src={chevronRightIcon} alt="" className="w-4 h-4 text-jj-gray-05 opacity-60 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:opacity-100" />
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-
-          </div>
-          </FitToBox>
-
-        </div>
-      </div>
+        <DQEWelcome
+          suites={welcomeSuites}
+          onOpen={openCheckType}
+          onPreload={preloadSuite}
+          status={narrow ? <EngineBadge status={engineStatus} /> : null}
+        />
+      </>
     );
   }
 
@@ -914,7 +437,10 @@ function DataQualityEngine() {
   // Safety is a standalone dashboard: no way back to the picker from it.
   const suite = (node) => (
     <ErrorBoundary key={activeCheck} suite={SUITE_TITLES[activeCheck]} onBack={activeCheck === 'Safety_DQ' ? undefined : backToPicker}>
-      <Suspense fallback={<SuiteLoading />}>{node}</Suspense>
+      {/* display:contents, so the suite still lays out against <main> as before */}
+      <div className={picked ? 'dqe-suite-in' : undefined} style={{ display: 'contents' }}>
+        <Suspense fallback={<SuiteLoading />}>{node}</Suspense>
+      </div>
     </ErrorBoundary>
   );
 
