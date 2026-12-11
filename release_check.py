@@ -24,7 +24,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import threading
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -39,10 +41,14 @@ results = []  # (status, area, message, details)
 sections = {}  # extra report sections: title -> text
 
 
+_print_lock = threading.Lock()
+
+
 def report(status, area, msg, details=None):
     results.append((status, area, msg, details))
     colour = {"PASS": "\033[32m", "FAIL": "\033[31m", "WARN": "\033[33m", "SKIP": "\033[90m"}.get(status, "")
-    print(f"{colour}{status:4}\033[0m  {area:<22} {msg}")
+    with _print_lock:
+        print(f"{colour}{status:4}\033[0m  {area:<22} {msg}")
 
 
 class Api:
@@ -118,14 +124,10 @@ SMOKE = {
 }
 
 
-def smoke(api):
-    for area, paths in SMOKE.items():
-        bad = 0
-        for p in paths:
-            if ok_call(api, area, p) is None:
-                bad += 1
-        if not bad:
-            report("PASS", area, f"{len(paths)} endpoints load")
+def smoke_area(api, area, paths):
+    bad = sum(ok_call(api, area, p) is None for p in paths)
+    if not bad:
+        report("PASS", area, f"{len(paths)} endpoints load")
 
 
 # ------------------------------------------- explorers with /facets + /data
@@ -219,16 +221,36 @@ def check_facet_explorer(api, area, prefix, search, extra):
             report("WARN", area, f"search {ch!r} matched every row; fine only if every {field} has a {ch}")
 
 
-def facet_explorers(api):
+def epod_all(api, prefix, search):
+    ds = ok_call(api, "EPOD", "/api/epod/datasets")
+    for item in (ds or {}).get("items", []):
+        check_facet_explorer(api, f"EPOD {item['id']}"[:22], prefix, search, {"dataset": item["id"]})
+
+
+def api_checks(api, workers):
+    """Every API check, several explorers at once. Each job is independent."""
+    jobs = [(smoke_area, (api, area, paths)) for area, paths in SMOKE.items()]
     for area, (prefix, search) in FACET_EXPLORERS.items():
         if area == "EPOD":
-            ds = ok_call(api, area, "/api/epod/datasets")
-            if ds is None:
-                continue
-            for item in ds.get("items", []):
-                check_facet_explorer(api, f"EPOD {item['id']}"[:22], prefix, search, {"dataset": item["id"]})
+            jobs.append((epod_all, (api, prefix, search)))
         else:
-            check_facet_explorer(api, area, prefix, search, {})
+            jobs.append((check_facet_explorer, (api, area, prefix, search, {})))
+    jobs += [
+        (check_json_cascade, (api, "IMMBOT", "/api/immbot", "DOMAIN", "A_STATUS", "OBJECT_NAME", "json")),
+        (check_json_cascade, (api, "RimDocs", "/api/unstructured", "DOMAIN", "A_STATUS", "search_file_name", "flat")),
+        (check_json_cascade, (api, "VR Internal", "/api/virtual-regulator", "STUDY_ID", "STATUS", "TITLE", "json")),
+        (immbot_limits, (api,)),
+    ]
+
+    def safe(fn, a):
+        try:
+            fn(*a)
+        except Exception as e:
+            import traceback
+            report("FAIL", "check crashed", f"{fn.__name__}{a[1:3]}: {e!r}"[:200], traceback.format_exc())
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(lambda j: safe(*j), jobs))
 
 
 # ----------------------------------- IMMBOT, RimDocs, VR Internal (JSON filters)
@@ -277,12 +299,7 @@ def check_json_cascade(api, area, prefix, col_a, col_b, search_col, search_style
             report("WARN", area, "search '%' matched every row; check by hand")
 
 
-def json_explorers(api):
-    check_json_cascade(api, "IMMBOT", "/api/immbot", "DOMAIN", "A_STATUS", "OBJECT_NAME", "json")
-    check_json_cascade(api, "RimDocs", "/api/unstructured", "DOMAIN", "A_STATUS", "search_file_name", "flat")
-    check_json_cascade(api, "VR Internal", "/api/virtual-regulator", "STUDY_ID", "STATUS", "TITLE", "json")
-
-    # IMMBOT input limits
+def immbot_limits(api):
     too_many = json.dumps({"DOMAIN": [f"v{i}" for i in range(501)]})
     status, _, _ = api.get("/api/immbot/rows", {"filters": too_many, "page_size": 1})
     report("PASS" if status == 400 else "FAIL", "IMMBOT", f"501 filter values -> {status} (want 400)")
@@ -388,14 +405,36 @@ def local(repo):
         report("FAIL", "local", f"{repo} doesn't look like the smart_system repo")
         return
     junit = WORK / "pytest.xml"
-    run("backend tests", [sys.executable, "-m", "pytest", "-q", "-rfE", "tests", f"--junitxml={junit}", "-p", "no:cacheprovider"],
-        backend, details_from=junit_failures(junit))
-    run("preflight", [sys.executable, "scripts/preflight.py"], backend)
+    parallel = []
+    if _has_xdist():
+        # one worker per CPU; a test file stays on one worker so its tests don't trip over each other
+        parallel = ["-n", "auto", "--dist", "loadfile"]
     vjson = WORK / "vitest.json"
-    run("frontend tests", ["npx", "vitest", "run", "--reporter=default", "--reporter=json", f"--outputFile.json={vjson}"],
-        frontend, details_from=vitest_failures(vjson))
-    run("frontend lint", ["npx", "eslint", "src"], frontend)
-    run("frontend build", ["npx", "vite", "build"], frontend)
+    steps = [
+        ("backend tests", [sys.executable, "-m", "pytest", "-q", "-rfE", "tests", f"--junitxml={junit}", "-p", "no:cacheprovider", *parallel],
+         backend, junit_failures(junit)),
+        ("preflight", [sys.executable, "scripts/preflight.py"], backend, None),
+        ("frontend tests", ["npx", "vitest", "run", "--reporter=default", "--reporter=json", f"--outputFile.json={vjson}"],
+         frontend, vitest_failures(vjson)),
+        ("frontend lint", ["npx", "eslint", "src"], frontend, None),
+        ("frontend build", ["npx", "vite", "build"], frontend, None),
+    ]
+    with ThreadPoolExecutor(max_workers=len(steps)) as pool:
+        list(pool.map(lambda st: run(st[0], st[1], st[2], details_from=st[3]), steps))
+
+
+def _has_xdist():
+    try:
+        import xdist  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    print("      installing pytest-xdist so the backend tests run in parallel...")
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest-xdist"], capture_output=True, text=True)
+    if r.returncode:
+        print("      couldn't install it, running the tests one at a time")
+        return False
+    return True
 
 
 def diagnostics(repo):
@@ -550,54 +589,112 @@ class Browser:
         self.ctx.close()
 
 
-def frontend(br, shots, widths):
-    shots.mkdir(exist_ok=True)
-    for name, q in VIEWS.items():
-        problems_at = {}
-        for w in widths:
-            br.open(q, w)
-            br.page.screenshot(path=str(shots / f"{name}_{w}.png"))
-            lay = br.page.evaluate(LAYOUT)
-            problems = []
-            if br.failed:
-                problems.append("API errors: " + "; ".join(sorted(set(br.failed))[:3]))
-            if lay["banners"]:
-                problems.append("error on page: " + " / ".join(lay["banners"]))
-            if lay["overflow"]:
-                problems.append(f"page scrolls sideways ({lay['overflow']}px wide)")
-            crashes = [c for c in br.console if "crash" in c or "Uncaught" in c]
-            if crashes:
-                problems.append(crashes[0])
-            if problems:
-                problems_at[w] = (problems, "failed API calls:\n" + "\n".join(sorted(set(br.failed))) +
-                                  "\n\nconsole errors:\n" + "\n".join(br.console[:30]) +
-                                  "\n\npage messages: " + json.dumps(lay["banners"]))
-        if not problems_at:
-            report("PASS", "page " + name, "loads clean at " + ", ".join(map(str, widths)))
-        for w, (probs, extra) in problems_at.items():
-            for pr in probs:
-                report("FAIL", "page " + name, f"@{w}: {pr[:200]}",
-                       f"url: {PAGE + q}\nwidth: {w}\nscreenshot: live_check_shots/{name}_{w}.png\n\n{extra}")
+class Tab:
+    """One browser tab at a fixed width, with its own list of failed calls and console errors."""
 
+    def __init__(self, ctx, base, width):
+        self.base, self.width = base, width
+        self.page = ctx.new_page()
+        self.page.set_viewport_size({"width": width, "height": 900})
+        self.failed, self.console = [], []
+        self.page.on("response", lambda r: "/api/" in r.url and r.status >= 400 and self.failed.append(
+            f"{r.status} {r.request.method} /api/{r.url.split('/api/', 1)[1][:300]}"))
+        self.page.on("console", lambda m: m.type == "error" and self.console.append(m.text[:600]))
+        self.page.on("pageerror", lambda e: self.console.append("page crash: " + str(e)[:200] + "\n" + (getattr(e, "stack", "") or "")[:1500]))
+
+    def start(self, query):
+        self.failed.clear()
+        self.console.clear()
+        try:
+            self.page.goto(self.base + PAGE + query, wait_until="commit")
+        except Exception as e:
+            self.console.append(f"navigation failed: {e}")
+
+    def finish(self):
+        try:
+            self.page.wait_for_load_state("networkidle", timeout=25000)
+        except Exception:
+            pass
+        self.page.wait_for_timeout(800)
+
+
+def frontend(br, shots, widths, views_at_once):
+    """Every view at every width. Tabs load side by side: start every
+    navigation, then wait on each, so the waits overlap."""
+    shots.mkdir(exist_ok=True)
+    tabs = [Tab(br.ctx, br.url, w) for _ in range(views_at_once) for w in widths]
+    names = list(VIEWS)
+    for i in range(0, len(names), views_at_once):
+        batch = names[i:i + views_at_once]
+        jobs = [(name, tabs[j * len(widths) + k]) for j, name in enumerate(batch) for k in range(len(widths))]
+        for name, tab in jobs:
+            tab.start(VIEWS[name])
+        for name, tab in jobs:
+            tab.finish()
+        for name in batch:
+            check_view(name, [t for n, t in jobs if n == name], shots, widths)
+    for t in tabs:
+        t.page.close()
+    phone_and_clicks(br, shots)
+
+
+def check_view(name, tabs, shots, widths):
+    problems_at = {}
+    q = VIEWS[name]
+    for tab in tabs:
+        w = tab.width
+        tab.page.screenshot(path=str(shots / f"{name}_{w}.png"))
+        lay = tab.page.evaluate(LAYOUT)
+        problems = []
+        if tab.failed:
+            problems.append("API errors: " + "; ".join(sorted(set(tab.failed))[:3]))
+        if lay["banners"]:
+            problems.append("error on page: " + " / ".join(lay["banners"]))
+        if lay["overflow"]:
+            problems.append(f"page scrolls sideways ({lay['overflow']}px wide)")
+        crashes = [c for c in tab.console if "crash" in c or "Uncaught" in c or "navigation failed" in c]
+        if crashes:
+            problems.append(crashes[0])
+        if problems:
+            problems_at[w] = (problems, "failed API calls:\n" + "\n".join(sorted(set(tab.failed))) +
+                              "\n\nconsole errors:\n" + "\n".join(tab.console[:30]) +
+                              "\n\npage messages: " + json.dumps(lay["banners"]))
+    if not problems_at:
+        report("PASS", "page " + name, "loads clean at " + ", ".join(map(str, widths)))
+    for w, (probs, extra) in problems_at.items():
+        for pr in probs:
+            report("FAIL", "page " + name, f"@{w}: {pr[:200]}",
+                   f"url: {PAGE + q}\nwidth: {w}\nscreenshot: live_check_shots/{name}_{w}.png\n\n{extra}")
+
+
+def phone_and_clicks(br, shots):
     # filter rail on a phone: opens over the page, tap outside closes it
-    for name in RAIL_VIEWS:
-        br.open(VIEWS[name], 390)
-        btn = br.page.locator('button[title="Expand filters"]:visible').first
+    phones = [Tab(br.ctx, br.url, 390) for _ in RAIL_VIEWS]
+    for name, tab in zip(RAIL_VIEWS, phones):
+        tab.start(VIEWS[name])
+    for tab in phones:
+        tab.finish()
+    for name, tab in zip(RAIL_VIEWS, phones):
+        pg = tab.page
+        btn = pg.locator('button[title="Expand filters"]:visible').first
         if not btn.count():
-            report("FAIL", "phone rail", f"{name}: no filter button")
+            report("FAIL", "phone rail", f"{name}: no filter button", f"screenshot: live_check_shots/rail_{name}_390.png")
+            pg.screenshot(path=str(shots / f"rail_{name}_390.png"))
+            pg.close()
             continue
         btn.click()
-        br.page.wait_for_timeout(500)
-        pos = br.page.evaluate(RAIL)
-        br.page.screenshot(path=str(shots / f"rail_{name}_390.png"))
-        scrim = br.page.locator(".rail-scrim:visible").first
+        pg.wait_for_timeout(500)
+        pos = pg.evaluate(RAIL)
+        pg.screenshot(path=str(shots / f"rail_{name}_390.png"))
+        scrim = pg.locator(".rail-scrim:visible").first
         closed = False
         if scrim.count():
             scrim.click(position={"x": 370, "y": 450})
-            br.page.wait_for_timeout(400)
-            closed = br.page.evaluate(RAIL) is None
+            pg.wait_for_timeout(400)
+            closed = pg.evaluate(RAIL) is None
         good = pos == "absolute" and closed
         report("PASS" if good else "FAIL", "phone rail", f"{name}: opens over the page={pos == 'absolute'}, closes on tap={closed}")
+        pg.close()
 
     # switching document set drops the old set's URL settings
     br.open(VIEWS["rimdocs-table"], 1440)
@@ -664,6 +761,8 @@ def main():
     ap.add_argument("--skip-frontend", action="store_true", help="only grab the token and run the API checks")
     ap.add_argument("--insecure", action="store_true", help="skip TLS verification for the API checks")
     ap.add_argument("--report", default="release_check_report.md")
+    ap.add_argument("--views-at-once", type=int, default=2, help="pages loaded side by side (x widths = open tabs)")
+    ap.add_argument("--api-workers", type=int, default=6, help="API checks running at once")
     ap.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--token", help=argparse.SUPPRESS)  # testing: skip the sign-in wait
     ap.add_argument("--api", help=argparse.SUPPRESS)
@@ -677,13 +776,21 @@ def main():
     env_info(repo, args)
 
     try:
+        background = None
         if not args.skip_local:
-            print("\n== local repo ==")
-            local(repo)
-            print("\n== startup diagnostics ==")
-            diagnostics(repo)
+            # tests, lint, build and the import check run while the browser works
+            def local_all():
+                local(repo)
+                diagnostics(repo)
+            print("\n== tests, lint, build, preflight, import check: running in the background ==")
+            background = threading.Thread(target=local_all, daemon=True)
+            background.start()
         if args.url:
             browser_part(args)
+        if background:
+            if background.is_alive():
+                print("\n== waiting for the background tests to finish ==")
+            background.join()
     except KeyboardInterrupt:
         report("FAIL", "run", "stopped with Ctrl+C before the end")
     except BaseException as e:
@@ -712,23 +819,27 @@ def browser_part(args):
             br.page.goto(br.url + PAGE)
         else:
             br.sign_in("an ADMIN user")
+        br2 = None
+        if args.non_admin:
+            # second sign-in now, so the rest runs without you
+            br2 = Browser(pw, args.url, home / ".smarthub_check_user", args.headless)
+            br2.sign_in("a NON-ADMIN user (a different account)")
+            print("\n>>> Both signed in. You can leave it now.")
         sections["Environment"] += f"\napi: {br.api_base}"
         api = Api(br.api_base, lambda: br.token, args.insecure)
 
+        # API checks need no browser: run them in threads while the tabs load pages
+        print("\n== API checks on real data: running alongside the pages ==")
+        api_thread = threading.Thread(target=api_checks, args=(api, args.api_workers), daemon=True)
+        api_thread.start()
         if not args.skip_frontend:
             print("\n== real frontend (screenshots in live_check_shots) ==")
-            frontend(br, shots, widths)
-        print("\n== every API endpoint loads ==")
-        smoke(api)
-        print("\n== filters and search: EPOD, Nipo, Q!, FDA ==")
-        facet_explorers(api)
-        print("\n== filters and search: IMMBOT, RimDocs, VR ==")
-        json_explorers(api)
+            frontend(br, shots, widths, args.views_at_once)
+        while api_thread.is_alive():
+            br.page.wait_for_timeout(1000)  # keeps the browser answering (token refresh) while API checks finish
         br.close()
 
-        if args.non_admin:
-            br2 = Browser(pw, args.url, home / ".smarthub_check_user", args.headless)
-            br2.sign_in("a NON-ADMIN user (a different account)")
+        if br2:
             print("\n== non-admin user ==")
             non_admin(Api(br2.api_base, lambda: br2.token, args.insecure))
             if not args.skip_frontend:

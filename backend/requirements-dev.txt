@@ -5,3 +5,4 @@ httpx~=0.28.1
 ruff~=0.17.6
 packaging~=26.3
 playwright~=1.65.2
+pytest-xdist~=3.8.0
