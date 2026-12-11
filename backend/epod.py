@@ -570,8 +570,9 @@ def epod_facets(
         )
 
     # Each list is its own scan of a table that can hold millions of chunks:
-    # run them side by side (the pool allows it) instead of one after another.
-    with ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:
+    # two at a time instead of one after another. Not more: the pool has 8
+    # connections for everyone, and a request waiting 30s for one gets a 503.
+    with ThreadPoolExecutor(max_workers=min(2, len(queries))) as pool:
         futures = {col: pool.submit(_run, sql, params) for col, (sql, params) in queries.items()}
         out: Dict[str, List[Dict[str, Any]]] = {col: f.result() for col, f in futures.items()}
 
