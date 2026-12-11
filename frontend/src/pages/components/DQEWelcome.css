@@ -176,7 +176,7 @@
 .dqw-launch { position:absolute; left:0; right:0; top:0; height:100%; z-index:60; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; padding:0 6cqw; text-align:center; pointer-events:none;
   background:radial-gradient(ellipse 55% 45% at center, #fff1ef 0%, #fff 50%, #fff 100%);
   visibility:hidden; clip-path:circle(0 at var(--lx, 66%) var(--ly, 42%)); transition:clip-path .8s cubic-bezier(.76,0,.24,1), visibility 0s .8s; }
-.dqw-launch.on { visibility:visible; clip-path:circle(150% at var(--lx, 66%) var(--ly, 42%)); pointer-events:auto; transition-delay:0s; }
+.dqw-launch.on { visibility:visible; clip-path:circle(var(--lr, 150%) at var(--lx, 66%) var(--ly, 42%)); pointer-events:auto; transition-delay:0s; }
 .dqw-launch .tag { font-family:var(--mono); font-size:13px; letter-spacing:.4em; color:var(--ink-2); opacity:0; transition:opacity .5s .3s; }
 .dqw-launch .nm { font-family:'JohnsonDisplay',Georgia,serif; font-weight:700; font-size:clamp(36px, 7cqw, 110px); line-height:1; letter-spacing:-.03em; color:var(--ink); opacity:0; transform:translateY(24px); transition:opacity .7s .25s var(--ease), transform .7s .25s var(--ease); }
 .dqw-launch .prog { width:min(260px, 60cqw); height:3px; background:var(--line); overflow:hidden; border-radius:2px; }
@@ -239,7 +239,9 @@
   .dqw-veil { background:linear-gradient(100deg, rgba(247,245,242,.95) 0%, rgba(247,245,242,.82) 55%, rgba(247,245,242,.4) 100%); }
   .dqw-main { padding:40px 0 36px; }
   .dqw-bar { padding:28px 24px 0; }
-  .dqw-bar-h { flex-wrap:wrap; align-items:center; }
+  /* the engine badge rides the kicker's line, top right, instead of taking a row of its own */
+  .dqw-bar-h { position:relative; }
+  .dqw-aside { position:absolute; top:-9px; right:0; }
   .dqw-keys { display:none; }
   .dqw-suites { grid-template-columns:1fr; grid-template-rows:none; }
   .dqw-suites > li { display:flex; grid-row:auto; }

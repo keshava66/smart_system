@@ -174,12 +174,20 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
     busyRef.current = true;
     light(i);
     const seq = ++launchSeq.current;
-    // the wipe covers the visible page area and opens out of the gate
+    // the wipe covers the visible page area and opens out of the gate, or out of the card
+    // when the page is scrolled and the gate is off screen
     const root = rootRef.current, main = root.parentElement;
     const r = root.getBoundingClientRect();
-    const top = main?.scrollTop ?? 0, height = main?.clientHeight || r.height;
-    const g = scene.launch();
-    setLaunch({ i, on: false, top, height, lx: g.x - r.left, ly: g.y - r.top - top });
+    const top = main?.scrollTop ?? 0, height = main?.clientHeight || r.height, width = r.width;
+    let { x, y } = scene.launch();
+    x -= r.left; y -= r.top + top;
+    if (x < 0 || x > width || y < 0 || y > height) {
+      const c = listRef.current?.querySelectorAll('.dqw-suite')[i]?.getBoundingClientRect();
+      if (c) { x = c.left + c.width / 2 - r.left; y = c.top + c.height / 2 - r.top - top; }
+    }
+    // big enough to reach the farthest corner, wherever it starts
+    const radius = Math.ceil(Math.hypot(Math.max(x, width - x), Math.max(y, height - y))) + 2;
+    setLaunch({ i, on: false, top, height, lx: x, ly: y, radius });
     const wait = (ms) => new Promise((res) => { launchTimers.current.push(setTimeout(res, ms)); });
     launchTimers.current.push(setTimeout(() => setLaunch((l) => l && { ...l, on: true }), WIPE_AT));
     Promise.all([wait(MIN_LAUNCH), Promise.race([ready, wait(MAX_WAIT)])]).then(() => {
@@ -408,7 +416,7 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
       <div
         className={`dqw-launch${launch?.on ? ' on' : ''}`}
         aria-hidden="true"
-        style={launch ? { top: launch.top, height: launch.height, '--lx': `${launch.lx}px`, '--ly': `${launch.ly}px` } : undefined}
+        style={launch ? { top: launch.top, height: launch.height, '--lx': `${launch.lx}px`, '--ly': `${launch.ly}px`, '--lr': `${launch.radius}px` } : undefined}
       >
         <div className="lnum">{launch ? pad2(launch.i + 1) : ''}</div>
         <div className="tag">{launch ? `${pad2(launch.i + 1)} / OPENING` : ''}</div>
