@@ -11,6 +11,8 @@ import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
 import closeIcon from "/icons/JJ_Icon_Close.svg";
 import SearchSection from '../../components/SearchSection';
 import Arrow from '../../components/Arrow';
+import { RailCollapseButton, RailScrim, RailStrip } from "./RailBits";
+import { useRailCollapse } from "../../hooks/useRailCollapse";
 
 
 
@@ -382,6 +384,7 @@ const DOC_COLUMNS = [
 // Nipo is one fixed schema.
 
 export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -634,16 +637,20 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 overflow-y-auto">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 overflow-y-auto">
             <div className="px-[18px] py-3.5 flex items-center justify-between border-b border-jj-gray-02">
               <span className="text-[12.5px] font-johnson-text font-bold text-jj-gray-08">Filters</span>
-              {activeFilterCount > 0 && (
+              <div className="flex items-center gap-1">
+{activeFilterCount > 0 && (
                 <button onClick={() => setFilters({})} className="text-[11px] font-johnson-text text-jj-blue-03 underline">
                   Clear all
                 </button>
               )}
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               <input
@@ -696,6 +703,8 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
               loading={facetsLoading}
             />
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">

@@ -11,6 +11,8 @@ import infoIcon from "/icons/JJ_Icon_Info_RGB.svg";
 import closeIcon from "/icons/JJ_Icon_Close.svg";
 import SearchSection from '../../components/SearchSection';
 import Arrow from '../../components/Arrow';
+import { RailCollapseButton, RailScrim, RailStrip } from "./RailBits";
+import { useRailCollapse } from "../../hooks/useRailCollapse";
 
 
 
@@ -783,6 +785,7 @@ function DonutCard({ title, sub, segments, loading, error, onRetry, headerLabel,
 }
 
 export default function EpodExplorer({ logInPage, activeTab, onBusyChange, dataset }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission("downloadUnstructuredData");
 
   /* ---------- Explore ---------- */
@@ -1092,9 +1095,10 @@ export default function EpodExplorer({ logInPage, activeTab, onBusyChange, datas
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col min-h-0">
+          {railCollapsed ? <RailStrip count={activeFilterCount + activeSearchCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col min-h-0">
             <div className="px-[18px] py-3.5 flex items-center justify-between border-b border-jj-gray-02 flex-shrink-0">
               <span className="flex items-center gap-2 text-[12.5px] font-johnson-text font-bold text-jj-gray-08">
                 Refine
@@ -1104,13 +1108,16 @@ export default function EpodExplorer({ logInPage, activeTab, onBusyChange, datas
                   </span>
                 )}
               </span>
-              <button
+              <div className="flex items-center gap-1">
+<button
                 onClick={clearAll}
                 disabled={activeFilterCount + activeSearchCount === 0}
                 className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40"
               >
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto">
               <SearchSection>
@@ -1137,6 +1144,8 @@ export default function EpodExplorer({ logInPage, activeTab, onBusyChange, datas
               ))}
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Table */}
           <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden p-5 gap-3">

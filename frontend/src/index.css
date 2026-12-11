@@ -414,3 +414,19 @@ html.reduce-motion .jj-tip { transition: none; }
   .ib-t3 { grid-area: t3; } .ib-t4 { grid-area: t4; }
   .ib-dims { grid-area: dims; } .ib-heat { grid-area: heat; } .ib-time { grid-area: time; } .ib-mix { grid-area: mix; }
 }
+
+/* Explorer filter rails: on phones an open rail slides over the content
+   instead of squeezing it (see RailBits.jsx) */
+.rail-scrim { display: none; }
+@media (max-width: 639px) {
+  .rail-host { position: relative; }
+  .rail-panel {
+    position: absolute; top: 0; bottom: 0; left: 0; z-index: 40;
+    width: min(300px, 86vw) !important;
+    box-shadow: 0 12px 32px rgba(33, 33, 33, 0.18);
+  }
+  .rail-scrim {
+    display: block; position: absolute; inset: 0; z-index: 39;
+    background: rgba(33, 33, 33, 0.32); border: 0; cursor: default;
+  }
+}

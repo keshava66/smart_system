@@ -14,6 +14,7 @@ import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
 import alertIcon from "/icons/JJ_Icon_Alert_RGB.svg";
 import Arrow from '../../components/Arrow';
 import { useRailCollapse } from '../../hooks/useRailCollapse';
+import { RailScrim } from "./RailBits";
 
 // Virtual Regulator -> External. FDA press releases from the RSS feed
 // (DEV_RAW.UNSTRUCTURED_EXPLORER.FDA_PRESS_RELEASE_RSS).
@@ -798,7 +799,7 @@ function PressReleases({ logInPage, activeTab, onBusyChange, onSynced, canViewSq
   const latest = rows.find(r => r.ts) || rows[0];
 
   return (
-    <div className="flex-1 min-h-0 flex">
+    <div className="rail-host flex-1 min-h-0 flex">
       {/* ── filter rail ── */}
       {railCollapsed ? (
         <div className="w-10 flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col items-center pt-3 gap-2">
@@ -810,7 +811,8 @@ function PressReleases({ logInPage, activeTab, onBusyChange, onSynced, canViewSq
           </button>
         </div>
       ) : (
-        <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+        <>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
           <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
             <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
               <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -861,6 +863,8 @@ function PressReleases({ logInPage, activeTab, onBusyChange, onSynced, canViewSq
             Counts are press releases. Types, areas and signals are read from the title &amp; summary text.
           </div>
         </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>
       )}
 
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden" aria-busy={loading}>

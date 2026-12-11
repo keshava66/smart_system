@@ -12,6 +12,7 @@ import alertIcon from "/icons/JJ_Icon_Alert_RGB.svg";
 import filterIcon from "/icons/JJ_Icon_Filter.svg";
 import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
 import Arrow from '../../components/Arrow';
+import { RailScrim } from "./RailBits";
 
 // Virtual Regulator -> External, any table that isn't the press release feed.
 // We don't know the columns up front so everything here is worked out from
@@ -283,7 +284,8 @@ function TableRail({ tables, allSources, picked, onPicked, activeId, onOpenTable
   }
 
   return (
-    <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+    <>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
       <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
           <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -323,6 +325,8 @@ function TableRail({ tables, allSources, picked, onPicked, activeId, onOpenTable
         Filters come from EXTERNAL_FDA_MAPPING. Counts are tables.
       </div>
     </div>
+<RailScrim onClose={() => setCollapsed(true)} />
+</>
   );
 }
 
@@ -471,7 +475,7 @@ export default function VrExternalTable({ source, sources = [], facets = {}, onF
 
   if (!data && !noMatch && (loading || error)) {
     return (
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="rail-host flex-1 min-h-0 flex overflow-hidden">
         {rail}
         {loading ? (
           <div className="flex-1 flex flex-col items-center justify-center p-10 gap-2">
@@ -507,7 +511,7 @@ export default function VrExternalTable({ source, sources = [], facets = {}, onF
   const meta = source.meta;
 
   return (
-    <div className="flex-1 min-h-0 flex overflow-hidden">
+    <div className="rail-host flex-1 min-h-0 flex overflow-hidden">
     {rail}
     {noMatch ? (
       <div className="flex-1 min-w-0 p-5">

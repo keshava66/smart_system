@@ -56,6 +56,7 @@ import SearchSection from '../components/SearchSection';
 import Arrow from '../components/Arrow';
 import { BreadcrumbSlot, useBreadcrumbExtra } from '../components/Breadcrumbs';
 import { useRailCollapse } from '../hooks/useRailCollapse';
+import { RailScrim } from "./components/RailBits";
 
 
 
@@ -662,7 +663,8 @@ export function FacetGroup({ label, column, selected, onChange, dotColors, count
 
 function FilterRail({ scopeQuery = '', filters, setFilters, searchFileName, setSearchFileName, searchObjectName, setSearchObjectName, searchJjTitle, setSearchJjTitle, searchArtifactName, setSearchArtifactName, searchJjNumber, setSearchJjNumber, activeFilterCount, onClearAll, onCollapse, statusColors, ingestionStatusCounts, ingestionStatusColors, logInPage }) {
   return (
-    <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+    <>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
       <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
           <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -729,6 +731,8 @@ function FilterRail({ scopeQuery = '', filters, setFilters, searchFileName, setS
         Lists only offer values that fit your other filters. Charts &amp; table follow every filter.
       </div>
     </div>
+<RailScrim onClose={() => onCollapse()} />
+</>
   );
 }
 
@@ -1669,7 +1673,7 @@ function HaqExplorer({ logInPage }) {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex">
+    <div className="rail-host flex-1 min-h-0 flex">
       {/* Filter rail, folded to a strip on narrow screens */}
       {haqRailCollapsed ? (
         <div className="w-10 flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col items-center pt-3 gap-2">
@@ -1681,7 +1685,8 @@ function HaqExplorer({ logInPage }) {
           </button>
         </div>
       ) : (
-      <div className="w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 overflow-y-auto">
+      <>
+<div className="rail-panel w-[260px] flex-shrink-0 bg-white border-r border-jj-gray-02 overflow-y-auto">
         <div className="px-[18px] py-3.5 flex items-center justify-between gap-2 border-b border-jj-gray-02">
           <span className="text-[12.5px] font-johnson-text font-bold text-jj-gray-08">Filters</span>
           <span className="flex items-center gap-2">
@@ -1727,6 +1732,8 @@ function HaqExplorer({ logInPage }) {
           />
         ))}
       </div>
+<RailScrim onClose={() => setHaqRailCollapsed(true)} />
+</>
       )}
 
       {/* Main content */}
@@ -3849,7 +3856,7 @@ export default function Unstructured() {
       ) : activeDocType === 'fda' ? (
         <FDAExplorer logInPage={logInPage} activeTab={activeFdaTab} onBusyChange={setFdaBusy} dashboard={activeFdaDashboard} />
       ) : (
-      <div className="flex-1 min-h-0 flex">
+      <div className="rail-host flex-1 min-h-0 flex">
 
         {/* ============ EXPLORE ============ */}
         {(activeTab === 'overview' || activeTab === 'table' || activeTab === 'breakdown') && (railCollapsed ? (

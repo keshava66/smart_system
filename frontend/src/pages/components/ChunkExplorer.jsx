@@ -18,6 +18,7 @@ import alertIcon from "/icons/JJ_Icon_Alert_RGB.svg";
 import infoIcon from "/icons/JJ_Icon_Info_RGB.svg";
 import SearchSection from '../../components/SearchSection';
 import Arrow from '../../components/Arrow';
+import { RailScrim } from "./RailBits";
 
 
 
@@ -1571,7 +1572,7 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
   const btn = "flex items-center gap-[7px] px-[13px] py-1.5 rounded-full border border-jj-gray-03 whitespace-nowrap flex-shrink-0 text-[11.5px] font-johnson-text text-jj-gray-08 disabled:opacity-40 hover:bg-jj-gray-01";
 
   return (
-    <div className="jj-ui flex-1 min-h-0 flex">
+    <div className="rail-host jj-ui flex-1 min-h-0 flex">
       {/* ── filter rail ── */}
       {railCollapsed ? (
         <div className="w-10 flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col items-center pt-3 gap-2">
@@ -1583,7 +1584,8 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
           </button>
         </div>
       ) : (
-        <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+        <>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
           <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
             <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
               <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -1632,6 +1634,8 @@ export default function ChunkExplorer({ config, logInPage, activeTab, onTabChang
               : <>Counts are documents. Charts &amp; table follow your filters.</>}
           </div>
         </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>
       )}
 
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">

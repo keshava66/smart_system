@@ -14,6 +14,7 @@ import filterIcon from "/icons/JJ_Icon_Filter.svg";
 import dataVizIcon from "/icons/JJ_Icon_Data_Visualization.svg";
 import Arrow from '../../components/Arrow';
 import { useRailCollapse } from '../../hooks/useRailCollapse';
+import { RailScrim } from "./RailBits";
 
 // Virtual Regulator -> External -> Cortellis. Talks only to /api/cortellis (cortellis.py).
 // Kept on its own so Cortellis changes don't touch the other explorers, but it
@@ -1047,7 +1048,8 @@ function Rail({ meta, overview, error, filters, onToggle, query, setQuery, years
     );
   }
   return (
-    <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+    <>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
       <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
           <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -1096,6 +1098,8 @@ function Rail({ meta, overview, error, filters, onToggle, query, setQuery, years
         Counts are records and follow the other filters. Values inside lists (like "Oncology,CNS") count once each.
       </div>
     </div>
+<RailScrim onClose={() => setCollapsed(true)} />
+</>
   );
 }
 
@@ -3178,7 +3182,7 @@ function TableView({ source, sources, onPick, activeTab, logInPage, onBusyChange
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {header}
-      <div className="flex-1 min-h-0 flex">
+      <div className="rail-host flex-1 min-h-0 flex">
         <Rail meta={meta} overview={overview} error={ovError} filters={knownFilters} onToggle={onToggle} query={query} setQuery={setQuery}
           years={years} setYears={setYears} count={chips.length} clearAll={clearAll} labelOf={labelOf}
           collapsed={railCollapsed} setCollapsed={setRailCollapsed} />

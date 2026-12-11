@@ -13,6 +13,8 @@ import chevronRightIcon from "/icons/JJ_Icon_Chevron_Right.svg";
 import infoIcon from "/icons/JJ_Icon_Info_RGB.svg";
 import SearchSection from '../../components/SearchSection';
 import Arrow from '../../components/Arrow';
+import { RailCollapseButton, RailScrim, RailStrip } from "./RailBits";
+import { useRailCollapse } from "../../hooks/useRailCollapse";
 
 
 
@@ -498,6 +500,7 @@ export default function FDAExplorer({ logInPage, activeTab, onBusyChange, dashbo
 }
 
 function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -835,9 +838,10 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -848,9 +852,12 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -898,6 +905,8 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
@@ -1063,6 +1072,7 @@ function LettersStatusPill({ value }) {
 }
 
 function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -1405,9 +1415,10 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -1418,9 +1429,12 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => { setFilters({}); setSelectedYears([]); }} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => { setFilters({}); setSelectedYears([]); }} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -1475,6 +1489,8 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
@@ -1624,6 +1640,7 @@ const PINK_TABLE_COLUMNS = [
 const PINK_ALL_COLUMNS = ["Sponsor & Product", "Indication", "Issues", "Date Announced", "Activity"];
 
 function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -1957,9 +1974,10 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -1970,9 +1988,12 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -2012,6 +2033,8 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
@@ -2198,6 +2221,7 @@ function EctdStatusPill({ value }) {
 }
 
 function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -2552,9 +2576,10 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -2565,9 +2590,12 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -2715,6 +2743,8 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
@@ -2902,6 +2932,7 @@ function FdaLettersV2StatusPill({ value }) {
 }
 
 function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -3288,9 +3319,10 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -3301,9 +3333,12 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => { setFilters({}); setSelectedYears([]); }} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => { setFilters({}); setSelectedYears([]); }} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -3382,6 +3417,8 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
@@ -3575,6 +3612,7 @@ function MilvexianStatusPill({ value }) {
 }
 
 function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -3946,9 +3984,10 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -3959,9 +3998,12 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -4116,6 +4158,8 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
@@ -4299,6 +4343,7 @@ function FacilityPlaceboPill({ value }) {
 }
 
 function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
+  const [railCollapsed, setRailCollapsed] = useRailCollapse();
   const canDownload = useRBAC().hasPermission('downloadUnstructuredData');
   /* ---------- Dashboard ---------- */
   const [summary, setSummary] = useState(null);
@@ -4674,9 +4719,10 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
 
       {/* ============ DATA TABLE ============ */}
       {activeTab === "table" && (
-        <div className="flex-1 min-h-0 flex">
+        <div className="rail-host flex-1 min-h-0 flex">
           {/* Filter rail */}
-          <div className="w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
+          {railCollapsed ? <RailStrip count={activeFilterCount} onOpen={() => setRailCollapsed(false)} /> : (<>
+<div className="rail-panel w-[252px] flex-shrink-0 bg-white border-r border-jj-gray-02 flex flex-col overflow-hidden">
             <div className="px-[18px] pt-4 pb-3 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-[13px] font-johnson-text font-bold text-jj-gray-08">
                 <Icon src={filterIcon} tint="ink" className="w-[13px] h-[13px]" />
@@ -4687,9 +4733,12 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
                   </span>
                 )}
               </div>
-              <button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
+              <div className="flex items-center gap-1">
+<button onClick={() => setFilters({})} disabled={activeFilterCount === 0} className="text-[11px] font-johnson-text text-jj-blue-03 disabled:opacity-40">
                 Clear all
               </button>
+<RailCollapseButton onClick={() => setRailCollapsed(true)} />
+</div>
             </div>
             <SearchSection>
               {[
@@ -4763,6 +4812,8 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
               />
             </div>
           </div>
+<RailScrim onClose={() => setRailCollapsed(true)} />
+</>)}
 
           {/* Main content */}
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-5 gap-0">
