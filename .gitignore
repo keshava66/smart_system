@@ -13,7 +13,3 @@ __pycache__/
 /start_frontend.sh
 /start_backend.sh
 
-# release_check.py output
-release_check_report.md
-release_check_logs/
-live_check_shots/

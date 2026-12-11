@@ -24,7 +24,7 @@ sys.path.insert(0, str(BACKEND))
 # The reviewed version of every file this change touched. A mismatch means the
 # copy here is older (or newer) than the one that was tested.
 EXPECTED = {
-    ".gitignore": "c1303a79883694d801e27a3e385f51ed11c4999ae0dfacaebbdf4973f1af3d28",
+    ".gitignore": "e602681b5e32859b5909a2e816b10cb15f436247e90a2219ffa5cee0f399067e",
     "Readme.md": "ce47eed64f753b09f9a4e32ac43661010330817e365b94da0785b9d8b6283eb9",
     "backend/.env.example": "985d569edef249e8ba6313b95d1b7ee61e3ac4af41015be5f1914bc4abb623a0",
     "backend/app.py": "5345c2b212ccfc06bf3a2b298139f92ae55c1089ea7ad13add308bd59d81a278",
@@ -155,7 +155,6 @@ EXPECTED = {
     "frontend/tests/studioTips.test.jsx": "74e09807da8b870efc8cbe3561fc8f8b3c0fd1d09e8d3c2ed122c0bf53ecde4c",
     "frontend/tests/studioValueViewer.test.jsx": "d6c2851fee5b93bad454a64beb2f36dc29ca43c6d30e94da2037e89913d88559",
     "frontend/tests/systemLogs.test.jsx": "8ed5e7e164f504a95c4e779c4356645342887518aa5df74f3c90e88884d0be9f",
-    "release_check.py": "eec523884203bfcbffca7f2f7d2693ae102e154d2f598640932530a39a6c9eb0",
 }
 
 TABLES = [
