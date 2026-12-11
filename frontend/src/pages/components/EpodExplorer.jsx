@@ -910,13 +910,15 @@ export default function EpodExplorer({ logInPage, activeTab, onBusyChange, datas
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    SEARCH_FIELDS.forEach(f => { if (debouncedSearch[f.key]) params.set(f.param, debouncedSearch[f.key]); });
     if (dataset) params.set("dataset", dataset);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/epod/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam, dataset]);
+  }, [filtersParam, dataset, debouncedSearch]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();

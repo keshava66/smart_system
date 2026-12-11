@@ -486,12 +486,17 @@ export default function NipoExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedFilename) params.set("search_filename", debouncedFilename);
+    if (debouncedTitle) params.set("search_title", debouncedTitle);
+    if (debouncedProtocolNumber) params.set("search_protocol_number", debouncedProtocolNumber);
+    if (debouncedDocumentId) params.set("search_document_id", debouncedDocumentId);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/nipo/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedFilename, debouncedTitle, debouncedProtocolNumber, debouncedDocumentId]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();

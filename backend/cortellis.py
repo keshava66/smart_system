@@ -407,8 +407,8 @@ def _where(spec, filters: Dict[str, List[str]], q: str, years, params: Dict[str,
         ors = []
         for i, v in enumerate(variants[:5]):
             name = "q" if i == 0 else f"q{i}"
-            params[name] = f"%{v}%"
-            ors += [f"{_q(c)}::STRING ILIKE %({name})s" for c in spec["search"]]
+            params[name] = f"%{_like_escape(v)}%"
+            ors += [f"{_q(c)}::STRING ILIKE %({name})s ESCAPE '\\\\'" for c in spec["search"]]
         parts.append("(" + " OR ".join(ors) + ")")
     ysql = _year_sql(spec)
     if years and ysql:

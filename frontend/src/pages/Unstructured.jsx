@@ -226,6 +226,17 @@ const DOC_TYPE_LABELS = {
 
 // Same glyph each document set gets on the welcome screen, so the tab strip
 // reads as the compact version of that grid.
+// URL settings each document set owns. Switching sets drops every other set's.
+const URL_PARAMS_BY_DOCTYPE = {
+  vr: ['vrscope', 'vrtab', 'vrha', 'vrsource', 'ct', 'cttab', 'ctf', 'ctq', 'cty', 'ctp', 'cts', 'ctn'],
+  immbot: ['immbottab'],
+  rimdocs: ['tab'],
+  epod: ['epodtab', 'epoddataset'],
+  fda: ['fdatab', 'fdadashboard'],
+  nipo: ['nipotab'],
+  haq: [],
+};
+
 const DOC_TYPE_ICONS = {
   vr: leaderIcon,
   immbot: safetyIcon,
@@ -1558,12 +1569,18 @@ function HaqExplorer({ logInPage }) {
   useEffect(() => {
     const controller = new AbortController();
     setFacetsLoading(true);
-    const qs = filtersParam ? `?filters=${encodeURIComponent(filtersParam)}` : '';
+    // the search boxes narrow the filter lists too, as they do the table
+    const params = new URLSearchParams();
+    if (filtersParam) params.set('filters', filtersParam);
+    if (debouncedQuestion) params.set('question', debouncedQuestion);
+    if (debouncedAnswer) params.set('answer', debouncedAnswer);
+    if (debouncedQuestionNumber) params.set('question_number', debouncedQuestionNumber);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     fetchJson(`${API_BASE_URL}/api/haq/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedQuestion, debouncedAnswer, debouncedQuestionNumber]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2197,6 +2214,10 @@ export default function Unstructured() {
     }
     setSearchParamsNav(prev => {
       const next = new URLSearchParams(prev);
+      // only the new explorer's own settings stay in the URL, so a shared link
+      // never carries another explorer's tab (e.g. epodtab=table on IMMBOT)
+      const keep = new Set(URL_PARAMS_BY_DOCTYPE[id] || []);
+      Object.values(URL_PARAMS_BY_DOCTYPE).flat().forEach(k => { if (!keep.has(k)) next.delete(k); });
       next.set('doctype', id);
       // coming back to Virtual Regulator External -> FDA press releases Explore
       if (id === 'vr' && next.get('vrscope') === 'external') {

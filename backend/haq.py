@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from auth import require_permission
 from fastapi.responses import StreamingResponse
+from like_search import contains
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ def _build_where(filters: Dict[str, List[str]], search: Dict[str, str]) -> tuple
         if col not in SEARCHABLE_COLUMNS or not term:
             continue
         clauses.append(f'"{col}" ILIKE %s')
-        params.append(f"%{term}%")
+        params.append(contains(term))
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where_sql, params
@@ -223,13 +224,20 @@ def haq_summary():
 
 
 @haq_router.get("/facets")
-def haq_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
-    """Distinct-value counts for each filterable column, for the facet rail."""
+def haq_facets(
+    filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"),
+    question: Optional[str] = Query(None),
+    answer: Optional[str] = Query(None),
+    question_number: Optional[str] = Query(None),
+):
+    """Distinct-value counts for each filterable column, for the facet rail:
+    rows matching the other filters and the search boxes, as /data counts."""
     parsed = _parse_filters(filters)
+    search = {"question": question or "", "answer": answer or "", "question_number": question_number or ""}
     out: Dict[str, List[Dict[str, Any]]] = {}
     for col in FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {})
+        where_sql, params = _build_where(other_filters, search)
         rows = _run(
             f'SELECT {_facet_expr(col)} AS value, COUNT(*) AS count FROM {TABLE} {where_sql} '
             f'GROUP BY 1 ORDER BY count DESC',

@@ -629,12 +629,17 @@ function CrlMatchesExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedSponsor) params.set("search_fda_sponsor", debouncedSponsor);
+    if (debouncedProduct) params.set("search_fda_product", debouncedProduct);
+    if (debouncedPinkSponsorProduct) params.set("search_pink_sponsor_product", debouncedPinkSponsorProduct);
+    if (debouncedIndication) params.set("search_pink_indication", debouncedIndication);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedSponsor, debouncedProduct, debouncedPinkSponsorProduct, debouncedIndication]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -1182,13 +1187,17 @@ function CrlLettersExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedSponsor) params.set("search_sponsor", debouncedSponsor);
+    if (debouncedProduct) params.set("search_product_name", debouncedProduct);
+    if (debouncedSubmission) params.set("search_submission_id", debouncedSubmission);
     if (yearsParam) params.set("years", yearsParam);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/letters/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam, yearsParam]);
+  }, [filtersParam, yearsParam, debouncedSponsor, debouncedProduct, debouncedSubmission]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -1739,12 +1748,17 @@ function PinkLettersExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedSponsorProduct) params.set("search_sponsor_product", debouncedSponsorProduct);
+    if (debouncedIndication) params.set("search_indication", debouncedIndication);
+    if (debouncedIssues) params.set("search_issues", debouncedIssues);
+    if (debouncedActivity) params.set("search_activity", debouncedActivity);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/pink-letters/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedSponsorProduct, debouncedIndication, debouncedIssues, debouncedActivity]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -2321,12 +2335,21 @@ function EctdDocsExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedTitle) params.set("search_jj_title", debouncedTitle);
+    if (debouncedNumber) params.set("search_jj_number", debouncedNumber);
+    if (debouncedVersionLabel) params.set("search_r_version_label", debouncedVersionLabel);
+    if (debouncedObjectId) params.set("search_r_object_id", debouncedObjectId);
+    if (debouncedObjectName) params.set("search_object_name", debouncedObjectName);
+    if (debouncedLink) params.set("search_link", debouncedLink);
+    if (debouncedPath) params.set("search_path", debouncedPath);
+    if (debouncedNasPath) params.set("search_nas_path", debouncedNasPath);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/ectd/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedTitle, debouncedNumber, debouncedVersionLabel, debouncedObjectId, debouncedObjectName, debouncedLink, debouncedPath, debouncedNasPath]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -3026,13 +3049,25 @@ function FdaLettersV2Explorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedId) params.set("search_id", debouncedId);
+    if (debouncedSponsor) params.set("search_sponsor", debouncedSponsor);
+    if (debouncedProduct) params.set("search_product_name", debouncedProduct);
+    if (debouncedSubmission) params.set("search_submission_id", debouncedSubmission);
+    if (debouncedAppNumber) params.set("search_application_number", debouncedAppNumber);
+    if (debouncedFileName) params.set("search_file_name", debouncedFileName);
+    if (debouncedLocalPath) params.set("search_local_path", debouncedLocalPath);
+    if (debouncedLetterDate) params.set("search_letter_date", debouncedLetterDate);
+    if (debouncedNotes) params.set("search_notes", debouncedNotes);
+    if (debouncedEvidenceQuote) params.set("search_evidence_quote", debouncedEvidenceQuote);
+    if (debouncedLetterText) params.set("search_letter_text", debouncedLetterText);
     if (yearsParam) params.set("years", yearsParam);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/fda-letters/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam, yearsParam]);
+  }, [filtersParam, yearsParam, debouncedId, debouncedSponsor, debouncedProduct, debouncedSubmission, debouncedAppNumber, debouncedFileName, debouncedLocalPath, debouncedLetterDate, debouncedNotes, debouncedEvidenceQuote, debouncedLetterText]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -3682,12 +3717,20 @@ function MilvexianMetadataExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedTitle) params.set("search_jj_title", debouncedTitle);
+    if (debouncedNumber) params.set("search_jj_number", debouncedNumber);
+    if (debouncedVersionLabel) params.set("search_r_version_label", debouncedVersionLabel);
+    if (debouncedObjectId) params.set("search_r_object_id", debouncedObjectId);
+    if (debouncedObjectName) params.set("search_object_name", debouncedObjectName);
+    if (debouncedPath) params.set("search_path", debouncedPath);
+    if (debouncedNasPath) params.set("search_nas_path", debouncedNasPath);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/milvexian/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedTitle, debouncedNumber, debouncedVersionLabel, debouncedObjectId, debouncedObjectName, debouncedPath, debouncedNasPath]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -4393,12 +4436,19 @@ function FacilityIndexExplorer({ logInPage, activeTab, onBusyChange }) {
     setFacetsLoading(true);
     const params = new URLSearchParams();
     if (filtersParam) params.set("filters", filtersParam);
+    // the search boxes narrow the filter lists too, as they do the table
+    if (debouncedFacilityName) params.set("search_facility_name", debouncedFacilityName);
+    if (debouncedAddress) params.set("search_address_full", debouncedAddress);
+    if (debouncedFileName) params.set("search_file_name", debouncedFileName);
+    if (debouncedDocSha) params.set("search_doc_sha256", debouncedDocSha);
+    if (debouncedNasPath) params.set("search_nas_path", debouncedNasPath);
+    if (debouncedRawContent) params.set("search_raw_content", debouncedRawContent);
     const qs = params.toString() ? `?${params.toString()}` : "";
     fetchJson(`${API_BASE_URL}/api/fda/facility-index/facets${qs}`, { signal: controller.signal })
       .then(data => { setFacets(data); setFacetsLoading(false); })
       .catch(() => setFacetsLoading(false));
     return () => controller.abort();
-  }, [filtersParam]);
+  }, [filtersParam, debouncedFacilityName, debouncedAddress, debouncedFileName, debouncedDocSha, debouncedNasPath, debouncedRawContent]);
 
   const buildDataQuery = useCallback(() => {
     const params = new URLSearchParams();

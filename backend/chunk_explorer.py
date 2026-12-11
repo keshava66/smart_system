@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from auth import require_permission
+from like_search import SNOWFLAKE_ESCAPE, contains
 
 # Same Snowflake connection, cache and helpers the RimDocs explorer uses.
 from unstructured import (
@@ -147,8 +148,8 @@ def build_chunk_router(spec: Dict[str, Any]) -> Tuple[APIRouter, Callable[[Optio
             if col == "CONTENT_TYPE":
                 ors = []
                 for i, v in enumerate(values):
-                    params[f"f_ct_{i}"] = f'%"{v}"%'
-                    ors.append(f'"CONTENT_TYPES" ILIKE %(f_ct_{i})s')
+                    params[f"f_ct_{i}"] = contains(f'"{v}"')
+                    ors.append(f'"CONTENT_TYPES" ILIKE %(f_ct_{i})s{SNOWFLAKE_ESCAPE}')
                 clauses.append(f"({' OR '.join(ors)})")
                 continue
             holders = []
@@ -163,8 +164,8 @@ def build_chunk_router(spec: Dict[str, Any]) -> Tuple[APIRouter, Callable[[Optio
             text = str(text or "").strip()
             if col not in search_columns or not text:
                 continue
-            params[f"s_{col}"] = f"%{text}%"
-            clauses.append(f'"{col}" ILIKE %(s_{col})s')
+            params[f"s_{col}"] = contains(text)
+            clauses.append(f'"{col}" ILIKE %(s_{col})s{SNOWFLAKE_ESCAPE}')
 
         return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
 

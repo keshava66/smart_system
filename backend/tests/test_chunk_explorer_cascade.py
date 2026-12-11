@@ -27,12 +27,16 @@ def db(monkeypatch):
     con.execute('CREATE TABLE subx ("DOC_ID" VARCHAR, "STUDY_ID" VARCHAR, "STATUS" VARCHAR, "MODIFIED_BY" VARCHAR, '
                 '"CHUNK_LEVEL" VARCHAR, "TITLE" VARCHAR)')
     con.executemany("INSERT INTO subx VALUES (?, ?, ?, ?, ?, ?)", [r + (f"Title {r[0]}",) for r in ROWS])
+    con.execute("INSERT INTO subx VALUES ('d9', 'S9', 'SUCCESS', 'dan', 'L1', 'Dose 10% up'), "
+                "('d10', 'S10', 'SUCCESS', 'dan', 'L1', 'Dose 100 up'), ('d11', 'S11', 'SUCCESS', 'dan', 'L1', 'A_B'), "
+                "('d12', 'S12', 'SUCCESS', 'dan', 'L1', 'AxB')")
     seen = []
 
     def run(sql, params):
         seen.append(sql)
-        # pyformat %(name)s -> DuckDB $name
-        rows = con.execute(re.sub(r"%\((\w+)\)s", r"$\1", sql), params or {}).fetchall()
+        # pyformat %(name)s -> DuckDB $name; Snowflake's '\\' literal is DuckDB's '\'
+        sql = re.sub(r"%\((\w+)\)s", r"$\1", sql).replace("ESCAPE '\\\\'", "ESCAPE '\\'")
+        rows = con.execute(sql, params or {}).fetchall()
         return types.SimpleNamespace(rows=rows)
 
     cache = {}
@@ -55,8 +59,13 @@ def _opts(column, filters=None, search=None, bypass=True):
 
 
 def test_whole_table_without_filters(db):
-    assert _opts("STUDY_ID") == {"S1": 2, "S2": 2}
-    assert _opts("MODIFIED_BY") == {"ann": 1, "bob": 2, "cat": 1}
+    assert _opts("STUDY_ID", {"MODIFIED_BY": ["ann", "bob", "cat"]}) == {"S1": 2, "S2": 2}
+    assert _opts("MODIFIED_BY") == {"ann": 1, "bob": 2, "cat": 1, "dan": 4}
+
+
+def test_percent_and_underscore_are_plain_text(db):
+    assert _opts("STUDY_ID", search={"TITLE": "10%"}) == {"S9": 1}
+    assert _opts("STUDY_ID", search={"TITLE": "A_B"}) == {"S11": 1}
 
 
 def test_lists_follow_other_filters_and_search(db):
@@ -66,7 +75,7 @@ def test_lists_follow_other_filters_and_search(db):
 
 
 def test_list_ignores_its_own_filter(db):
-    assert _opts("STUDY_ID", {"STUDY_ID": ["S1"]}) == {"S1": 2, "S2": 2}
+    assert _opts("STUDY_ID", {"STUDY_ID": ["S1"], "MODIFIED_BY": ["ann", "bob", "cat"]}) == {"S1": 2, "S2": 2}
     assert _opts("STUDY_ID", {"STUDY_ID": ["S1"], "STATUS": ["FAILED"]}) == {"S1": 1}
 
 

@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from auth import require_permission
 from fastapi.responses import StreamingResponse
+from like_search import contains
 
 logger = logging.getLogger(__name__)
 
@@ -371,7 +372,7 @@ def _build_where(filters: Dict[str, List[str]], search: Dict[str, str], filter_s
         if col not in search_sql or not term:
             continue
         clauses.append(f'{search_sql[col]} ILIKE %s')
-        params.append(f"%{term}%")
+        params.append(contains(term))
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where_sql, params
@@ -519,18 +520,33 @@ def epod_ingestion_volume_chart(dataset: Optional[str] = DatasetParam):
 
 
 @epod_router.get("/facets")
-def epod_facets(dataset: Optional[str] = DatasetParam, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def epod_facets(
+    dataset: Optional[str] = DatasetParam,
+    filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"),
+    search_file_name: str = Query(""),
+    search_section_title: str = Query(""),
+    search_chunk_text: str = Query(""),
+    search_doc_id: str = Query(""),
+    search_file_path: str = Query(""),
+    search_chunk_id: str = Query(""),
+    search_ingestion_error_message: str = Query(""),
+):
     """Distinct-value counts for the filter rail (chunk_level, content_types,
-    and ingestion_status when this dataset has a log table)."""
+    and ingestion_status when this dataset has a log table). Counted over the
+    rows matching the other filters and the search boxes, as /data is."""
     ds = _resolve_dataset(dataset)
     join_sql = _join_sql(ds)
     filter_sql_map = _filter_sql_map(ds)
     parsed = _parse_filters(filters)
+    search = _search_params(
+        search_file_name, search_section_title, search_chunk_text, search_doc_id,
+        search_file_path, search_chunk_id, search_ingestion_error_message,
+    )
     out: Dict[str, List[Dict[str, Any]]] = {}
 
     for col, col_sql in filter_sql_map.items():
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, filter_sql_map)
+        where_sql, params = _build_where(other_filters, search, filter_sql_map, ds["has_log"])
         rows = _run(
             f"SELECT {_facet_expr(col_sql)} AS value, COUNT(*) AS count {join_sql} {where_sql} "
             f"GROUP BY 1 ORDER BY count DESC",
@@ -540,7 +556,7 @@ def epod_facets(dataset: Optional[str] = DatasetParam, filters: Optional[str] = 
 
     for col, col_sql in ARRAY_FILTER_SQL.items():
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, filter_sql_map)
+        where_sql, params = _build_where(other_filters, search, filter_sql_map, ds["has_log"])
         rows = _run(
             f"SELECT COALESCE(value, '(none)') AS value, COUNT(*) AS count {join_sql} "
             f"CROSS JOIN LATERAL unnest({col_sql}) AS value {where_sql} "

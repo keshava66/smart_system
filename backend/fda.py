@@ -8,9 +8,10 @@ from datetime import date, datetime, time as time_, timedelta
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from auth import require_permission
 from fastapi.responses import StreamingResponse
+from like_search import contains
 
 logger = logging.getLogger(__name__)
 
@@ -377,7 +378,7 @@ def _build_where(filters: Dict[str, List[str]], search: Dict[str, str], searchab
         if col not in searchable_cols or not term:
             continue
         clauses.append(f'"{col}" ILIKE %s')
-        params.append(f"%{term}%")
+        params.append(contains(term))
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where_sql, params
@@ -451,14 +452,41 @@ def fda_top_sponsors_chart(limit: int = Query(10, ge=1, le=50)):
     return {"rows": _run(sql, params), "sql": _render_sql_for_display(sql, params)}
 
 
+# Search boxes per dashboard, (column, query parameter), exactly as each /data
+# endpoint maps them, so the filter lists narrow by the same searches.
+FACET_SEARCHES = {
+    "": [('fda_sponsor', 'search_fda_sponsor'), ('fda_product', 'search_fda_product'), ('pink_sponsor_product', 'search_pink_sponsor_product'), ('pink_indication', 'search_pink_indication'), ('fda_file_name', 'search_fda_file_name')],
+    "/letters": [('sponsor', 'search_sponsor'), ('product_name', 'search_product_name'), ('file_name', 'search_file_name'), ('submission_id', 'search_submission_id')],
+    "/pink-letters": [('Sponsor & Product', 'search_sponsor_product'), ('Indication', 'search_indication'), ('Issues', 'search_issues'), ('Activity', 'search_activity')],
+    "/ectd": [('jj_title', 'search_jj_title'), ('jj_number', 'search_jj_number'), ('r_version_label', 'search_r_version_label'), ('r_object_id', 'search_r_object_id'), ('object_name', 'search_object_name'), ('Link', 'search_link'), ('Path', 'search_path'), ('nas_path', 'search_nas_path')],
+    "/fda-letters": [('sponsor', 'search_sponsor'), ('product_name', 'search_product_name'), ('submission_id', 'search_submission_id'), ('application_number', 'search_application_number'), ('file_name', 'search_file_name'), ('local_path', 'search_local_path'), ('letter_date', 'search_letter_date'), ('notes', 'search_notes'), ('evidence_quote', 'search_evidence_quote'), ('letter_text', 'search_letter_text')],
+    "/milvexian": [('jj_title', 'search_jj_title'), ('jj_number', 'search_jj_number'), ('r_version_label', 'search_r_version_label'), ('r_object_id', 'search_r_object_id'), ('object_name', 'search_object_name'), ('Path', 'search_path'), ('nas_path', 'search_nas_path')],
+    "/facility-index": [('facility_name', 'search_facility_name'), ('address_full', 'search_address_full'), ('file_name', 'search_file_name'), ('doc_sha256', 'search_doc_sha256'), ('nas_path', 'search_nas_path'), ('raw_content', 'search_raw_content')],
+}
+
+
+def _with_id_search(where_sql: str, params: list, search_id: str):
+    """The FDA letters ID box: the id column is a bigint, so it's matched as text."""
+    if not search_id:
+        return where_sql, params
+    id_clause = 'CAST("id" AS TEXT) ILIKE %s'
+    return (f"{where_sql} AND {id_clause}" if where_sql else f"WHERE {id_clause}"), params + [contains(search_id)]
+
+
+def _facet_search(request: Request, dashboard: str) -> Dict[str, str]:
+    q = request.query_params
+    return {col: (q.get(param) or "").strip() for col, param in FACET_SEARCHES[dashboard]}
+
+
 @fda_router.get("/facets")
-def fda_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def fda_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
     """Distinct-value counts for the filter rail (llm_decision, method, fda_status)."""
     parsed = _parse_filters(filters)
+    search = _facet_search(request, "")
     out: Dict[str, List[Dict[str, Any]]] = {}
     for col in FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {})
+        where_sql, params = _build_where(other_filters, search)
         rows = _run(
             f'SELECT {_facet_value_sql(col)} AS value, COUNT(*) AS count FROM {TABLE} {where_sql} '
             f'GROUP BY 1 ORDER BY count DESC',
@@ -673,15 +701,16 @@ def _year_clause(years: List[str]) -> tuple[str, list]:
 
 
 @fda_router.get("/letters/facets")
-def fda_letters_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"), years: Optional[str] = Query(None, description="comma-separated list of years, e.g. 2023,2024")):
+def fda_letters_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"), years: Optional[str] = Query(None, description="comma-separated list of years, e.g. 2023,2024")):
     """Distinct-value counts for the filter rail (status, application_type, year)."""
     parsed = _parse_filters(filters, LETTERS_FILTERABLE_COLUMNS)
+    search = _facet_search(request, "/letters")
     parsed_years = [y.strip() for y in (years or "").split(",") if y.strip()]
     out: Dict[str, List[Dict[str, Any]]] = {}
 
     for col in LETTERS_FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, LETTERS_SEARCHABLE_COLUMNS)
+        where_sql, params = _build_where(other_filters, search, LETTERS_SEARCHABLE_COLUMNS)
         year_sql, year_params = _year_clause(parsed_years)
         if year_sql:
             where_sql = f"{where_sql} AND {year_sql}" if where_sql else f"WHERE {year_sql}"
@@ -702,7 +731,7 @@ def fda_letters_facets(filters: Optional[str] = Query(None, description="col:val
 
     # Year facet is derived (not a real column) so it's built separately -
     # every other active filter applies, year selections don't apply to themselves.
-    where_sql, params = _build_where(parsed, {}, LETTERS_SEARCHABLE_COLUMNS)
+    where_sql, params = _build_where(parsed, search, LETTERS_SEARCHABLE_COLUMNS)
     year_filter_sql = "letter_date ~ '^\\d{1,2}/\\d{1,2}/\\d{4}$'"
     where_sql = f"{where_sql} AND {year_filter_sql}" if where_sql else f"WHERE {year_filter_sql}"
     out["year"] = _run(
@@ -941,16 +970,18 @@ def fda_pink_letters_by_year_chart():
 
 
 @fda_router.get("/pink-letters/facets")
-def fda_pink_letters_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def fda_pink_letters_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
     """Distinct-value counts for the two derived filters (therapeutic_area, issue_category)."""
     parsed = _parse_filters(filters, PINK_VIRTUAL_FILTERABLE_COLUMNS)
+    search = _facet_search(request, "/pink-letters")
     out: Dict[str, List[Dict[str, Any]]] = {}
     for key, db_col, label in (
         ("therapeutic_area", '"Indication"', "area"),
         ("issue_category", '"Issues"', "category"),
     ):
         other_filters = {k: v for k, v in parsed.items() if k != key}
-        where_sql, params = _pink_apply_virtual_filters(other_filters, "", [])
+        where_sql, params = _build_where({}, search, PINK_SEARCHABLE_COLUMNS)
+        where_sql, params = _pink_apply_virtual_filters(other_filters, where_sql, params)
         rows = _run(
             f"SELECT {_pink_prefix_sql(db_col)} AS value, COUNT(*) AS count "
             f"FROM {PINK_TABLE} {where_sql} GROUP BY 1 ORDER BY count DESC",
@@ -1141,13 +1172,14 @@ def fda_ectd_top_sections_chart(limit: int = Query(12, ge=1, le=50)):
 
 
 @fda_router.get("/ectd/facets")
-def fda_ectd_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def fda_ectd_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
     """Distinct-value counts for the filter rail (a_status, primary_group, subgroup)."""
     parsed = _parse_filters(filters, ECTD_FILTERABLE_COLUMNS)
+    search = _facet_search(request, "/ectd")
     out: Dict[str, List[Dict[str, Any]]] = {}
     for col in ECTD_FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, ECTD_SEARCHABLE_COLUMNS)
+        where_sql, params = _build_where(other_filters, search, ECTD_SEARCHABLE_COLUMNS)
         rows = _run(
             f'SELECT {_facet_value_sql(col)} AS value, COUNT(*) AS count FROM {ECTD_TABLE} {where_sql} '
             f'GROUP BY 1 ORDER BY count DESC',
@@ -1378,19 +1410,22 @@ def _fda_letters_year_clause(years: List[str]) -> tuple[str, list]:
 
 
 @fda_router.get("/fda-letters/facets")
-def fda_letters_v2_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"), years: Optional[str] = Query(None, description="comma-separated list of years, e.g. 2023,2024")):
+def fda_letters_v2_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"), years: Optional[str] = Query(None, description="comma-separated list of years, e.g. 2023,2024")):
     """Distinct-value counts for the filter rail (status, application_type, indication, sponsor_norm, product_norm, year)."""
     parsed = _parse_filters(filters, FDA_LETTERS_FILTERABLE_COLUMNS)
+    search = _facet_search(request, "/fda-letters")
+    search_id = (request.query_params.get("search_id") or "").strip()
     parsed_years = [y.strip() for y in (years or "").split(",") if y.strip()]
     out: Dict[str, List[Dict[str, Any]]] = {}
 
     for col in FDA_LETTERS_FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, FDA_LETTERS_SEARCHABLE_COLUMNS)
+        where_sql, params = _build_where(other_filters, search, FDA_LETTERS_SEARCHABLE_COLUMNS)
         year_sql, year_params = _fda_letters_year_clause(parsed_years)
         if year_sql:
             where_sql = f"{where_sql} AND {year_sql}" if where_sql else f"WHERE {year_sql}"
             params = params + year_params
+        where_sql, params = _with_id_search(where_sql, params, search_id)
         rows = _run(
             f'SELECT {_facet_value_sql(col)} AS value, COUNT(*) AS count FROM {FDA_LETTERS_TABLE} {where_sql} '
             f'GROUP BY 1 ORDER BY count DESC',
@@ -1400,7 +1435,8 @@ def fda_letters_v2_facets(filters: Optional[str] = Query(None, description="col:
 
     # Year facet is derived (not a real filter column) so it's built
     # separately - every other active filter applies, year selections don't.
-    where_sql, params = _build_where(parsed, {}, FDA_LETTERS_SEARCHABLE_COLUMNS)
+    where_sql, params = _build_where(parsed, search, FDA_LETTERS_SEARCHABLE_COLUMNS)
+    where_sql, params = _with_id_search(where_sql, params, search_id)
     year_filter_sql = "crl_date_iso IS NOT NULL"
     where_sql = f"{where_sql} AND {year_filter_sql}" if where_sql else f"WHERE {year_filter_sql}"
     out["year"] = _run(
@@ -1452,7 +1488,7 @@ def fda_letters_v2_data(
     if search_id:
         id_clause = 'CAST("id" AS TEXT) ILIKE %s'
         where_sql = f"{where_sql} AND {id_clause}" if where_sql else f"WHERE {id_clause}"
-        params = params + [f"%{search_id}%"]
+        params = params + [contains(search_id)]
 
     total = _run(f"SELECT COUNT(*) AS c FROM {FDA_LETTERS_TABLE} {where_sql}", params)[0]["c"]
 
@@ -1517,7 +1553,7 @@ def fda_letters_v2_data_download(
     if search_id:
         id_clause = 'CAST("id" AS TEXT) ILIKE %s'
         where_sql = f"{where_sql} AND {id_clause}" if where_sql else f"WHERE {id_clause}"
-        params = params + [f"%{search_id}%"]
+        params = params + [contains(search_id)]
 
     order_col = sort_col if sort_col in FDA_LETTERS_ALL_COLUMNS else "processed_at"
     order_dir = "ASC" if sort_dir == "asc" else "DESC"
@@ -1647,13 +1683,14 @@ def fda_milvexian_top_sections_chart(limit: int = Query(12, ge=1, le=50)):
 
 
 @fda_router.get("/milvexian/facets")
-def fda_milvexian_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def fda_milvexian_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
     """Distinct-value counts for the filter rail."""
     parsed = _parse_filters(filters, MILVEXIAN_FILTERABLE_COLUMNS)
+    search = _facet_search(request, "/milvexian")
     out: Dict[str, List[Dict[str, Any]]] = {}
     for col in MILVEXIAN_FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, MILVEXIAN_SEARCHABLE_COLUMNS)
+        where_sql, params = _build_where(other_filters, search, MILVEXIAN_SEARCHABLE_COLUMNS)
         rows = _run(
             f'SELECT {_facet_value_sql(col)} AS value, COUNT(*) AS count FROM {MILVEXIAN_TABLE} {where_sql} '
             f'GROUP BY 1 ORDER BY count DESC',
@@ -1899,13 +1936,14 @@ def fda_facility_confidence_band_chart():
 
 
 @fda_router.get("/facility-index/facets")
-def fda_facility_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def fda_facility_facets(request: Request, filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
     """Distinct-value counts for the filter rail (status, placebo_label, responsibility, mime_type, city, state)."""
     parsed = _parse_filters(filters, FACILITY_FILTERABLE_COLUMNS)
+    search = _facet_search(request, "/facility-index")
     out: Dict[str, List[Dict[str, Any]]] = {}
     for col in FACILITY_FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {}, FACILITY_SEARCHABLE_COLUMNS)
+        where_sql, params = _build_where(other_filters, search, FACILITY_SEARCHABLE_COLUMNS)
         rows = _run(
             f'SELECT {_facet_value_sql(col)} AS value, COUNT(*) AS count FROM {FACILITY_TABLE} {where_sql} '
             f'GROUP BY 1 ORDER BY count DESC LIMIT 200',
@@ -1916,7 +1954,7 @@ def fda_facility_facets(filters: Optional[str] = Query(None, description="col:va
     # city/state are derived from address_json (not real columns), so they're
     # built separately - every real-column filter applies to them.
     parsed_virtual = _parse_filters(filters, FACILITY_VIRTUAL_FILTERABLE_COLUMNS)
-    base_where_sql, base_params = _build_where(parsed, {}, FACILITY_SEARCHABLE_COLUMNS)
+    base_where_sql, base_params = _build_where(parsed, search, FACILITY_SEARCHABLE_COLUMNS)
     for key in ("city", "state"):
         other_virtual = {k: v for k, v in parsed_virtual.items() if k != key}
         where_sql, params = _facility_apply_virtual_filters(other_virtual, base_where_sql, list(base_params))

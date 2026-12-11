@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from auth import require_permission
 from fastapi.responses import StreamingResponse
+from like_search import contains
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +219,7 @@ def _build_where(filters: Dict[str, List[str]], search: Dict[str, str]) -> tuple
             clauses.append('CAST("document_id" AS TEXT) ILIKE %s')
         else:
             clauses.append(f'"{col}" ILIKE %s')
-        params.append(f"%{term}%")
+        params.append(contains(term))
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where_sql, params
@@ -266,7 +267,13 @@ def nipo_by_application_type_chart(limit: int = Query(10, ge=1, le=50)):
 
 
 @nipo_router.get("/facets")
-def nipo_facets(filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3")):
+def nipo_facets(
+    filters: Optional[str] = Query(None, description="col:val1||val2,col2:val3"),
+    search_filename: str = Query(""),
+    search_title: str = Query(""),
+    search_protocol_number: str = Query(""),
+    search_document_id: str = Query(""),
+):
     """Distinct-value counts for the filter rail (indication, application_type,
     embedding_status).
 
@@ -277,10 +284,17 @@ def nipo_facets(filters: Optional[str] = Query(None, description="col:val1||val2
     what made the rail show 248 next to a table that returned nothing.
     """
     parsed = _parse_filters(filters)
+    # the search boxes narrow the lists too, exactly as /data applies them
+    search = {
+        "filename": search_filename or "",
+        "title": search_title or "",
+        "protocol_number": search_protocol_number or "",
+        "document_id": search_document_id or "",
+    }
     out: Dict[str, List[Dict[str, Any]]] = {}
     for col in FILTERABLE_COLUMNS:
         other_filters = {k: v for k, v in parsed.items() if k != col}
-        where_sql, params = _build_where(other_filters, {})
+        where_sql, params = _build_where(other_filters, search)
         rows = _run(
             f"""
             SELECT value, COUNT(*) AS count

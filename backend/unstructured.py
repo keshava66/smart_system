@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 
 from auth import require_permission
 from cryptography.hazmat.primitives import serialization
+from like_search import SNOWFLAKE_ESCAPE, contains
 
 logger = logging.getLogger(__name__)
 
@@ -362,20 +363,20 @@ def _build_where(filters, search_file_name, search_object_name, search_jj_title,
         clauses.append(f'"{col}" IN ({", ".join(placeholders)})')
 
     if search_file_name:
-        clauses.append('"FILE_NAME" ILIKE %(search_file_name)s')
-        params["search_file_name"] = f"%{search_file_name}%"
+        clauses.append('"FILE_NAME" ILIKE %(search_file_name)s' + SNOWFLAKE_ESCAPE)
+        params["search_file_name"] = contains(search_file_name)
     if search_object_name:
-        clauses.append('"OBJECT_NAME" ILIKE %(search_object_name)s')
-        params["search_object_name"] = f"%{search_object_name}%"
+        clauses.append('"OBJECT_NAME" ILIKE %(search_object_name)s' + SNOWFLAKE_ESCAPE)
+        params["search_object_name"] = contains(search_object_name)
     if search_jj_title:
-        clauses.append('"JJ_TITLE" ILIKE %(search_jj_title)s')
-        params["search_jj_title"] = f"%{search_jj_title}%"
+        clauses.append('"JJ_TITLE" ILIKE %(search_jj_title)s' + SNOWFLAKE_ESCAPE)
+        params["search_jj_title"] = contains(search_jj_title)
     if search_artifact_name:
-        clauses.append('"ARTIFACT_NAME" ILIKE %(search_artifact_name)s')
-        params["search_artifact_name"] = f"%{search_artifact_name}%"
+        clauses.append('"ARTIFACT_NAME" ILIKE %(search_artifact_name)s' + SNOWFLAKE_ESCAPE)
+        params["search_artifact_name"] = contains(search_artifact_name)
     if search_jj_number:
-        clauses.append('"JJ_NUMBER" ILIKE %(search_jj_number)s')
-        params["search_jj_number"] = f"%{search_jj_number}%"
+        clauses.append('"JJ_NUMBER" ILIKE %(search_jj_number)s' + SNOWFLAKE_ESCAPE)
+        params["search_jj_number"] = contains(search_jj_number)
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where_sql, params
 
