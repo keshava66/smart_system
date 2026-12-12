@@ -266,6 +266,26 @@
 @media (hover:none) { .dqw-keys { display:none; } }
 /* Windows high contrast drops box-shadows: focus gets a real outline there */
 @media (forced-colors:active) { .dqw-suite:focus-visible { outline:2px solid CanvasText; outline-offset:-2px; } }
+/* no GPU (data-perf lite/min): the CPU paints every frame, so nothing loops on its own.
+   The scene sets the pace (30fps) and the rest only moves when someone hovers */
+html:is([data-perf="lite"], [data-perf="min"]) .dqw :is(.dqw-viz .fl, h1 .b > span, .dqw-f.ok, .dqw-st.run::before) { animation:none; }
+html:is([data-perf="lite"], [data-perf="min"]) .dqw-st.run::before { border-right-color:var(--acc); opacity:.5; }
+/* hover stays quick and cheap: the card's tint and its rail ease in, the rest changes at once.
+   A colour easing on a parent restyles every child each frame (the diagrams have dozens), and
+   moving text would put each line on a layer of its own, which the CPU then has to draw */
+html:is([data-perf="lite"], [data-perf="min"]) .dqw-suite { transition-duration:.2s; }
+html:is([data-perf="lite"], [data-perf="min"]) .dqw-suite::before { transition:transform .3s var(--ease-out); }
+html:is([data-perf="lite"], [data-perf="min"]) .dqw :is(.dqw-num, .dqw-name, .dqw-ic, .dqw-desc, .dqw-chev, .dqw-viz, .dqw-viz *) { transition:none !important; }
+html:is([data-perf="lite"], [data-perf="min"]) .dqw :is(.dqw-name, .dqw-desc, .dqw-chev) { transform:none !important; }
+/* the gate's glow and floor shadow, painted once here instead of by the canvas every frame */
+html:is([data-perf="lite"], [data-perf="min"]) .dqw-sky { background:
+  radial-gradient(ellipse 30% 40% at var(--gx) var(--gy), rgba(15,104,178,.06), transparent 70%),
+  radial-gradient(circle var(--gr, 120px) at var(--gx) var(--gy), rgba(235,23,0,.13), rgba(235,23,0,.045) 35%, transparent),
+  radial-gradient(var(--fr, 200px) calc(var(--fr, 200px) * .22) at var(--gx) var(--fy, 90%), rgba(49,44,42,.09), transparent),
+  var(--paper); }
+/* the launch: a short fade over a still scene, not a wipe the CPU would repaint every frame */
+html:is([data-perf="lite"], [data-perf="min"]) .dqw-launch { clip-path:none; opacity:0; transition:opacity .25s var(--ease-out), visibility 0s .25s; }
+html:is([data-perf="lite"], [data-perf="min"]) .dqw-launch.on { opacity:1; transition-delay:0s; }
 /* the portal's Reduce motion setting: everything lands at once */
 html.reduce-motion .dqw *, html.reduce-motion .dqw *::before, html.reduce-motion .dqw *::after { animation-delay:0s !important; transition-delay:0s !important; }
 html.reduce-motion .dqw :is(.dqw-viz .fl, h1 .b > span, .dqw-st.run::before) { animation:none !important; }

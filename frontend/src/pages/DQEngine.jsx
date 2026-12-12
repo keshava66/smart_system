@@ -4,6 +4,7 @@ import { useRBAC } from '../context/RBACContext';
 import { lazyPage } from '../utils/lazyPage';
 import LoadingSpinner from './components/LoadingSpinner';
 import { NARROW, useMediaQuery } from '../hooks/useMediaQuery';
+import { usePerfTier } from '../utils/perfTier';
 
 // J&J Custom Icons
 import alertTriangleIcon from "/icons/JJ_Icon_Alert_RGB.svg";
@@ -177,7 +178,7 @@ const EngineBadge = ({ status }) => (
   <div className="inline-flex items-center" style={{ gap: 8, padding: '7px 14px', borderRadius: 999, background: '#f7f5f2', border: '1px solid #e8e6e3' }}>
     <span className="relative block flex-none rounded-full" style={{ width: 7, height: 7, background: status.color }}>
       {status.pulse && (
-        <span className="absolute inset-0 block rounded-full" style={{ background: status.color, animation: 'dqe-pulse 2.6s ease-out infinite' }} />
+        <span className="dqe-pulse absolute inset-0 block rounded-full" style={{ background: status.color }} />
       )}
     </span>
     <span role="status" aria-live="polite" className="font-johnson-text font-bold uppercase whitespace-nowrap" style={{ fontSize: '10.5px', letterSpacing: '.08em', color: '#6e6259' }}>
@@ -246,17 +247,24 @@ function DataQualityEngine() {
   );
 
 
-  // On the picker, download the suites in the background so opening one is instant.
+  // On the picker, download the suites in the background so opening one is instant: one at a
+  // time, each when the page is idle, so compiling a big suite never lands as one long stall.
+  // Not without a GPU: there the CPU is busy drawing the picker, which fetches a suite once its
+  // opening fade covers the page instead
+  const perfTier = usePerfTier();
   useEffect(() => {
-    if (activeCheck) return undefined;
-    const run = () => suitesKey.split(',').forEach(preloadSuite);
-    if (window.requestIdleCallback) {
-      const id = window.requestIdleCallback(run, { timeout: 2000 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const id = setTimeout(run, 300);
-    return () => clearTimeout(id);
-  }, [activeCheck, suitesKey]);
+    if (activeCheck || perfTier !== 'full') return undefined;
+    const queue = suitesKey.split(',');
+    const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 300));
+    const cancelIdle = window.cancelIdleCallback ?? clearTimeout;
+    let id = 0, stopped = false;
+    const next = () => {
+      if (stopped || !queue.length) return;
+      Promise.resolve(preloadSuite(queue.shift())).catch(() => {}).finally(() => { if (!stopped) id = idle(next, { timeout: 4000 }); });
+    };
+    id = idle(next, { timeout: 4000 });
+    return () => { stopped = true; cancelIdle(id); };
+  }, [activeCheck, suitesKey, perfTier]);
 
   // Only the newest load may write state. Bumping this also cancels a load
   // that is still running when the user leaves IT Checks.

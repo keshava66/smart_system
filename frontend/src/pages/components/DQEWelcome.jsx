@@ -88,6 +88,7 @@ const ENVS = [['DEV', '#69d0ff'], ['QA', '#0f68b2'], ['PRD', '#328714']];
 
 const WIPE_AT = 240;     // ms after the pick: the camera has started its dive
 const MIN_LAUNCH = 950;  // the wipe has covered the page
+const MIN_LAUNCH_LITE = 650; // no GPU: the fade, then a moment on the loading screen
 const MAX_WAIT = 6000;   // slow network: stop waiting, the suite shows its own spinner
 
 const isTypingIn = (el) => !!el?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, [role="dialog"], [role="menu"], [role="listbox"]');
@@ -122,7 +123,6 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
   const launchTimers = useRef([]);
   const launchSeq = useRef(0);
 
-  const [lit, setLit] = useState(-1);
   const [launch, setLaunch] = useState(null);
 
   useEffect(() => { introPlayed = true; }, []);
@@ -141,11 +141,12 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
     return () => { scene?.destroy(); sceneRef.current = null; };
   }, [suites, still, calm]);
 
-  /* the one lit suite: card, core and caption always agree */
+  /* the one lit suite: card, core and caption always agree. Set straight on the DOM, so a
+     hover costs two class changes, not a render of the whole screen */
   const light = useCallback((i) => {
     if (i === litRef.current) return;
     litRef.current = i;
-    setLit(i);
+    listRef.current?.querySelectorAll('.dqw-suite').forEach((b, k) => b.classList.toggle('on', k === i));
     sceneRef.current?.setHover(i);
   }, []);
   // the suite that stays lit when nothing new happens: under a real mouse, else keyboard focus, else none
@@ -155,7 +156,14 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
     const el = (mouse && btns.find((b) => b.matches(':hover'))) || btns.find((b) => b === document.activeElement && focusVisible(b));
     return el ? btns.indexOf(el) : -1;
   }, []);
-  const lightOn = (i) => { clearTimeout(offTimer.current); if (!busyRef.current) light(i); };
+  // pointing at a suite is a good sign it's next: start fetching its code. Not without a GPU,
+  // where compiling it would stall the scene mid-hover; there it loads behind the opening fade
+  const lightOn = (i) => {
+    clearTimeout(offTimer.current);
+    if (busyRef.current) return;
+    light(i);
+    if (tier === 'full') Promise.resolve(onPreload?.(suites[i]?.id)).catch(() => {});
+  };
   // leaving one suite for the next must not flash the gate back to idle
   const lightOff = (i) => {
     clearTimeout(offTimer.current);
@@ -168,32 +176,48 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
     if (busyRef.current) return;
     const s = suites[i];
     if (!s) return;
-    const ready = Promise.resolve(onPreload?.(s.id)).catch(() => {});
     const scene = sceneRef.current;
     if (still || !scene) { onOpen(s.id); return; }
     busyRef.current = true;
     light(i);
     const seq = ++launchSeq.current;
-    // the wipe covers the visible page area and opens out of the gate, or out of the card
-    // when the page is scrolled and the gate is off screen
+    const wait = (ms) => new Promise((res) => { launchTimers.current.push(setTimeout(res, ms)); });
     const root = rootRef.current, main = root.parentElement;
     const r = root.getBoundingClientRect();
     const top = main?.scrollTop ?? 0, height = main?.clientHeight || r.height, width = r.width;
-    let { x, y } = scene.launch();
-    x -= r.left; y -= r.top + top;
-    if (x < 0 || x > width || y < 0 || y > height) {
-      const c = listRef.current?.querySelectorAll('.dqw-suite')[i]?.getBoundingClientRect();
-      if (c) { x = c.left + c.width / 2 - r.left; y = c.top + c.height / 2 - r.top - top; }
+    let cover, minTime, ready;
+    if (tier === 'full') {
+      // the camera dives into the gate and a wipe opens out of it, or out of the card when
+      // the page is scrolled and the gate is off screen. The suite's code loads meanwhile
+      let { x, y } = scene.launch();
+      x -= r.left; y -= r.top + top;
+      if (x < 0 || x > width || y < 0 || y > height) {
+        const c = listRef.current?.querySelectorAll('.dqw-suite')[i]?.getBoundingClientRect();
+        if (c) { x = c.left + c.width / 2 - r.left; y = c.top + c.height / 2 - r.top - top; }
+      }
+      // big enough to reach the farthest corner, wherever it starts
+      const radius = Math.ceil(Math.hypot(Math.max(x, width - x), Math.max(y, height - y))) + 2;
+      setLaunch({ i, on: false, top, height, lx: x, ly: y, radius });
+      launchTimers.current.push(setTimeout(() => setLaunch((l) => l && { ...l, on: true }), WIPE_AT));
+      cover = WIPE_AT + 800;
+      minTime = MIN_LAUNCH;
+      ready = Promise.resolve(onPreload?.(s.id));
+    } else {
+      // no GPU: the scene holds still and the loading screen simply fades in, the cheapest
+      // full-screen change there is. The code loads once it covers the page, so compiling
+      // it can't stall anything still on screen
+      scene.rest(true);
+      setLaunch({ i, on: true, top, height, lx: 0, ly: 0, radius: 0 });
+      cover = 260;
+      minTime = MIN_LAUNCH_LITE;
+      ready = wait(cover).then(() => onPreload?.(s.id));
     }
-    // big enough to reach the farthest corner, wherever it starts
-    const radius = Math.ceil(Math.hypot(Math.max(x, width - x), Math.max(y, height - y))) + 2;
-    setLaunch({ i, on: false, top, height, lx: x, ly: y, radius });
-    const wait = (ms) => new Promise((res) => { launchTimers.current.push(setTimeout(res, ms)); });
-    launchTimers.current.push(setTimeout(() => setLaunch((l) => l && { ...l, on: true }), WIPE_AT));
-    Promise.all([wait(MIN_LAUNCH), Promise.race([ready, wait(MAX_WAIT)])]).then(() => {
+    // once the page is covered, the scene under it can rest
+    launchTimers.current.push(setTimeout(() => sceneRef.current?.rest(true), cover));
+    Promise.all([wait(minTime), Promise.race([ready.catch(() => {}), wait(MAX_WAIT)])]).then(() => {
       if (launchSeq.current === seq) onOpen(s.id);
     });
-  }, [suites, still, onOpen, onPreload, light]);
+  }, [suites, still, tier, onOpen, onPreload, light]);
 
   const cancel = useCallback(() => {
     launchSeq.current++;
@@ -223,9 +247,10 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
     return () => window.removeEventListener('keydown', onKey);
   }, [suites.length, open, cancel]);
 
-  /* the micro diagrams keep ticking, quietly */
+  /* the micro diagrams keep ticking, quietly. Not without a GPU: every tick is a repaint */
+  const ticking = !still && tier === 'full';
   useEffect(() => {
-    if (still) return undefined;
+    if (!ticking) return undefined;
     let step = 0;
     const id = setInterval(() => {
       if (document.hidden || busyRef.current || !listRef.current) return;
@@ -260,12 +285,14 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
       step++;
     }, 900);
     return () => clearInterval(id);
-  }, [still]);
+  }, [ticking]);
 
-  /* the title decodes once, on the first visit. Letters never move: each is measured in
-     the kerned line first, and the scramble glyph floats over it */
+  /* the title decodes once, on the first visit, where there's a GPU (it repaints the title
+     every few frames). Letters never move: each is measured in the kerned line first, and
+     the scramble glyph floats over it */
+  const decode = !calm && !still && tier === 'full';
   useEffect(() => {
-    if (calm || still || !titleRef.current) return undefined;
+    if (!decode || !titleRef.current) return undefined;
     const lines = [...titleRef.current.querySelectorAll('[data-t]')];
     // measurements come back zoomed on big screens (see --z); font sizes don't
     const zoom = () => parseFloat(getComputedStyle(rootRef.current).getPropertyValue('--z')) || 1;
@@ -324,7 +351,7 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
       raf = requestAnimationFrame(tick);
     });
     return () => { dead = true; cancelAnimationFrame(raf); restore(); };
-  }, [calm, still]);
+  }, [decode]);
 
   const n = suites.length;
   const active = launch ? suites[launch.i] : null;
@@ -377,7 +404,7 @@ export default function DQEWelcome({ suites, onOpen, onPreload, status = null })
                 <li key={s.id} style={calm ? undefined : { animationDelay: `${0.5 + i * 0.06}s` }}>
                   <button
                     type="button"
-                    className={`dqw-suite${lit === i ? ' on' : ''}`}
+                    className="dqw-suite"
                     data-check={s.id}
                     style={{ '--c': info.color }}
                     aria-keyshortcuts={String(i + 1)}

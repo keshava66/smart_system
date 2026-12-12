@@ -168,6 +168,9 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 
 /* ========== DQ ENGINE ========== */
 @keyframes dqe-pulse { 0% { transform: scale(1); opacity: .6; } 70% { transform: scale(2.1); opacity: 0; } 100% { opacity: 0; } }
+.dqe-pulse { animation: dqe-pulse 2.6s ease-out infinite; }
+/* no GPU: a ring that never stops would keep the CPU painting */
+html:is([data-perf="lite"], [data-perf="min"]) .dqe-pulse { display: none; }
 /* a suite opened from the picker fades in out of the picker's wipe (opacity only: a transform
    would trap the suite's fixed-position dialogs) */
 @keyframes dqe-suite-in { from { opacity: 0; } }

@@ -36,7 +36,7 @@ const KINDS = ['raw', 'dirty', 'clean', 'flag'];
 const CHIP_COLS = 7;
 const VALIDATE_T = 0.32;  // seconds for the clean sweep to cross a chip
 const CARD_H = 26, FLIP_T = 0.9, FLIP_DELAY = 0.35;
-const MAX_CARDS = 5;
+const MAX_CARDS = 5, MAX_CARDS_LITE = 3;
 const MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
 const RULE_W = [0.5, 0.6, 1.15, 0.6, 0.9]; // point size per rule-network kind
 
@@ -170,28 +170,31 @@ function makeRow() {
  * suites: [{ id, name }] in the order shown. still: one settled frame, no loop.
  * calm: skip the boot (a return visit), start fully formed.
  */
-export function createScene({ root, hero, canvas, rows, copy, suites, still = false, lite: startLite = false, calm = false }) {
+export function createScene({ root, hero, canvas, rows, copy, suites, still: startStill = false, lite: startLite = false, calm = false }) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  let W = 0, H = 0, GX = 0, GY = 0, S = 1, dim = false, small = false, heroR = 0, contentR = 0, topLimit = 24, bottomLimit = 0;
+  let W = 0, H = 0, L = 0, GX = 0, GY = 0, S = 1, dim = false, small = false, heroR = 0, contentR = 0, topLimit = 24, bottomLimit = 0;
   let DPR = 1, devW = 0, devH = 0, Z = 1;
   let lite = startLite;
+  let still = startStill;
   const snap = (v) => Math.round(v * DPR) / DPR;
   const hair = () => Math.max(1, Math.round(DPR)) / DPR;
 
+  // The canvas starts at L, not 0: left of that it would only draw under the copy's veil
   function fitCanvas() {
-    const native = window.devicePixelRatio || 1;
+    const native = window.devicePixelRatio || 1, CW = W - L;
     // trust the exact device size only when it agrees with devicePixelRatio
-    const exact = devW && Math.abs(devW - W * native) < 2 && Math.abs(devH - H * native) < 2;
-    let bw = exact ? devW : Math.round(W * native), bh = exact ? devH : Math.round(H * native);
+    const exact = devW && Math.abs(devW - CW * native) < 2 && Math.abs(devH - H * native) < 2;
+    let bw = exact ? devW : Math.round(CW * native), bh = exact ? devH : Math.round(H * native);
     // ponytail: one cap at ~16.6M backing pixels (an 8K canvas); past it the scene renders smaller
     const k = Math.sqrt(16_600_000 / Math.max(1, bw * bh));
     if (k < 1) { bw = Math.round(bw * k); bh = Math.round(bh * k); }
     bw = Math.max(1, bw); bh = Math.max(1, bh);
     if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
-    ctx.setTransform(bw / Math.max(1, W), 0, 0, bh / Math.max(1, H), 0, 0);
-    DPR = bw / Math.max(1, W);
+    DPR = bw / Math.max(1, CW);
+    // drawing stays in hero coordinates
+    ctx.setTransform(DPR, 0, 0, bh / Math.max(1, H), -L * DPR, 0);
   }
 
   // The gate sits in the open paper right of the copy. Too little room: it glows quietly behind the copy.
@@ -221,9 +224,19 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
       S = Math.min(H * 0.12, free * 0.13, W * 0.065);
     }
     canvas.style.opacity = dim ? '0.4' : '1';
+    // a multiple of 4 css px lands on whole device pixels at 125%, 150% and 175% too
+    L = dim ? 0 : Math.floor(heroR * 0.5 / 4) * 4;
+    canvas.style.left = L + 'px';
+    canvas.style.width = W - L + 'px';
     topLimit = 24; bottomLimit = H - 16;
     root.style.setProperty('--gx', (GX / Math.max(1, W) * 100).toFixed(2) + '%');
     root.style.setProperty('--gy', (GY / Math.max(1, H) * 100).toFixed(2) + '%');
+    // where the core glow and the floor shadow sit with the camera at rest, for the CSS that
+    // paints them once when there's no GPU to paint them every frame
+    const cp0 = Math.cos(-0.2), sp0 = Math.sin(-0.2), kf = 10 / (10 + FLOOR_Y * sp0);
+    root.style.setProperty('--gr', Math.round(RG * 1.5 * S) + 'px');
+    root.style.setProperty('--fy', Math.round(GY - FLOOR_Y * cp0 * kf * S) + 'px');
+    root.style.setProperty('--fr', Math.round(RG * 2.2 * S * kf) + 'px');
     // hover offsets rounded to whole device pixels, so lifted text comes to rest sharp
     const u = Z * (window.devicePixelRatio || 1);
     root.style.setProperty('--lift', (Math.round(2 * u) / u).toFixed(4) + 'px');
@@ -300,8 +313,8 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
   }
 
   /* records: fewer on small screens and on machines without a GPU, where the canvas is drawn by the CPU */
-  const N = CN === 800 ? 600 : startLite ? 520 : 950;
-  const LABELS = CN === 800 ? 0 : startLite ? 24 : 40;
+  const N = CN === 800 ? 600 : startLite ? 400 : 950;
+  const LABELS = CN === 800 ? 0 : startLite ? 16 : 40;
   const LANES = [];
   for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) LANES.push([(r - 1.5) * 0.52, (c - 1) * 0.62]);
   const recs = [];
@@ -440,6 +453,33 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
   }
 
   const tmp = {}, tmp2 = {}, tmp3 = {};
+
+  // The floor grid without a GPU: fewer lines, cut into short pieces and stroked flat in four
+  // bands of brightness by their distance from the gate. Looks like the gradient fade; a
+  // gradient stroke costs the CPU about as much as the rest of the grid put together
+  const gridBands = [0.14, 0.1, 0.06, 0.025];
+  function liteGrid(fx, fy, ig, dt) {
+    const R = Math.max(1, S * 14);
+    const paths = gridBands.map(() => new Path2D());
+    const line = (ax, az, bx, bz) => {
+      for (let k = 0; k < 10; k++) {
+        const u0 = k / 10, u1 = (k + 1) / 10;
+        proj(ax + (bx - ax) * u0, FLOOR_Y, az + (bz - az) * u0, tmp);
+        proj(ax + (bx - ax) * u1, FLOOR_Y, az + (bz - az) * u1, tmp2);
+        if (!tmp.ok || !tmp2.ok) continue;
+        const dx = (tmp.x + tmp2.x) / 2 - fx, dy = (tmp.y + tmp2.y) / 2 - fy;
+        const d = Math.sqrt(dx * dx + dy * dy) / R;
+        if (d >= 1) continue;
+        const p = paths[(d * gridBands.length) | 0];
+        p.moveTo(tmp.x, tmp.y); p.lineTo(tmp2.x, tmp2.y);
+      }
+    };
+    for (let z = -7.2; z <= 7.21; z += 1.8) line(-14, z, 12, z);
+    gridOff = (gridOff + dt * (1.1 + warp * 8)) % 2;
+    for (let x = -15 + gridOff; x <= 13; x += 2) line(x, -7.2, x, 7.2);
+    ctx.lineWidth = 1;
+    paths.forEach((p, i) => { ctx.strokeStyle = rgb(INK, gridBands[i] * ig); ctx.stroke(p); });
+  }
   function ringPath(r, a0, a1, xo, n, into) {
     const path = into || new Path2D();
     let started = false;
@@ -453,15 +493,26 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
   }
 
   // Slow machine: draw half the core points (resolution never drops). Reacts to a
-  // sustained slowdown measured against the display's own refresh, not to hiccups.
-  let vsync = 16.7, avgMs = 16.7, slowFor = 0, fastFor = 0;
+  // sustained slowdown measured against the frame rate we aim for, not to hiccups.
+  // Without a GPU we already aim low (30fps); if even that can't hold, a calm still
+  // frame beats a stutter
+  let vsync = 16.7, avgMs = 16.7, slowFor = 0, fastFor = 0, liteGap = 28, late = 0;
   function watchdog(ms) {
+    if (startLite) {
+      // an even pace reads smoother than a quicker, uneven one: when more than about one frame
+      // in ten comes late, step down to an even 20fps; late at that too, settle on a still frame.
+      // The first seconds don't count (fonts, entrances and the boot all land there)
+      if (time < 2.5) return;
+      late += ((ms > liteGap * 1.5 ? 1 : 0) - late) * 0.05;
+      if (late > 0.12) { late = 0; if (liteGap < 40) liteGap = 45; else { still = true; boot = 1; } }
+      return;
+    }
     vsync += (Math.min(ms, 50) - vsync) * (ms < vsync ? 0.1 : 0.004);
     avgMs += (Math.min(ms, 50) - avgMs) * 0.05;
     if (avgMs > vsync * 1.5) { slowFor += ms; fastFor = 0; }
     else { slowFor = 0; fastFor = avgMs < vsync * 1.15 ? fastFor + ms : 0; }
     if (!lite && slowFor > 1500) { lite = true; slowFor = 0; }
-    else if (lite && !startLite && fastFor > 4000) { lite = false; fastFor = 0; }
+    else if (lite && fastFor > 4000) { lite = false; fastFor = 0; }
   }
 
   let warp = 0, warpT = 0;
@@ -474,12 +525,13 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
   function frame(now) {
     raf = 0;
     if (dead) return;
-    // no GPU: half the frame rate, half the CPU. The clock still runs on real time
-    if (startLite && !still && now - last < 30) { raf = requestAnimationFrame(frame); return; }
+    // no GPU: 30fps, drawing on every other vsync (by its timestamp, so the pace stays even; 20fps if need be).
+    // The frames in between do nothing, and with nothing else animating they cost next to nothing
+    if (startLite && !still && now - last < liteGap) { schedule(); return; }
     const raw = now - last;
     last = now;
     const dt = still ? 0.016 : Math.min(0.05, Math.max(0, raw / 1000));
-    if (!still && raw < 200) watchdog(startLite ? raw / 2 : raw);
+    if (!still && raw < 200) watchdog(raw);
     time += dt;
     if (!still) boot = Math.min(1, boot + dt * 0.55);
     const ig = 1 - Math.pow(1 - boot, 3); // ignition, 0 to 1
@@ -494,12 +546,13 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
     cyw = Math.cos(yaw); syw = Math.sin(yaw); cp = Math.cos(pitch); sp = Math.sin(pitch);
     const ys = RG * 0.96 * Math.sin(time * 1.15); // scanner chord height
 
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(L, 0, W - L, H);
 
     // floor grid, scrolling with the data, fading out from the gate
     proj(0, FLOOR_Y, 0, tmp3);
     const floorX = tmp3.x, floorY = tmp3.y, floorOk = tmp3.ok, floorK = tmp3.k;
-    {
+    if (startLite) liteGrid(floorX, floorY, ig, dt);
+    else {
       const g = ctx.createRadialGradient(floorX, floorY, 0, floorX, floorY, Math.max(1, S * 14));
       g.addColorStop(0, rgb(INK, 0.16 * ig)); g.addColorStop(1, rgb(INK, 0));
       ctx.strokeStyle = g;
@@ -516,7 +569,9 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
       }
       ctx.stroke();
     }
-    if (floorOk) {
+    // the soft shadow under the gate and the glow in its core are big gradient fills: GPU only.
+    // Without one, the page behind the canvas carries a still glow instead (see DQEWelcome.css)
+    if (floorOk && !startLite) {
       const rr = Math.max(1, RG * 2.2 * S * floorK);
       ctx.save();
       ctx.translate(floorX, floorY); ctx.scale(1, 0.22);
@@ -529,7 +584,7 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
 
     // core glow
     proj(0, 0, 0, tmp);
-    {
+    if (!startLite) {
       const pulse = 0.85 + Math.sin(time * 2.1) * 0.15 + warp * 1.5;
       const rr = Math.max(1, RG * 1.5 * S * tmp.k);
       const g = ctx.createRadialGradient(tmp.x, tmp.y, 0, tmp.x, tmp.y, rr);
@@ -732,7 +787,7 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
       const startX = p.state === 0 ? heroR + 24 : ringR - 30;
       const endX = p.state === 0 ? ringL : contentR - 16;
       const k = Math.min(smooth01((x - startX) / 170), smooth01((endX - x) / (w * 1.25)));
-      const inZone = cardsShown < MAX_CARDS && k > 0.04 && y > topLimit + 20 && y < bottomLimit - 20;
+      const inZone = cardsShown < (startLite ? MAX_CARDS_LITE : MAX_CARDS) && k > 0.04 && y > topLimit + 20 && y < bottomLimit - 20;
       // never stack a row on another row or on the caption; a blocked row hides at once.
       // the newcomer is tested at full size, so it can't grow into a neighbour later
       let hit = false;
@@ -777,10 +832,11 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
     // tick marks on the outer dial
     const ticks = new Path2D(), ticksBig = new Path2D();
     const rot = time * 0.05;
-    for (let i = 0; i < 96; i++) {
-      if (i / 96 > draw) break;
-      const a = rot + (i / 96) * Math.PI * 2;
-      const long = i % 8 === 0;
+    const nt = startLite ? 48 : 96;
+    for (let i = 0; i < nt; i++) {
+      if (i / nt > draw) break;
+      const a = rot + (i / nt) * Math.PI * 2;
+      const long = i % (nt / 12) === 0;
       const r2 = RG * (1.25 + (long ? 0.1 : 0.045));
       proj(-0.15, RG * 1.25 * Math.cos(a), RG * 1.25 * Math.sin(a), tmp);
       proj(-0.15, r2 * Math.cos(a), r2 * Math.sin(a), tmp2);
@@ -828,8 +884,10 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
       if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
     }
 
-    if (!still && !holds.size) raf = requestAnimationFrame(frame);
+    if (!still && !holds.size) schedule();
   }
+
+  function schedule() { raf = requestAnimationFrame(frame); }
 
   const captionText = (i) => (i >= 0 && suites[i] ? `${pad(i + 1)} · ${suites[i].name}`.toUpperCase() : 'VALIDATION GATE');
   // tmp3 holds the caption anchor (top of the gate)
@@ -940,7 +998,8 @@ export function createScene({ root, hero, canvas, rows, copy, suites, still = fa
       const r = hero.getBoundingClientRect();
       return { x: r.left + GX, y: r.top + GY };
     },
-    cancel() { busy = false; warpT = 0; },
+    cancel() { busy = false; warpT = 0; hold('launch', false); },
+    rest(on) { hold('launch', on); },
     destroy() {
       dead = true;
       cancelAnimationFrame(raf); cancelAnimationFrame(queued);
