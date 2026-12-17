@@ -960,7 +960,7 @@ class SourceDataCollector:
             if is_query:
                 query = f"""
                     SELECT /*+ PARALLEL(8) */ COUNT(*) FROM (
-                        SELECT {col_list}, COUNT(*) as cnt
+                        SELECT 1 AS dup_group
                         FROM ({oracle_source})
                         GROUP BY {col_list}
                         HAVING COUNT(*) > 1
@@ -969,7 +969,7 @@ class SourceDataCollector:
             else:
                 query = f"""
                     SELECT /*+ PARALLEL(8) */ COUNT(*) FROM (
-                        SELECT {col_list}, COUNT(*) as cnt
+                        SELECT 1 AS dup_group
                         FROM "{oracle_conn.schema}"."{oracle_source}"
                         GROUP BY {col_list}
                         HAVING COUNT(*) > 1

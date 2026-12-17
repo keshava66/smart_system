@@ -25,7 +25,7 @@ sys.path.insert(0, str(BACKEND))
 # copy here is older (or newer) than the one that was tested.
 EXPECTED = {
     ".gitignore": "e602681b5e32859b5909a2e816b10cb15f436247e90a2219ffa5cee0f399067e",
-    "DQ_IT_Validation/Src_to_Trgt_Validation_Script.py": "92fd18561a917735afffba1e8b02199c5537d6bceed04217013fe31614a4eed3",
+    "DQ_IT_Validation/Src_to_Trgt_Validation_Script.py": "a1f24abbe2a91caf65766978a89d4f046c57ebd5b25aefd1ffc315c7a00a84e8",
     "DQ_IT_Validation/source_connectors.py": "368ad3e952de793b0f751dde7a59cb28b7e56eaf97f8bd27dd284c3cdeaab521",
     "Readme.md": "ce47eed64f753b09f9a4e32ac43661010330817e365b94da0785b9d8b6283eb9",
     "backend/.env.example": "34257b08447851003e4bc4024f72fb5dc7f9f2a8fa55d8b85397767873a8f663",
@@ -82,6 +82,7 @@ EXPECTED = {
     "backend/tests/test_bdc_executive.py": "25137426a5774ed154ab957e954b1d9fc7a493aef120a79e802c4ce109b95fe9",
     "backend/tests/test_chunk_explorer_cascade.py": "78a8636fb3478c28d50fa1ebbecf024b43576c60482a03580cd8f22b067d748c",
     "backend/tests/test_data_api_retrieval_pg.py": "213f99c233fd9ba78f975ecca4693dfb0ac42290ceaf19ba8c0c3ef473a96d6c",
+    "backend/tests/test_duplicate_count_query.py": "b5770f2dbd91ae7305a2c1cdf15cb439142fa7c63b38b8521bc9a81e8ce76c32",
     "backend/tests/test_immbot_chunks.py": "a93686bdc59de1a4a75704b6435f7215d3ed46b1da8c4c8725e7910e0d3b2919",
     "backend/tests/test_immbot_snapshot.py": "e847e3625573bf314087e1436ba5b0e51eb430d761c428b48aa5788c61f14bce",
     "backend/tests/test_ingestion_lab.py": "49c2af38edfa23615f299857b00a784a84b632a8d3ed940e1b0bf26fe3d1c61e",

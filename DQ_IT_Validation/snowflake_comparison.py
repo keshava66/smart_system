@@ -961,7 +961,7 @@ class DataValidator:
                 col_list = ', '.join([f'"{col["name"]}"' for col in filtered_cols])
                 query = f"""
                     SELECT COUNT(*) FROM (
-                        SELECT {col_list}, COUNT(*) as cnt
+                        SELECT 1 AS dup_group
                         FROM "{conn.database}"."{conn.schema}"."{table}"
                         GROUP BY {col_list}
                         HAVING COUNT(*) > 1

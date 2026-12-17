@@ -1890,13 +1890,14 @@ class DataValidator:
                     # If only LOB columns, can't detect duplicates
                     return 0
 
-                # IMPORTANT: Quote Oracle column names to handle spaces and special characters
+                # IMPORTANT: Quote Oracle column names to handle spaces and special characters.
+                # The subquery selects only a constant: a table with its own CNT column used to clash with the alias.
                 col_list = ', '.join([f'"{col["name"]}"' for col in filtered_oracle_columns])
 
                 if is_query:
                     query = f"""
                         SELECT {self.oracle_hint}COUNT(*) FROM (
-                            SELECT {col_list}, COUNT(*) as cnt
+                            SELECT 1 AS dup_group
                             FROM ({oracle_source})
                             GROUP BY {col_list}
                             HAVING COUNT(*) > 1
@@ -1905,7 +1906,7 @@ class DataValidator:
                 else:
                     query = f"""
                         SELECT {self.oracle_hint}COUNT(*) FROM (
-                            SELECT {col_list}, COUNT(*) as cnt
+                            SELECT 1 AS dup_group
                             FROM "{oracle_conn.schema}"."{oracle_source}"
                             GROUP BY {col_list}
                             HAVING COUNT(*) > 1
@@ -1946,7 +1947,7 @@ class DataValidator:
 
                 query = f"""
                     SELECT COUNT(*) FROM (
-                        SELECT {col_list}, COUNT(*) as cnt
+                        SELECT 1 AS dup_group
                         FROM "{sf_conn.database}"."{sf_conn.schema}"."{sf_table}"
                         GROUP BY {col_list}
                         HAVING COUNT(*) > 1
