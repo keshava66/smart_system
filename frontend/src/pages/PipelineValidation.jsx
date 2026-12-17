@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useRBAC } from '../context/RBACContext';
 import { useBreadcrumbExtra } from '../components/Breadcrumbs';
 import { apiEventSource, apiJson } from '../utils/apiClient';
+import { EMPTY_SRC, EMPTY_TGT, useValidation } from './dataStudio/useValidation';
 import { useInPageLog } from './dataStudio/useInPageLog';
 import { fetchJson, formatWhen } from './dataStudio/shared/studioHelpers';
 import { SkeletonLine } from './dataStudio/shared/studioParts';
@@ -20,7 +21,8 @@ import {
 //
 // It is the StreamSets Extractor pane (dataStudio/streamsets) plus what the `studio` prop adds:
 // Validate + History tabs, source badges and last results in the list, a "Can validate" filter and the Validate actions.
-// Validation state lives here (useValidation), so a run carries on while you switch tabs or pipelines.
+// Validation state comes from useValidation (dataStudio/useValidation.js); runs belong to the server, so they carry on
+// while you switch tabs or pipelines, close the tab, or the session expires.
 //
 // Permissions: the page needs runStreamsetsExtractor; Validate needs runITChecks (logins from the pipeline also
 // viewStreamsetsSecrets); History and last results need viewITChecks. Locked tabs stay visible and say why.
@@ -2920,215 +2922,6 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 .pvs-empty p { max-width: 460px; margin: 0 auto; }
 `;
 
-/* ==================== validation state ======================================== */
-
-// Validation state for Pipeline Studio. Lives on the page (not in the Validate tab) so a run keeps going
-// while you look at the flow, other tabs or other pipelines. One pipeline at a time, like the server allows.
-// Backend: /api/pipeline-validation (pipeline_validation.py).
-
-const EMPTY_SRC = { user: '', password: '', connection: '' };
-const EMPTY_TGT = { account: '', user: '', role: '', warehouse: '', private_key: '', private_key_password: '' };
-const MAX_LOG = 3000;
-const failRunning = (r) => Object.fromEntries(['extract', 'review', 'validate', 'write'].map((k) => [k, r[k] === 'running' || r[k] === 'pending' ? 'failed' : r[k]]));
-const guessDb = (name = '') => (/maria|mysql|haq/i.test(name) ? 'haq' : /lift|mssql|sqlsvr|sql_?server/i.test(name) ? 'lift' : /rim/i.test(name) ? 'rimdocs' : 'insight7');
-const DB_FOR_SOURCE = { MariaDB: 'haq', 'SQL Server': 'lift' };
-const errText = (e, fallback) => e?.detail || e?.message || fallback;
-
-function credsProblem(srcMode, src, tgtMode, tgt, cap, auto) {
-  if (srcMode === 'custom' && (!src.user.trim() || !src.password)) return 'Enter the source username and password';
-  if (tgtMode === 'custom') {
-    const miss = ['account', 'user', 'role', 'warehouse'].filter((k) => !tgt[k].trim());
-    if (miss.length) return `Enter the Snowflake ${miss.join(', ')}`;
-    if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(tgt.private_key)) return 'Paste the whole Snowflake private key (PEM, starting with -----BEGIN)';
-  }
-  const fromPipe = [srcMode === 'pipeline' && 'source', tgtMode === 'pipeline' && 'target'].filter(Boolean);
-  if (fromPipe.length) {
-    if (cap.status === 'loading' || cap.status === 'idle') return 'Reading the logins from the pipeline…';
-    if (cap.status === 'error') return cap.error;
-    const bad = fromPipe.find((sd) => !cap.data?.[sd]?.ok);
-    if (bad) return `The pipeline's ${bad === 'source' ? 'source' : 'Snowflake'} login can't be used - choose Config or My own for it`;
-    if (!cap.confirmed && !auto) return "Check the pipeline's logins and tick 'These logins are right'";
-  }
-  return '';
-}
-
-function useValidation({ canValidate, canHistory }) {
-  const [setup, setSetup] = useState(null);
-  const [setupErr, setSetupErr] = useState('');
-  const [support, setSupport] = useState(null);   // {id: {ok, reason, source}}; null while checking
-  const [supportErr, setSupportErr] = useState('');
-  const [latest, setLatest] = useState(null);     // pipeline name -> {status, load_date}; null while loading
-  const [latestErr, setLatestErr] = useState('');
-
-  const [picked, setPicked] = useState(null);     // {id, name}
-  const [db, setDb] = useState('insight7');
-  const [writeOn, setWriteOn] = useState(false);  // "Write to Snowflake" - off unless the user turns it on
-  const [runMode, setRunMode] = useState('manual');   // auto: checks pass -> validates on its own; manual: user confirms
-  const [srcMode, setSrcMode] = useState('config');   // config | pipeline | custom
-  const [src, setSrc] = useState(EMPTY_SRC);
-  const [tgtMode, setTgtMode] = useState('config');
-  const [tgt, setTgt] = useState(EMPTY_TGT);
-  const [targetRole, setTargetRole] = useState('');
-  const [cap, setCap] = useState({ status: 'idle', data: null, error: '', confirmed: false, pipelineId: null });
-  const capSeq = useRef(0);
-  const [run, setRun] = useState(null);   // {extract, review, validate, write, logs, report, plan, result, writeInfo, errors, done, seconds}
-  const es = useRef(null);
-
-  const loadLatest = useCallback(() => {
-    if (!canHistory) return;
-    setLatestErr('');
-    apiJson('/api/pipeline-validation/latest').then((r) => setLatest(r.pipelines || {}))
-      .catch((e) => { setLatest((prev) => prev || {}); setLatestErr(errText(e, "Couldn't load the last results")); });
-  }, [canHistory]);
-
-  const load = useCallback(() => {
-    if (!canValidate) return;
-    setSetupErr('');
-    apiJson('/api/pipeline-validation/setup').then(setSetup).catch((e) => setSetupErr(errText(e, "Couldn't load the validation settings")));
-    // which pipelines can be validated; the list shows right away and the badges land when this does
-    setSupport(null);
-    setSupportErr('');
-    apiJson('/api/pipeline-validation/support').then(setSupport)
-      .catch((e) => { setSupport({}); setSupportErr(errText(e, "Couldn't check which pipelines can be validated")); });
-  }, [canValidate]);
-
-  useEffect(() => { load(); loadLatest(); }, [load, loadLatest]);
-  useEffect(() => () => es.current?.close(), []);
-
-  const running = !!run && !run.done;
-  const dbInfo = setup?.databases?.find((d) => d.id === db);
-  const blocked = !setup ? (setupErr || 'Loading…') : !setup.extractor?.ready ? setup.extractor.reason : dbInfo && !dbInfo.ready ? dbInfo.reason : '';
-  const canWrite = !!dbInfo?.can_write;
-  const wantWrite = writeOn && canWrite;   // switching to a config that can't write turns it off
-  const usesPipeline = srcMode === 'pipeline' || tgtMode === 'pipeline';
-  const canCapture = !!setup?.can_capture;
-  const loginProblem = credsProblem(srcMode, src, tgtMode, tgt, cap, runMode === 'auto');
-
-  // read the pipeline's own logins when asked for; a newer pick or "Read again" wins over an older answer
-  const readLogins = useCallback((pipe) => {
-    const seq = ++capSeq.current;
-    setCap({ status: 'loading', data: null, error: '', confirmed: false, pipelineId: pipe.id });
-    setTargetRole('');
-    apiJson('/api/pipeline-validation/capture', { method: 'POST', body: { pipeline_id: pipe.id } })
-      .then((d) => { if (capSeq.current === seq) setCap({ status: 'ok', data: d, error: '', confirmed: false, pipelineId: pipe.id }); })
-      .catch((e) => { if (capSeq.current === seq) setCap({ status: 'error', data: null, error: errText(e, "Couldn't read the pipeline's logins"), confirmed: false, pipelineId: pipe.id }); });
-  }, []);
-  useEffect(() => {
-    if (picked && usesPipeline && cap.pipelineId !== picked.id) readLogins(picked);
-  }, [picked, usesPipeline]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!canCapture && setup) { if (srcMode === 'pipeline') setSrcMode('config'); if (tgtMode === 'pipeline') setTgtMode('config'); }
-  }, [canCapture, setup]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // the Validate tab opened on a pipeline; results belong to the pipeline they were made for
-  const pick = useCallback((p) => {
-    if (running || !p || picked?.id === p.id) return;
-    es.current?.close();
-    setRun(null);
-    setPicked({ id: p.id, name: p.name });
-    setDb(DB_FOR_SOURCE[support?.[p.id]?.source] || guessDb(p.name));
-  }, [running, picked?.id, support]);
-
-  // POST bodies: logins must never end up in a URL (proxy / server access logs)
-  const buildBody = () => ({ pipeline_id: picked.id, db, write: wantWrite,
-    ...(srcMode === 'custom' ? { source: { user: src.user.trim(), password: src.password, connection: src.connection.trim() } } : {}),
-    ...(tgtMode === 'custom' ? { target: { ...tgt, account: tgt.account.trim(), user: tgt.user.trim(), role: tgt.role.trim(), warehouse: tgt.warehouse.trim() } } : {}),
-    // the server reads these again from the exact pipeline version the user confirmed; no secret comes from here
-    ...(usesPipeline && cap.data ? { captured: { commit_id: cap.data.commit_id, source: srcMode === 'pipeline', target: tgtMode === 'pipeline', target_role: targetRole.trim() } } : {}) });
-  // a review holds for one pipeline + config + logins; "Write to Snowflake" may still change after it
-  const reviewKey = (b) => JSON.stringify({ ...b, write: undefined });
-  const curKey = picked && !loginProblem ? reviewKey(buildBody()) : null;
-
-  const openStream = (path, body) => {
-    es.current?.close();
-    const stream = apiEventSource(path, { method: 'POST', body });
-    es.current = stream;
-    const patch = (fn) => setRun((r) => (r && es.current === stream ? fn(r) : r));
-    // log lines arrive fast; paint them in batches so a chatty run doesn't re-render per line
-    const buf = {};
-    let timer = 0;
-    const flush = () => {
-      clearTimeout(timer); timer = 0;
-      const add = Object.entries(buf).map(([k, v]) => [k, v.splice(0)]).filter(([, v]) => v.length);
-      if (add.length) patch((r) => ({ ...r, logs: { ...r.logs, ...Object.fromEntries(add.map(([k, v]) => [k, [...(r.logs[k] || []), ...v].slice(-MAX_LOG)])) } }));
-    };
-    const finish = (fn) => { flush(); patch(fn); stream.close(); };
-    stream.onmessage = (e) => {
-      let ev;
-      try { ev = JSON.parse(e.data); } catch { return; }
-      if (ev.type === 'log') { (buf[ev.step] = buf[ev.step] || []).push(`${new Date().toLocaleTimeString([], { hour12: false })}\t${ev.message}`); if (!timer) timer = setTimeout(flush, 200); }
-      else if (ev.type === 'step') patch((r) => ({ ...r, [ev.step]: ev.state }));
-      else if (ev.type === 'extract') patch((r) => ({ ...r, report: ev.report }));
-      else if (ev.type === 'plan') patch((r) => ({ ...r, plan: ev.plan, token: ev.token, expiresAt: ev.expires_in ? Date.now() + ev.expires_in * 1000 : null }));
-      else if (ev.type === 'result') patch((r) => ({ ...r, result: ev.result }));
-      else if (ev.type === 'write') { patch((r) => ({ ...r, writeInfo: ev })); if (ev.written) setTimeout(loadLatest, 0); }
-      else if (ev.type === 'error') patch((r) => ({ ...r, errors: [...r.errors, ev.message] }));
-      else if (ev.type === 'done') finish((r) => ({ ...r, done: true, seconds: ev.seconds }));
-    };
-    stream.onerror = (e) => finish((r) => ({ ...r, ...failRunning(r), done: true, errors: [...r.errors, e?.message || `Connection failed${e?.status ? ` (${e.status})` : ''}`] }));
-    stream.onend = () => finish((r) => (r.done ? r : { ...r, ...failRunning(r), done: true, errors: [...r.errors, 'Connection closed before the run finished'] }));
-  };
-
-  // 1) extract the pipeline and show what would be compared
-  const start = () => {
-    if (!picked || running || loginProblem || blocked) return;
-    const body = buildBody();
-    setRun({ pipelineId: picked.id, extract: 'pending', review: 'pending', validate: null, write: null, writeTarget: null, logs: {}, report: null, plan: null,
-      token: null, expiresAt: null, key: reviewKey(body), confirmed: false, auto: runMode === 'auto', result: null, writeInfo: null, errors: [], done: false, startedAt: Date.now() });
-    openStream('/api/pipeline-validation/prepare', { ...body, write: false });
-  };
-  // 2) the user checked it: validate that same extract
-  const confirm = () => {
-    if (!run?.token || running || loginProblem) return;
-    const body = buildBody();
-    if (reviewKey(body) !== run.key) return;
-    const token = run.token;
-    setRun((r) => ({ ...r, token: null, confirmed: true, validate: 'pending', write: wantWrite ? 'pending' : null, writeTarget: wantWrite ? dbInfo : null,
-      result: null, writeInfo: null, errors: [], done: false, seconds: null }));
-    openStream('/api/pipeline-validation/run', { ...body, token });
-  };
-  const stop = () => {
-    if (!es.current || !window.confirm(`Stop validating ${picked?.name || 'this pipeline'}? Nothing more will be compared or written to Snowflake.`)) return;
-    es.current.close();   // the server stops the extract / validation scripts as soon as the stream drops (and audits it)
-    setRun((r) => r && { ...r, ...failRunning(r), done: true, errors: [...r.errors, 'Stopped by you'] });
-  };
-  const cancel = () => setRun(null);
-
-  // a waiting review: still valid? (re-checked every 30s so "expired" shows up on its own)
-  const [now, setNow] = useState(Date.now());
-  const awaiting = !!(run && run.done && run.token && !run.confirmed);
-  useEffect(() => {
-    if (!awaiting) return undefined;
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, [awaiting]);
-  const reviewExpired = awaiting && run.expiresAt && now > run.expiresAt;
-  const reviewStale = awaiting && curKey !== run.key;
-  // Auto: the review checked out -> validate right away (same server-side checks as a manual Confirm)
-  useEffect(() => {
-    if (run?.auto && awaiting && !reviewExpired && !reviewStale && !loginProblem) confirm();
-  }, [run?.auto, awaiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  const confirmBlocked = reviewExpired ? 'This review has expired - extract & review again'
-    : reviewStale ? 'The pipeline, config or logins changed after this review - extract & review again' : loginProblem;
-
-  // Leaving the page mid-run would silently drop it - ask first
-  useEffect(() => {
-    if (!running) return undefined;
-    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [running]);
-
-  const reloadBoard = useCallback(() => { load(); loadLatest(); }, [load, loadLatest]);
-  return {
-    canValidate, canHistory, setup, setupErr, support, supportErr, latest, latestErr, reload: load, reloadBoard,
-    picked, pick, running, run, awaiting, confirmBlocked, blocked, loginProblem,
-    db, setDb, dbInfo, canWrite, wantWrite, setWriteOn, runMode, setRunMode,
-    srcMode, setSrcMode, src, setSrc, tgtMode, setTgtMode, tgt, setTgt, targetRole, setTargetRole,
-    cap, setCap, readLogins, canCapture, start, confirm, stop, cancel,
-  };
-}
-
 /* ==================== Validate tab ============================================ */
 
 // The Validate tab: settings + logins -> extract & review -> confirm -> validate -> (write) -> results.
@@ -3539,7 +3332,11 @@ function LiveLog({ run, onStop }) {
           ))}
         </span>
         <span className="ss-push pvs-sub">{run.validate && total ? `${done} / ${total} tables` : `${lines.length} lines`}</span>
-        {!run.done && <button type="button" className="ss-btn ss-btn-sm pvs-stop" onClick={onStop}><span className="pvs-spin" />Stop</button>}
+        {!run.done && (
+          <button type="button" className="ss-btn ss-btn-sm pvs-stop" onClick={onStop} disabled={!run.id || run.stopping}>
+            <span className="pvs-spin" />{run.stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        )}
         {lines.length > 0 && (
           <button type="button" className="ss-ibtn" title="Copy this log" aria-label="Copy this log"
             onClick={() => navigator.clipboard?.writeText(lines.map((l) => l.replace('\t', ' ')).join('\n')).catch(() => {})}><Svg name="copy" /></button>
@@ -3663,9 +3460,9 @@ const download = (data, name) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);   // revoking at once can cancel the download in some browsers
 };
 
-function ValidatePanel({ v, detail, onOpenPipeline }) {
+function ValidatePanel({ v, detail }) {
   const sv = v.support?.[detail.id];
-  // the tab opened on this pipeline: make it the one the settings and run belong to (unless another is running)
+  // the tab opened on this pipeline: make it the one the settings and run belong to (and pick up a run going on for it)
   useEffect(() => { if (v.canValidate && sv?.ok !== false) v.pick(detail); }, [detail.id, v.running, sv?.ok]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!v.canValidate) {
@@ -3673,18 +3470,6 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
   }
   if (sv?.ok === false) {
     return <div className="pvs-empty"><div><b>This pipeline can&apos;t be validated</b><p>{sv.reason}. Only Oracle, MariaDB or SQL Server → Snowflake pipelines are supported. You can still view and extract it.</p></div></div>;
-  }
-  if (v.running && v.picked && v.picked.id !== detail.id) {
-    return (
-      <div className="pvs-empty"><div>
-        <b>A validation is running for {v.picked.name}</b>
-        <p>One pipeline at a time. Wait for it to finish, open it to follow along, or stop it.</p>
-        <div className="pvs-foot" style={{ justifyContent: 'center', borderTop: 0 }}>
-          <button type="button" className="ss-btn" onClick={() => onOpenPipeline(v.picked.id)}>Open {v.picked.name}</button>
-          <button type="button" className="ss-btn pvs-stop" onClick={v.stop}><span className="pvs-spin" />Stop it</button>
-        </div>
-      </div></div>
-    );
   }
   if (!v.picked || v.picked.id !== detail.id) return null;
 
@@ -3775,7 +3560,9 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
           <Journey steps={steps} />
           <div className="pvs-go">
             {running ? (
-              <button type="button" className="ss-btn pvs-stop pvs-go-btn" onClick={v.stop}><span className="pvs-spin" />Stop</button>
+              <button type="button" className="ss-btn pvs-stop pvs-go-btn" onClick={v.stop} disabled={!run?.id || run.stopping}>
+                <span className="pvs-spin" />{run?.stopping ? 'Stopping…' : 'Stop'}
+              </button>
             ) : (
               <button type="button" className={`ss-btn pvs-go-btn${run ? '' : ' ss-btn-primary'}`} onClick={v.start} disabled={!!v.blocked || !!v.loginProblem}>
                 <Svg name="shield" />{goLabel}
@@ -3783,11 +3570,26 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
             )}
             <p className={(v.blocked || v.loginProblem) && !running ? 'pvs-bad' : 'pvs-sub'}>
               {!running && (v.blocked || v.loginProblem) ? v.blocked || v.loginProblem
-                : running ? 'Running - other tabs and pipelines stay usable.'
+                : running ? 'Runs on the server: close the tab or leave the page, it carries on and shows here when you come back.'
                   : v.runMode === 'auto' ? 'Runs to the end unless a check fails.' : 'Nothing is compared until you confirm.'}
             </p>
           </div>
         </div>
+
+        {run?.notice && <div className="pvs-banner is-wait">{run.notice} - showing that run.</div>}
+        {run && !run.mine && (
+          <div className="pvs-banner is-wait">
+            <span>{run.done ? 'Validated' : 'Being validated'} by <b>{run.startedBy || 'someone else'}</b>, started {whenFull(new Date(run.startedAt).toISOString())}.
+              {!run.done && ' You can watch it here, or stop it.'}</span>
+          </div>
+        )}
+        {run?.reconnecting && <div className="pvs-banner is-wait"><span className="pvs-spin" />Connection dropped - reconnecting. The validation keeps running on the server.</div>}
+        {run?.detached && (
+          <div className="pvs-banner is-bad">
+            <span>Lost the live view of this run. It keeps running on the server.</span>
+            <button type="button" className="ss-link" onClick={v.reconnect}>Reconnect</button>
+          </div>
+        )}
 
         {!run && (
           <div className="pvs-idle">
@@ -3826,7 +3628,7 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
               <a className="ss-link" href={`/dqe?check=IT_Checks&run=${encodeURIComponent(run.writeInfo.load_date)}`}>Open in IT Checks ↗</a>
             </div>
           ) : run.writeInfo ? <div className="pvs-banner is-bad">Not written: {run.writeInfo.reason}</div>
-            : <div className="pvs-banner is-wait"><span className="pvs-spin" />After validation, writes to {run.writeTarget?.table}</div>
+            : <div className="pvs-banner is-wait"><span className="pvs-spin" />After validation, writes to {(run.writeTarget || v.setup?.databases?.find((d) => d.id === run.db))?.table || 'IT Checks'}</div>
         )}
         {run?.confirmed && run.errors.length > 0 && <div className="pvs-banner is-bad" style={{ display: 'block' }}>{run.errors.map((m, i) => <div key={i}>{m}</div>)}</div>}
         {resultsReady && <Results result={run.result} seconds={run.seconds} onDownload={() => download(run.result, `${safeName}_validation.json`)} />}
@@ -3857,7 +3659,7 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
                   ? <ReviewPlan plan={run.plan} hideProblems={!!autoStop} />
                   : !run.done && <p className="pvs-sub" style={{ margin: 0 }}>{run.extract === 'done' ? 'Working out what will be compared and testing both logins…' : 'Extracting the pipeline from StreamSets…'}</p>}
                 {!run.confirmed && !autoStop && run.errors.map((m, i) => <p key={i} className="pvs-bad" style={{ margin: '8px 0 0' }}>{m}</p>)}
-                {run.done && !run.confirmed && !run.token && run.plan && !run.auto && (
+                {run.done && !run.confirmed && !run.token && run.plan?.some((p) => !p.ok) && !run.auto && (
                   <p className="pvs-bad" style={{ margin: '10px 0 0' }}>This can&apos;t be validated as it is - fix the problem above (or pick other logins) and extract &amp; review again.</p>
                 )}
               </div>
@@ -3953,9 +3755,9 @@ const RESULT_LANE = { CRITICAL: 'attention', ERROR: 'attention', FAULTY: 'attent
 const LANE = { crit: '#eb1700', warn: '#e0a100', pass: '#328714', fresh: '#a39992', cant: '#cbc4bc', ora: '#c74634', mdb: '#0f68b2', mss: '#8c3bbb' };
 
 // The tabs read the validation state from context, so the pane's memoised parts don't re-render on every log line.
-function ValidateTab({ detail, navigate }) {
+function ValidateTab({ detail }) {
   const v = useContext(Validation);
-  return <ValidatePanel v={v} detail={detail} onOpenPipeline={(id) => navigate({ pipeline: id, stage: null })} />;
+  return <ValidatePanel v={v} detail={detail} />;
 }
 function HistoryTab({ detail }) {
   const v = useContext(Validation);
@@ -3968,10 +3770,15 @@ export default function PipelineValidation() {
   const canValidate = hasPermission('runITChecks');
   const canHistory = hasPermission('viewITChecks');
   const v = useValidation({ canValidate, canHistory });
-  const { support, latest, running, supportErr, latestErr, reloadBoard } = v;
-  const pickedId = v.picked?.id;
-  const stopRef = useRef(v.stop);
-  stopRef.current = v.stop;   // header / list are memoised; this always calls the current run's stop
+  const { support, latest, supportErr, latestErr, reloadBoard, liveRuns, stopRun } = v;
+  // validations running now, anyone's: the list says who, the header can stop them (the server owns every run)
+  const live = useMemo(() => {
+    const m = new Map((liveRuns || []).map((r) => [r.pipeline_id, r]));
+    if (v.run && !v.run.done && v.run.id && v.run.pipelineId && !m.has(v.run.pipelineId)) {
+      m.set(v.run.pipelineId, { id: v.run.id, pipeline_id: v.run.pipelineId, pipeline_name: v.run.pipelineName, started_by: v.run.startedBy, mine: v.run.mine });
+    }
+    return m;
+  }, [liveRuns, v.run]);
 
   const latestByName = useMemo(() => new Map(Object.entries(latest || {}).map(([k, x]) => [k.toLowerCase(), x])), [latest]);
 
@@ -3983,7 +3790,7 @@ export default function PipelineValidation() {
       brand: { icon: 'shield', title: 'Pipeline Studio', sub: 'View a StreamSets pipeline, extract it, and validate it against Snowflake' },
       views: [
         { id: 'validate', label: 'Validate', icon: 'shield', locked: canValidate ? null : 'Needs the runITChecks permission',
-          render: (detail, navigate) => <ValidateTab detail={detail} navigate={navigate} /> },
+          render: (detail) => <ValidateTab detail={detail} /> },
         { id: 'history', label: 'History', icon: 'clock', locked: canHistory ? null : 'Needs the viewITChecks permission',
           render: (detail) => <HistoryTab detail={detail} /> },
       ],
@@ -4042,7 +3849,7 @@ export default function PipelineValidation() {
           const [text, cls] = !canValidate ? ['SRC', 'is-any'] : !s ? [supportErr ? '?' : '··', ''] : cant ? ['—', ''] : SOURCE_BADGE[s.source] || ['SRC', 'is-any'];
           const title = !canValidate ? 'Source' : !s ? (supportErr ? "Couldn't check the source" : 'Checking…') : cant ? `Can't validate: ${s.reason}`
             : `Source: ${s.source || 'decided when it runs'}${s.guessed ? ' (going by its name - the run confirms it)' : ''}`;
-          const busy = running && pickedId === p.id;
+          const busy = live.get(p.id);
           return {
             lead: <span className={`pvs-badge ${cls}${s?.guessed ? ' is-guess' : ''}`} title={title}>{text}</span>,
             end: cant && /target/i.test(s.reason || '') ? '?' : 'SF',
@@ -4051,16 +3858,19 @@ export default function PipelineValidation() {
             tail: l ? (mode === 'result'
               ? <span className="pvs-when" style={{ '--c': (STATUS[l.status] || [])[2] }} title={`Validated ${shortDate(l.load_date)}`}><i />{(STATUS[l.status] || [l.status])[0]} · {relativeDay(String(l.load_date).replace(' ', 'T'))}</span>
               : <span title={`Last validated ${shortDate(l.load_date)}`}><StatusPill s={l.status} /></span>) : null,
-            note: busy ? <span className="ss-tag ss-tag-red">● validating</span> : cant ? <span className="pvs-why">{s.reason}</span> : null,
+            note: busy ? <span className="ss-tag ss-tag-red" title={`Started by ${busy.started_by || 'someone'}`}>● validating{busy.mine ? '' : ` · ${busy.started_by || 'someone'}`}</span>
+              : cant ? <span className="pvs-why">{s.reason}</span> : null,
           };
         },
       } : null,
       headerActions: (detail, navigate) => {
         const s = verdict(detail.id);
         const why = !canValidate ? 'Needs the runITChecks permission' : s?.ok === false ? s.reason : null;
-        if (running && pickedId === detail.id) {
+        const now = live.get(detail.id);
+        if (now && canValidate) {
           return (
-            <button type="button" className="ss-btn pvs-stop" title="Stop the validation running for this pipeline" onClick={() => stopRef.current()}>
+            <button type="button" className="ss-btn pvs-stop" title={`Stop the validation ${now.mine ? 'you started' : `${now.started_by || 'someone'} started`}`}
+              onClick={() => stopRun(now.id, detail.name, now.mine ? '' : now.started_by)}>
               <span className="pvs-spin" />Stop validation
             </button>
           );
@@ -4075,14 +3885,14 @@ export default function PipelineValidation() {
       headerNote: (detail) => {
         const s = verdict(detail.id);
         const l = canHistory && last(detail.name);
-        const busy = running && pickedId === detail.id;
+        const busy = live.get(detail.id);
         if (!canValidate && !l) return null;
         return (
           <div className="pvs-hnote">
             {canValidate && !s && <span className="pvs-sub">Checking whether it can be validated…</span>}
             {canValidate && s?.ok === false && <><span className="pvs-pill is-warn">Can&apos;t validate: {s.reason}</span><span className="pvs-sub">You can still view and extract it</span></>}
             {canValidate && s && s.ok !== false && <span className="pvs-pill is-src">{s.source || 'Source'} → Snowflake · can be validated</span>}
-            {busy && <span className="pvs-sub"><span className="pvs-spin" /> Validating now</span>}
+            {busy && <span className="pvs-sub"><span className="pvs-spin" /> Validating now{busy.mine ? '' : ` · started by ${busy.started_by || 'someone'}`}</span>}
             {l && <span>Last validated {shortDate(l.load_date)} <StatusPill s={l.status} /></span>}
           </div>
         );
@@ -4097,7 +3907,7 @@ export default function PipelineValidation() {
         );
       },
     };
-  }, [canValidate, canHistory, support, latest, latestByName, supportErr, latestErr, reloadBoard, running, pickedId]);
+  }, [canValidate, canHistory, support, latest, latestByName, supportErr, latestErr, reloadBoard, live, stopRun]);
 
   return (
     <Validation.Provider value={v}>

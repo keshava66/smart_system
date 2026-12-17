@@ -951,8 +951,10 @@ if _IT_SCRIPT_DIR and _IT_SCRIPT_DIR not in sys.path:
 # ── Pipeline Studio: validation routes (separate file — edit pipeline_validation.py) ──
 # Optional: a deployment without Pipeline Studio (no pipeline_validation.py) still starts; anything
 # else that fails to import (a missing dependency of it) still stops startup, so it gets noticed.
+_pipeline_studio_shutdown = None
 try:
     from pipeline_validation import pipeline_validation_router, set_pipeline_validation_dependencies
+    from pipeline_validation import shutdown as _pipeline_studio_shutdown
 except ModuleNotFoundError as e:
     if e.name != "pipeline_validation":
         raise
@@ -6246,6 +6248,8 @@ def _start_background_warmers():
 def shutdown_event():
     """Close all connections on shutdown"""
     _it_shutdown()
+    if _pipeline_studio_shutdown:
+        _pipeline_studio_shutdown()   # Pipeline Studio runs this server owns: stopped and closed, not left to the reaper
     shutdown_ingestion()
     if bdc_connection_manager and bdc_connection_manager.available:
         logger.info("Closing BDC Snowflake connections...")

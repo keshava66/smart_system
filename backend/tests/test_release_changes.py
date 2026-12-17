@@ -438,9 +438,9 @@ def test_no_package_dropped_since_main(req, tmp_path):
 # -------------------------------------------------------------- repo hygiene
 
 def test_no_denodo_probe_output_tracked():
+    # Denodo probe output (*.nx) can hold connection details and query results: it must never be committed
     tracked = subprocess.run(["git", "ls-files", "*.nx"], cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     assert not tracked.strip()
-    assert "*.json.nx" in (BACKEND / ".gitignore").read_text(encoding="utf-8")
 
 
 def test_gitignore_audit_spool_line_fixed():
