@@ -1,0 +1,531 @@
+/*
+ * DQE welcome screen.
+ *
+ * The page lives inside <main>, under the breadcrumb and beside the sidebar,
+ * so every breakpoint is a container query on .dqw-frame (the space the page
+ * really has), never the window. Big work areas scale the whole layout with
+ * --z (set from gateScene.js), and --vw / --vh undo that scale so viewport-like
+ * sizes inside the zoomed layer aren't scaled twice.
+ *
+ * Motion follows the portal's own setting (html.reduce-motion), not the OS one.
+ */
+
+.dqw-frame {
+  container: dqw / size;
+  position: relative;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.dqw {
+  --vw: calc(1cqw / var(--z, 1));
+  --vh: calc(1cqh / var(--z, 1));
+  --bg: #fff;
+  --surface: #fff;
+  --paper: #fcfaf9;
+  --ink: #272423;
+  --ink-2: #625954;   /* body text, AA on white and on the paper */
+  --ink-3: #756b67;   /* small labels, AA at 11px */
+  --ink-4: #a39992;   /* decoration only, never text */
+  --ink-5: #cbc4bc;
+  --line: #e9e3df;
+  --red: #eb1700;
+  --red-text: #c41400; /* J&J red deepened so small red text passes AA */
+  --blue: #0f68b2;
+  --green: #328714;
+  --orange: #ff6017;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --fluid: var(--ease-out);
+  --edge: 56px;
+  --gx: 66%;
+  --gy: 42%;
+  position: relative;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'JohnsonText', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+  overflow: hidden;
+}
+/* a damped spring, about 2% overshoot: reads as liquid, not bouncy */
+@supports (transition-timing-function: linear(0, 1)) {
+  .dqw { --fluid: linear(0, .015 2%, .08 5%, .214 9%, .405 14%, .618 20%, .805 27%, .935 35%, 1.001 44%, 1.02 54%, 1.016 65%, 1.007 77%, 1.001 90%, 1); }
+}
+.dqw :where(*, *::before, *::after) { box-sizing: border-box; }
+.dqw :where(p, h1, h2, ol, ul, li) { margin: 0; padding: 0; }
+.dqw :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; touch-action: manipulation; }
+.dqw :where(::selection) { background: rgba(235, 23, 0, .16); }
+.dqw-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* ---------- backdrop: warm light around the gate, and the scene ---------- */
+.dqw-sky, .dqw-scene { position: absolute; top: 0; left: 0; pointer-events: none; }
+.dqw-sky {
+  width: 100%;
+  height: 60%;
+  background:
+    radial-gradient(ellipse calc(3.15 * var(--radius, 60px)) calc(.39 * var(--radius, 60px)) at var(--gx) calc(var(--gy) + 3.02 * var(--radius, 60px)), #80342530, transparent 88%),
+    radial-gradient(ellipse calc(5.4 * var(--radius, 60px)) calc(1.15 * var(--radius, 60px)) at var(--gx) calc(var(--gy) + 2.84 * var(--radius, 60px)), #f06a3c14, transparent),
+    radial-gradient(ellipse 29% 63% at calc(var(--gx) + 14%) var(--gy), #c5e6ff80, transparent),
+    radial-gradient(ellipse 30% 60% at calc(var(--gx) - 9%) var(--gy), #ffcab781, transparent),
+    var(--paper);
+}
+.dqw-scene { display: block; }
+.dqw-scene-slot { position: absolute; inset: 0; pointer-events: none; }
+
+/* ---------- page: the story on top, the choice along the bottom ---------- */
+.dqw-app, .dqw-rows { zoom: var(--z, 1); }
+.dqw-app { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: calc(100 * var(--vh)); }
+
+.dqw-hero { flex: 1; position: relative; isolation: isolate; display: flex; flex-direction: column; padding: 36px var(--edge) 0; }
+/* paper under the copy, so the scene never sits behind words */
+.dqw-hero::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, var(--paper) calc(var(--copy-edge, 32vw) - 8px), transparent calc(var(--copy-edge, 32vw) + min(calc(11 * var(--vw)), 182px)));
+}
+/* and a soft floor into the suites bar */
+.dqw-hero::after {
+  content: ''; position: absolute; inset: auto 0 0; height: 40px; z-index: -1; pointer-events: none;
+  background: linear-gradient(0deg, var(--paper), transparent);
+}
+.dqw-logo { display: block; width: 190px; height: auto; align-self: flex-start; user-select: none; animation: dqw-up .7s var(--ease-out) backwards; }
+.dqw-hero-main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-width: 0; padding: 32px 0 40px; }
+
+.dqw-eyebrow {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 24px;
+  font-size: 11px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; color: var(--blue);
+  animation: dqw-up .7s .2s var(--ease-out) backwards;
+}
+.dqw-eyebrow i { flex: none; width: 28px; height: 1.5px; background: var(--red); transform-origin: left; animation: dqw-draw .8s .1s var(--ease-out) backwards; }
+
+.dqw-h1 {
+  font-family: 'JohnsonDisplay', Georgia, serif; font-weight: 700;
+  font-size: clamp(54px, min(calc(6.15 * var(--vw)), calc(10 * var(--vh))), 110px);
+  letter-spacing: -.038em; line-height: .96; color: var(--ink);
+}
+.dqw-ln { display: block; overflow: hidden; white-space: nowrap; padding: 0 .14em .24em 0; margin-bottom: -.24em; }
+.dqw-ln > span { display: block; animation: dqw-rise .82s .11s var(--ease-out) backwards; }
+/* gradient text only paints inside its own box: padded so the italic g keeps its tail */
+.dqw-ln-b > span {
+  font-weight: 300; font-style: italic; line-height: .98; width: max-content;
+  padding: 0 .08em .22em 0; margin-bottom: -.22em;
+  background: linear-gradient(100deg, #eb1700 0%, #eb1700 36%, #ff6a4d 50%, #eb1700 64%, #eb1700 100%);
+  background-size: 260% 100%; background-position: 100% 0;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: dqw-rise .86s .21s var(--ease-out) backwards, dqw-sheen 1.55s .85s var(--ease-io) 1;
+}
+.dqw-lede {
+  margin: 26px 0 30px; max-width: min(454px, calc(35 * var(--vw)));
+  font-weight: 400; font-size: 17px; line-height: 1.6; letter-spacing: -.005em; color: var(--ink-2);
+  text-wrap: balance;
+  animation: dqw-up .74s .32s var(--ease-out) backwards;
+}
+.dqw-envs { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; list-style: none; animation: dqw-up .74s .41s var(--ease-out) backwards; }
+.dqw-envs-label { margin-right: 4px; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+.dqw-env {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px; border-radius: 999px;
+  background: rgba(255, 255, 255, .8); border: 1px solid #eae3de; box-shadow: 0 3px 8px #5e311406;
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--ink);
+}
+.dqw-env i { flex: none; width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 3px #f1f4f7; }
+
+/* ---------- the suites bar ---------- */
+.dqw-bar {
+  position: relative; z-index: 2; background: #fff;
+  border-top: 1px solid #ede5e0; box-shadow: 0 -12px 38px #90694706;
+  padding: 26px var(--edge) 0;
+}
+.dqw-bar-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 18px; }
+.dqw-kicker { margin-bottom: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: #856f64; animation: dqw-up .7s .4s var(--ease-out) backwards; }
+.dqw-bar h2 {
+  margin: 0; font-family: 'JohnsonDisplay', Georgia, serif; font-weight: 700;
+  font-size: clamp(22px, calc(1.78 * var(--vw)), 27px); line-height: 1.1; letter-spacing: -.02em; color: var(--ink);
+  animation: dqw-up .7s .45s var(--ease-out) backwards;
+}
+.dqw-keys { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); white-space: nowrap; animation: dqw-up .7s .52s var(--ease-out) backwards; }
+.dqw-keys kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px;
+  border-radius: 6px; border: 1px solid var(--line); border-bottom-width: 2px; background: #fffcfb;
+  font-family: inherit; font-size: 11px; font-weight: 700; color: var(--ink-2);
+}
+
+.dqw-suites {
+  display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); list-style: none;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.dqw-suites > li { display: flex; min-width: 0; animation: dqw-up .8s var(--ease-out) backwards; }
+/* the divider belongs to the card, so the pointer never lands in a gap */
+.dqw-suites > li + li .dqw-suite { border-left: 1px solid var(--line); }
+.dqw-suite {
+  --c: var(--red);
+  position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column;
+  padding: 20px clamp(14px, calc(1.28 * var(--vw)), 23px) 24px;
+  text-align: left; cursor: pointer; outline: none;
+  transition: background-color .35s var(--ease-out), box-shadow .4s;
+}
+/* the red rail draws across the top of the lit card */
+.dqw-suite::before {
+  content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 3px; background: var(--red);
+  transform: scaleX(0); transform-origin: left; transition: transform .48s var(--fluid);
+}
+/* .is-on is the one lit state (pointer, keyboard focus, launch), so the card, the gate and its caption always agree */
+.dqw-suite.is-on { background: #fff8f6; box-shadow: inset 0 -3px 16px #ed3f1304; }
+.dqw-suite.is-on::before { transform: scaleX(1); }
+.dqw-suite:focus-visible { box-shadow: inset 0 0 0 2px var(--red); }
+.dqw-suite:active { background: #ffe9e6; transition-duration: .12s; }
+
+.dqw-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.dqw-num {
+  font-family: 'JohnsonDisplay', Georgia, serif; font-weight: 300; font-style: italic; font-size: 30px; line-height: 1;
+  color: #a19289; transition: color .4s var(--ease-out);
+}
+.dqw-suite.is-on .dqw-num { color: var(--red); }
+.dqw-name {
+  display: flex; align-items: flex-start; gap: 9px; width: 100%; margin-top: 22px;
+  font-family: 'JohnsonDisplay', Georgia, serif; font-weight: 700; font-size: clamp(15px, calc(1.16 * var(--vw)), 18px);
+  line-height: 1.2; color: var(--ink); overflow-wrap: anywhere;
+  transition: transform .48s var(--fluid);
+}
+.dqw-nt { min-width: 0; text-wrap: balance; }
+.dqw-ico {
+  display: inline-block; flex: none; width: 1em; height: 1em; background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat;
+}
+.dqw-name-ico { font-size: 16px; margin-top: .12em; color: var(--red); }
+.dqw-beta {
+  display: inline-block; margin-left: 8px; vertical-align: .12em;
+  font-family: 'JohnsonText', Arial, sans-serif; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 999px; color: var(--red-text); background: rgba(235, 23, 0, .08); border: 1px solid rgba(235, 23, 0, .25);
+}
+.dqw-desc {
+  flex: 1; width: 100%; margin-top: 6px; padding-right: 8px;
+  font-size: clamp(13px, calc(.945 * var(--vw)), 14.5px); line-height: 1.5; letter-spacing: .004em; color: #6b615c;
+  overflow-wrap: anywhere; transition: transform .48s var(--fluid);
+}
+/* the suite's own figure from its latest run */
+.dqw-stat {
+  display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 7px; row-gap: 2px;
+  margin-top: 10px; padding: 8px 22px 0 0; border-top: 1px dashed var(--line);
+  font-size: 11.5px; line-height: 1.3; color: var(--ink-3);
+  transition: transform .48s var(--fluid);
+  animation: dqw-fade .5s var(--ease-out) backwards;
+}
+.dqw-stat b {
+  font-family: 'JohnsonDisplay', Georgia, serif; font-weight: 700; font-size: 18px; letter-spacing: -.01em;
+  color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.dqw-stat.is-warn b::before, .dqw-stat.is-bad b::before, .dqw-stat.is-ok b::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 3px 0; border-radius: 50%; vertical-align: middle;
+  background: var(--green);
+}
+.dqw-stat.is-warn b::before { background: #d68a00; }
+.dqw-stat.is-bad b::before { background: var(--red); }
+.dqw-stat.is-loading { border-top-color: transparent; }
+.dqw-stat.is-loading b, .dqw-stat.is-loading span {
+  display: block; height: 12px; border-radius: 4px; background: linear-gradient(90deg, #f3efec 25%, #faf7f5 50%, #f3efec 75%);
+  background-size: 200% 100%; animation: dqw-shimmer 1.4s linear infinite;
+}
+.dqw-stat.is-loading b { width: 56px; height: 16px; }
+.dqw-stat.is-loading span { width: 90px; }
+.dqw-suite.is-on .dqw-stat { transform: translateY(calc(-1 * var(--lift, 2px))); }
+
+/* --lift and --nudge are 2px and 4px rounded to whole device pixels, so lifted text rests sharp */
+.dqw-suite.is-on :is(.dqw-name, .dqw-desc) { transform: translateY(calc(-1 * var(--lift, 2px))); }
+.dqw-chev {
+  position: absolute; right: 10px; bottom: 9px; font-size: 12px; color: var(--ink-4);
+  transition: transform .48s var(--fluid), color .4s var(--ease-out);
+}
+.dqw-suite.is-on .dqw-chev { color: var(--red); transform: translateX(var(--nudge, 4px)); }
+/* press: the lift settles back fast, then springs up again on release */
+.dqw-suite:active :is(.dqw-name, .dqw-desc, .dqw-chev) { transform: none; transition-duration: .15s; }
+
+.dqw-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 24px; flex-wrap: wrap; padding: 16px 0 max(18px, env(safe-area-inset-bottom)); }
+.dqw-asof {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 11px; color: var(--ink-3);
+  animation: dqw-fade .6s var(--ease-out) backwards;
+}
+.dqw-asof i { position: relative; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.dqw-asof i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--green); animation: dqw-pulse 2.6s ease-out infinite; }
+.dqw.is-still .dqw-asof i::after { display: none; }
+.dqw-legal {
+  font-weight: 400; font-size: 11px; letter-spacing: .02em; color: var(--ink-3);
+  animation: dqw-fade .65s .62s both;
+}
+
+/* ---------- micro diagrams ---------- */
+.dqw-viz {
+  display: block; flex: none; width: 60px; height: 30px; overflow: visible;
+  color: color-mix(in srgb, var(--c) 54%, #bbb6b0); opacity: .85;
+  transition: color .5s var(--ease-out), opacity .5s var(--ease-out);
+}
+.dqw-suite.is-on .dqw-viz { color: var(--c); opacity: 1; }
+.dqw-viz .ln0 { fill: none; stroke: currentColor; stroke-width: 1; opacity: .26; }
+.dqw-viz .base { stroke: currentColor; opacity: .4; }
+.dqw-viz .bars rect { fill: currentColor; opacity: .85; transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(var(--s)); transition: transform .85s var(--fluid) var(--d); }
+.dqw-suite.is-on .bars rect { transform: scaleY(1); }
+.dqw-viz .tgt { stroke: currentColor; stroke-dasharray: 2 3; opacity: 0; transition: opacity .4s .45s; }
+.dqw-suite.is-on .tgt { opacity: .8; }
+.dqw-viz .dot { fill: currentColor; }
+.dqw-viz .lk { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-dasharray: 90; stroke-dashoffset: 90; transition: stroke-dashoffset .9s var(--ease-out) var(--d); }
+.dqw-suite.is-on .lk { stroke-dashoffset: 0; }
+.dqw-viz .nd { fill: #fff; stroke: currentColor; stroke-width: 1.25; transition: fill .3s var(--d); }
+.dqw-suite.is-on .nd, .dqw-viz .nd.hit { fill: currentColor; }
+.dqw-viz .cell { fill: currentColor; opacity: .45; transition: fill .45s var(--ease-out), opacity .45s var(--ease-out); }
+.dqw-viz .cell.flag { fill: var(--red); opacity: 1; }
+.dqw-viz .cell.ok { fill: var(--green); opacity: 1; }
+.dqw-viz .bad { fill: var(--red); opacity: .8; transition: fill .35s var(--d); }
+.dqw-suite.is-on .bad { fill: var(--green); opacity: 1; }
+.dqw-viz .trk { fill: none; stroke: currentColor; stroke-width: 2.5; opacity: .25; }
+/* dasharray = 2 pi r for r 11.5 */
+.dqw-viz .arc { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 72.26; stroke-dashoffset: 24.65; transition: stroke-dashoffset 1.1s var(--ease-out); }
+.dqw-suite.is-on .arc { stroke-dashoffset: 2.88; }
+.dqw-viz .hb0 { fill: currentColor; opacity: .2; }
+.dqw-viz .hb { fill: currentColor; transform-box: fill-box; transform-origin: 0 50%; transform: scaleX(var(--s)); transition: transform .9s var(--fluid) var(--d); }
+.dqw-suite.is-on .hb { transform: scaleX(.97); }
+.dqw-viz .fl { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 1.5 11; opacity: .6; animation: dqw-vflow 1.25s linear infinite; transition: opacity .28s var(--ease); }
+.dqw-suite.is-on .fl { opacity: 1; }
+.dqw-suites.is-paused .fl { animation-play-state: paused; }
+
+/* ---------- record rows riding the stream: real text, so it stays sharp ---------- */
+.dqw-rows { position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; overflow: hidden; --acc: var(--ink); }
+.dqw-rc {
+  position: absolute; left: 0; top: 0; display: flex; align-items: stretch; width: 262px; height: 28px;
+  border-radius: 8px; overflow: hidden; opacity: 0; will-change: transform, opacity; transform-origin: 50% 50%; contain: layout paint;
+  font: 600 11px/26px var(--mono); letter-spacing: .01em; white-space: nowrap; font-variant-numeric: tabular-nums;
+  background: #fffffffa; color: var(--ink);
+  border: 1px solid #f2d7cd; box-shadow: 0 4px 14px #8c492515, 0 1px 3px #6a251411;
+}
+.dqw-rc b { flex: none; width: 104px; padding: 0 6px 0 8px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; color: #403a38; }
+.dqw-rc .f { flex: 1; padding: 0 2px; text-align: center; border-left: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; }
+.dqw-rc .f:nth-child(3) { flex: none; width: 76px; }
+/* values stay ink: orange or suite-coloured text would fail contrast on white, so colour goes in tints and underlines */
+.dqw-rc .f.ok { background: #f0f9ff; box-shadow: inset 0 -1.5px #6ab4e7; animation: dqw-cell-flip .6s ease-out; }
+.dqw-rc .f.in { background: #faf7f5; box-shadow: inset 0 -1.5px #d9cdc6; }
+.dqw-rc .f.warn { background: #fff7e8; box-shadow: inset 0 -1.5px #e3a21a; color: #7a4d00; animation: dqw-cell-flip .6s ease-out; }
+.dqw-rc .f.bad { background: #fff1ee; box-shadow: inset 0 -1.5px #eb1700; color: #b31200; animation: dqw-cell-flip .6s ease-out; }
+.dqw-rc .f.ctx { background: #fff; }
+.dqw-rc .st { flex: none; width: 24px; display: grid; place-items: center; border-left: 1px solid var(--line); font-style: normal; }
+.dqw-rc .st.raw::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
+.dqw-rc .st.run::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--acc); border-right-color: transparent; animation: dqw-spin .7s linear infinite; }
+.dqw-rc .st.ok::before { content: '\2713'; font: 700 14px var(--mono); color: #128366; }
+.dqw-rc .st.warn::before { content: '!'; font: 800 13px var(--mono); color: #a86b00; }
+.dqw-rc .st.bad::before { content: '\2715'; font: 700 12px var(--mono); color: #c41400; }
+.dqw-rc.is-clean { border-color: #b6d9ef; box-shadow: 0 4px 14px #1357a31c; }
+.dqw-rc.is-clean.is-warn { border-color: #f0d6a0; box-shadow: 0 4px 14px #a0700018; }
+.dqw-rc.is-clean.is-bad { border-color: #f6b9ad; box-shadow: 0 4px 14px #b3120018; }
+.dqw-rc[data-format='pair'] { width: 196px; }
+.dqw-rc[data-format='pair'] .f:nth-child(3) { display: none; }
+.dqw-rc[data-format='id'] { width: 120px; }
+.dqw-rc[data-format='id'] .f, .dqw-rc[data-format='tiny'] .f { display: none; }
+/* name only: it takes whatever the status mark leaves */
+.dqw-rc[data-format='id'] b, .dqw-rc[data-format='tiny'] b { flex: 1; width: auto; min-width: 0; }
+.dqw-rc.is-secondary { height: 24px; margin-top: 2px; font-size: 10.5px; line-height: 22px; border-radius: 7px; }
+.dqw-rc[data-format='tiny'] { width: 88px; height: 21px; margin-top: 4px; font-size: 9px; line-height: 19px; }
+.dqw-rc[data-format='tiny'] b { padding: 0 3px; }
+.dqw-rc[data-format='tiny'] .st { width: 18px; }
+.dqw-rc[data-format='tiny'] .st.ok::before { font-size: 11px; }
+.dqw.is-still .dqw-rc * , .dqw.is-still .dqw-rc *::before { animation-play-state: paused !important; }
+
+/* ---------- launch curtain: wipes open from the gate, fades once the suite is up ---------- */
+/* Lives in <body>, outside .dqw, so it carries its own values. */
+.dqw-launch {
+  position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(8px, 2.5vh, 20px); padding: 0 6vw; text-align: center; pointer-events: none;
+  background: radial-gradient(ellipse 55% 45% at center, #fff1ef 0%, #fff 50%, #fff 100%);
+  font-family: 'JohnsonText', Arial, sans-serif; color: #272423;
+  clip-path: circle(0 at var(--lx, 66%) var(--ly, 42%));
+  transition: clip-path .42s cubic-bezier(.65, 0, .35, 1);
+}
+.dqw-launch.is-on {
+  pointer-events: auto; clip-path: circle(150% at var(--lx, 66%) var(--ly, 42%));
+  transition: clip-path .5s cubic-bezier(.48, .02, .18, 1);
+}
+.dqw-launch.is-out { opacity: 0; transition: opacity .34s cubic-bezier(.2, 0, 0, 1); }
+.dqw-launch-num {
+  font-family: 'JohnsonDisplay', Georgia, serif; font-style: italic; font-weight: 300; line-height: .85;
+  font-size: clamp(96px, 14vw, 220px); color: transparent; -webkit-text-stroke: 1.5px #eb1700;
+  opacity: 0; transform: translateY(14px);
+  transition: opacity .3s .06s cubic-bezier(.2, 0, 0, 1), transform .42s .06s cubic-bezier(.2, 0, 0, 1);
+}
+.dqw-launch-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; letter-spacing: .4em; color: #625954;
+  opacity: 0; transition: opacity .3s .14s;
+}
+.dqw-launch-name {
+  max-width: 100%; font-family: 'JohnsonDisplay', Georgia, serif; font-weight: 700; line-height: 1; letter-spacing: -.03em;
+  font-size: clamp(36px, 6vw, 96px); overflow-wrap: anywhere; text-wrap: balance;
+  opacity: 0; transform: translateY(16px);
+  transition: opacity .32s .1s cubic-bezier(.2, 0, 0, 1), transform .44s .1s cubic-bezier(.2, 0, 0, 1);
+}
+.dqw-launch-prog { width: min(260px, 60vw); height: 3px; border-radius: 2px; overflow: hidden; background: #e9e3df; }
+.dqw-launch-prog i { display: block; height: 100%; background: #eb1700; transform: scaleX(0); transform-origin: left; }
+.dqw-launch.is-on :is(.dqw-launch-num, .dqw-launch-name) { opacity: 1; transform: none; }
+.dqw-launch.is-on .dqw-launch-tag { opacity: 1; }
+.dqw-launch.is-on .dqw-launch-prog i { transform: scaleX(1); transition: transform .62s .12s cubic-bezier(.65, 0, .35, 1); }
+/* fading out: the words drift up a touch as they go */
+.dqw-launch.is-out :is(.dqw-launch-num, .dqw-launch-name) { transform: translateY(-8px); transition: transform .34s cubic-bezier(.2, 0, 0, 1); }
+
+/* ---------- engine status, in the breadcrumb bar ---------- */
+.dqw-badge {
+  display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
+  background: #f7f5f2; border: 1px solid #e8e6e3;
+  font-family: 'JohnsonText', Arial, sans-serif; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  white-space: nowrap; color: #6e6259;
+}
+.dqw-badge-dot { position: relative; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, #a39992); }
+.dqw-badge.is-online { --dot: #328714; }
+.dqw-badge.is-degraded { --dot: #c97a00; }
+.dqw-badge.is-offline { --dot: #eb1700; }
+.dqw-badge:is(.is-online, .is-degraded) .dqw-badge-dot::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--dot);
+  animation: dqw-pulse 2.6s ease-out infinite;
+}
+
+/* ---------- keyframes ---------- */
+@keyframes dqw-draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes dqw-rise { from { transform: translateY(55%); opacity: 0; } }
+@keyframes dqw-up { from { opacity: 0; transform: translateY(12px); } }
+@keyframes dqw-fade { from { opacity: 0; } }
+@keyframes dqw-sheen { 0%, 8% { background-position: 100% 0; } 100% { background-position: -60% 0; } }
+@keyframes dqw-vflow { to { stroke-dashoffset: -25; } }
+@keyframes dqw-cell-flip { from { background: color-mix(in srgb, var(--acc) 22%, transparent); } }
+@keyframes dqw-spin { to { transform: rotate(360deg); } }
+@keyframes dqw-shimmer { to { background-position: -200% 0; } }
+@keyframes dqw-pulse { 0% { transform: scale(1); opacity: .6; } 70% { transform: scale(2.1); opacity: 0; } 100% { opacity: 0; } }
+
+/* ---------- sizes: by the space the page has, not the window ---------- */
+@container dqw (max-width: 1250px) and (min-width: 900px) {
+  .dqw { --edge: 3.5cqw; }
+  .dqw-hero { padding-top: 32px; }
+  .dqw-suite { padding-inline: 11px; }
+  .dqw-viz { width: 50px; height: 25px; }
+  .dqw-desc { font-size: 12.5px; padding-right: 6px; }
+  .dqw-name { gap: 6px; font-size: 15px; }
+  .dqw-name-ico { font-size: 14px; }
+  .dqw-beta { font-size: 8px; margin-left: 4px; padding: 1px 5px; }
+}
+/* narrow columns: names run to two lines, so every name keeps two lines and the descriptions line up */
+@container dqw (max-width: 1180px) and (min-width: 900px) {
+  .dqw-name { min-height: 2.4em; }
+  .dqw-stat { flex-direction: column; align-items: flex-start; }
+}
+/* narrow and short: the sidebar and breadcrumb already carry the brand */
+@container dqw (max-width: 1180px) and (min-width: 900px) and (max-height: 760px) {
+  .dqw-logo { display: none; }
+  .dqw-hero-main { padding-top: 22px; }
+}
+/* laptop screens: the whole page fits in one view, nothing below the fold */
+@container dqw (max-height: 880px) and (min-width: 900px) {
+  .dqw-stat { margin-top: 8px; padding-top: 7px; }
+  .dqw-stat b { font-size: 16px; }
+  .dqw-foot { padding: 10px 0 12px; }
+  .dqw-hero { padding-top: 26px; }
+  .dqw-logo { width: 160px; }
+  .dqw-hero-main { padding-block: 14px; }
+  .dqw-eyebrow { margin-bottom: 16px; }
+  .dqw-lede { margin: 19px 0; font-size: 15.5px; }
+  .dqw-bar { padding-top: 18px; }
+  .dqw-bar-h { margin-bottom: 12px; }
+  .dqw-kicker { margin-bottom: 5px; }
+  .dqw-bar h2 { font-size: 22px; }
+  .dqw-suite { padding-top: 14px; }
+  .dqw-num { font-size: 24px; }
+  .dqw-top { height: 25px; }
+  .dqw-viz { width: 48px; height: 24px; }
+  .dqw-name { margin-top: 12px; }
+  .dqw-desc { font-size: 12.5px; }
+}
+@container dqw (max-height: 700px) and (min-width: 900px) {
+  .dqw-logo { width: 135px; }
+  .dqw-hero { padding-top: 18px; min-height: 310px; }
+  .dqw-hero-main { padding-block: 9px 12px; }
+  .dqw-eyebrow { margin-bottom: 10px; }
+  .dqw-h1 { font-size: 52px; }
+  .dqw-lede { margin-block: 13px; }
+  .dqw-suite { padding-bottom: 20px; }
+  .dqw-chev { bottom: 7px; }
+}
+@container dqw (max-height: 630px) and (min-width: 900px) {
+  .dqw-hero-main { padding-block: 8px 12px; }
+  .dqw-bar { padding-top: 12px; }
+}
+
+/* stacked: the story on top with the gate on a stage beneath it, the suites as a list */
+@container dqw (max-width: 899.98px) {
+  .dqw-hero {
+    --stage: clamp(243px, 56cqw, 345px);
+    flex: none; min-height: 0;
+    padding: max(28px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) var(--stage) max(24px, env(safe-area-inset-left));
+  }
+  .dqw-hero::before { background: linear-gradient(var(--paper) calc(100% - var(--stage)), transparent calc(100% - var(--stage) + 36px)); }
+  .dqw-hero::after { display: none; }
+  .dqw-hero-main { flex: none; padding: 34px 0 0; }
+  .dqw-eyebrow { font-size: 10px; margin-bottom: 15px; }
+  .dqw-h1 { font-size: clamp(46px, 12.6cqw, 68px); }
+  .dqw-lede { margin: 17px 0 19px; max-width: 530px; font-size: 15px; line-height: 1.53; }
+  .dqw-envs { gap: 8px; }
+  .dqw-env { font-size: 10px; padding: 5px 10px; }
+  .dqw-envs-label { font-size: 9px; }
+
+  .dqw-bar { flex: 1; padding: 22px max(24px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left)); }
+  .dqw-bar-h { display: block; margin-bottom: 14px; }
+  .dqw-bar h2 { font-size: 23px; }
+  .dqw-keys { display: none; }
+  .dqw-suites { grid-template-columns: 1fr; }
+  .dqw-suites > li + li .dqw-suite { border-left: 0; border-top: 1px solid var(--line); }
+  .dqw-suite {
+    display: grid; grid-template-columns: 34px minmax(0, 1fr) 16px; column-gap: 16px; align-items: center;
+    padding: 16px 8px; scroll-margin-block: 16px;
+  }
+  .dqw-suite::before { right: auto; top: 0; bottom: 0; width: 3px; height: auto; transform: scaleY(0); transform-origin: top; }
+  .dqw-suite.is-on::before { transform: scaleY(1); }
+  .dqw-top { display: contents; }
+  .dqw-num { grid-column: 1; grid-row: 1 / 3; font-size: 24px; text-align: right; color: #9a8b80; }
+  .dqw-viz { display: none; }
+  .dqw-name { grid-column: 2; margin-top: 0; }
+  .dqw-desc { grid-column: 2; padding-right: 0; font-size: 13.5px; }
+  .dqw-chev { position: static; grid-column: 3; grid-row: 1 / 3; }
+  .dqw-stat { grid-column: 2; margin-top: 8px; padding-right: 0; }
+  .dqw-foot { padding-top: 20px; flex-direction: column-reverse; align-items: center; text-align: center; }
+}
+@container dqw (max-width: 560px) {
+  .dqw-logo { width: 150px; }
+}
+@container dqw (max-width: 375px) {
+  .dqw-envs { gap: 6px; }
+  .dqw-envs-label { letter-spacing: .08em; margin-right: 0; }
+  .dqw-env { padding-inline: 7px; }
+  .dqw-suite { column-gap: 10px; padding-inline: 3px; }
+}
+@container dqw (max-width: 330px) {
+  .dqw-envs { gap: 4px; }
+  .dqw-env { padding-inline: 6px; gap: 5px; }
+  .dqw-envs-label { letter-spacing: .03em; }
+}
+
+@media (hover: none) { .dqw-keys { display: none; } }
+
+/* ---------- motion off ---------- */
+/* motion was off when the page opened: entrances don't replay */
+.dqw.is-settled :is(.dqw-logo, .dqw-eyebrow, .dqw-eyebrow i, .dqw-ln > span, .dqw-lede, .dqw-envs, .dqw-kicker, .dqw-bar h2, .dqw-keys, .dqw-suites > li, .dqw-legal, .dqw-stat, .dqw-asof) { animation: none; }
+.dqw.is-still .dqw-stat.is-loading :is(b, span) { animation: none; }
+.dqw.is-still .dqw-ln-b > span { background: none; color: var(--red); }
+.dqw.is-still .dqw-viz .fl { animation-play-state: paused; }
+html.reduce-motion .dqw *, html.reduce-motion .dqw *::before, html.reduce-motion .dqw *::after { animation: none !important; transition: none !important; }
+html.reduce-motion .dqw-suite.is-on :is(.dqw-name, .dqw-desc, .dqw-chev) { transform: none; }
+html.reduce-motion .dqw-launch { display: none; }
+html.reduce-motion .dqw-badge-dot::after, .dqw-badge.is-still .dqw-badge-dot::after { display: none; }
+
+/* Windows high contrast: no scene, real outlines */
+@media (forced-colors: active) {
+  .dqw-sky, .dqw-scene-slot, .dqw-rows { display: none; }
+  .dqw-ln-b > span { background: none; color: CanvasText; }
+  .dqw-suite:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
+  .dqw-ico { background: CanvasText; }
+  .dqw-launch { display: none; }
+}
