@@ -461,6 +461,9 @@
 .itc .ms-opt .check svg { width: 10px; height: 10px; }
 .itc .ms-all { display: block; width: 100%; font: inherit; font-size: 12px; font-weight: 700; color: var(--red); padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; }
 .itc .ms-empty { padding: 14px; text-align: center; font-size: 12px; color: var(--ink-3); }
+.itc .ms-opt .ms-v { flex: 1; min-width: 0; }
+.itc .ms-opt .ms-n { flex: none; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; word-break: normal; }
+.itc .filters-foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-3); padding-top: 4px; }
 
 .itc .active-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 12px; }
 .itc .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-weight: 500; animation: itc-fade .2s var(--ease); }

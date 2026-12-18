@@ -65,6 +65,7 @@ const report = (tables) => ({
   report_data: { pipeline_results: [{ pipeline_name: 'p', source_schema: 'S', snowflake_database: 'SF', snowflake_schema: 'SC', validation_results: { table_validations: tables } }] },
   runs_merged: 1,
 });
+const F_KEYS = ['srcPipe', 'srcDb', 'srcSchema', 'srcTable', 'srcCol', 'tgtDb', 'tgtSchema', 'tgtTable', 'tgtCol'];
 const RUNS = { runs: [{ load_date: '2026-11-19 10:00:00.000', database: 'Insight7' }, { load_date: '2026-11-18 10:00:00.000', database: 'RIMDocs' }] };
 
 let loc;
@@ -428,6 +429,98 @@ describe('IT Checks run dialog', () => {
     act(() => foot('Start without review').click());
     expect(calls).toContain('/api/run-it-validation?db=lift');
     expect(calls.some((c) => c.startsWith('/api/it-validation-plan'))).toBe(false);
+  });
+});
+
+describe('IT Checks cascading filters', () => {
+  const t = (src, pipe, srcDb, schema, name, sfDb, sfSchema, cols) => ({
+    pipe, row: { ...table(src, name), _source_database: srcDb, _source_schema: schema, _snowflake_database: sfDb, _snowflake_schema: sfSchema,
+      column_statistics: cols.map((c) => ({ column_name: c })) },
+  });
+  const ROWS = [
+    t('LIFT_PROD', 'Lift_Views', 'LIFT', 'dbo', 'VW_A', 'RID_PROD', 'LIFT_STG', ['ID', 'NAME']),
+    t('LIFT_PROD', 'Lift_Views', 'LIFT', 'dbo', 'VW_B', 'RID_PROD', 'LIFT_STG', ['ID']),
+    t('LIFT_PROD', 'Lift_Intake', 'LIFT_INTAKE', 'dbo', 'INTAKE', 'RID_PROD', 'LIFT_CORE', ['ID', 'DATE']),
+    t('INSIGHT7_DB', 'Insight_MGR', 'QNA', 'MGR', 'ORDERS', 'DEV_RAW', 'MGR_CORE', ['ID']),
+  ];
+  const byPipe = (rows) => ({
+    report_data: { pipeline_results: [...new Set(rows.map((r) => r.pipe))].map((pipe) => ({
+      pipeline_name: pipe, validation_results: { table_validations: rows.filter((r) => r.pipe === pipe).map((r) => r.row) } })) },
+    runs_merged: 1,
+  });
+  const shown = () => [...host.querySelectorAll('tbody tr:not(.skel)')].map((r) => r.querySelector('td:nth-child(2) b').textContent);
+  const openFilters = () => act(() => [...host.querySelectorAll('button')].find((b) => b.textContent.startsWith('Filters')).click());
+  const group = (side) => host.querySelectorAll('.fgroup')[side === 'src' ? 0 : 1];
+  const ms = (label, side) => [...group(side).querySelectorAll('.ms')].find((m) => m.querySelector('label').textContent === label);
+  const optionsOf = (label, side) => {
+    act(() => ms(label, side).querySelector('.ms-btn').click());
+    const out = [...ms(label, side).querySelectorAll('.ms-opt')].map((o) => [o.querySelector('.ms-v').textContent, o.querySelector('.ms-n').textContent]);
+    act(() => ms(label, side).querySelector('.ms-btn').click());
+    return out;
+  };
+
+  beforeEach(() => { routes['/dq/validation_report'] = byPipe(ROWS); });
+
+  it('narrows the source lists by a Snowflake pick and the Snowflake lists by a source pick, with counts', async () => {
+    await open('/dqe?check=IT_Checks&tgtSchema=LIFT_STG');
+    expect(shown().sort()).toEqual(['VW_A', 'VW_B']);
+    openFilters();
+    expect(optionsOf('Pipeline', 'src')).toEqual([['Lift_Views', '2']]);
+    expect(optionsOf('Database', 'src')).toEqual([['LIFT', '2']]);
+    expect(group('src').querySelector('.hint-pill').textContent).toBe('Narrowed by Snowflake picks');
+    expect(group('tgt').querySelector('.hint-pill')).toBeNull();
+    // a list still offers its own other values (OR within a filter)
+    expect(optionsOf('Schema', 'tgt')).toEqual([['LIFT_CORE', '1'], ['LIFT_STG', '2'], ['MGR_CORE', '1']]);
+    expect(host.querySelector('.filters-foot').textContent).toContain('2 tables match');
+  });
+
+  it('picking a value narrows the rest and goes in the link', async () => {
+    await open('/dqe?check=IT_Checks');
+    openFilters();
+    expect(optionsOf('Pipeline', 'src').map(([v]) => v)).toEqual(['Insight_MGR', 'Lift_Intake', 'Lift_Views']);
+    act(() => ms('Pipeline', 'src').querySelector('.ms-btn').click());
+    const opt = [...ms('Pipeline', 'src').querySelectorAll('.ms-opt')].find((o) => o.textContent.startsWith('Lift_Intake'));
+    act(() => opt.click());
+    await flush();
+    expect(params().getAll('srcPipe')).toEqual(['Lift_Intake']);
+    expect(shown()).toEqual(['INTAKE']);
+    expect(optionsOf('Database', 'tgt')).toEqual([['RID_PROD', '1']]);
+    expect(optionsOf('Schema', 'tgt')).toEqual([['LIFT_CORE', '1']]);
+    expect([...host.querySelectorAll('.active-chips .chip em')].map((e) => e.textContent)).toEqual(['Pipeline']);
+  });
+
+  it('drops picks that no table has together (a pasted link), keeping the rest', async () => {
+    await open('/dqe?check=IT_Checks&srcPipe=Insight_MGR&tgtSchema=LIFT_STG&srcDb=LIFT');
+    expect(params().getAll('srcPipe')).toEqual([]);
+    expect(params().getAll('srcDb')).toEqual(['LIFT']);
+    expect(params().getAll('tgtSchema')).toEqual(['LIFT_STG']);
+    expect(shown().sort()).toEqual(['VW_A', 'VW_B']);
+  });
+
+  it('a source pick above the table narrows the lists too', async () => {
+    await open('/dqe?check=IT_Checks&db=Insight7');
+    openFilters();
+    expect(optionsOf('Pipeline', 'src')).toEqual([['Insight_MGR', '1']]);
+  });
+
+  it('columns wait for a table, then list only that table\'s columns', async () => {
+    await open('/dqe?check=IT_Checks');
+    openFilters();
+    expect(ms('Columns', 'src').querySelector('.ms-btn').disabled).toBe(true);
+    expect(ms('Columns', 'src').textContent).toContain('Pick table first');
+    await open('/dqe?check=IT_Checks&srcTable=INTAKE');
+    openFilters();
+    expect(optionsOf('Columns', 'src')).toEqual([['DATE', '1'], ['ID', '1']]);
+  });
+
+  it('clears every filter at once', async () => {
+    await open('/dqe?check=IT_Checks&srcPipe=Lift_Views&tgtTable=VW_A');
+    expect(shown()).toEqual(['VW_A']);
+    openFilters();
+    act(() => [...host.querySelectorAll('.filters-foot button')].find((b) => b.textContent === 'Clear filters').click());
+    await flush();
+    expect(F_KEYS.every((k) => !params().getAll(k).length)).toBe(true);
+    expect(shown()).toHaveLength(4);
   });
 });
 

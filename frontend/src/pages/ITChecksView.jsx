@@ -354,45 +354,57 @@ function csvCell(v) {
 }
 
 // ─── filters ─────────────────────────────────────────────────────────────────
-const EMPTY_F = { srcSchema: [], srcTable: [], srcCol: [], tgtDb: [], tgtSchema: [], tgtTable: [], tgtCol: [] };
+// Cascading filters: every list offers only values that still have tables under all the other picks (source and
+// Snowflake narrow each other), with how many tables each would show. Within one filter, picks are OR; across
+// filters, AND. Column lists wait for a table pick on their side, since every table can have hundreds of columns.
+const EMPTY_F = { srcPipe: [], srcDb: [], srcSchema: [], srcTable: [], srcCol: [], tgtDb: [], tgtSchema: [], tgtTable: [], tgtCol: [] };
 const F_ORDER = Object.keys(EMPTY_F);
+const colsOf = (t) => (t.column_statistics || []).map((c) => c.column_name);
 const F_DEFS = {
-  srcSchema: { label: 'Schema' },
-  srcTable: { label: 'Table', needs: 'srcSchema' },
-  srcCol: { label: 'Columns', needs: 'srcTable' },
-  tgtDb: { label: 'Database' },
-  tgtSchema: { label: 'Schema', needs: 'tgtDb' },
-  tgtTable: { label: 'Table', needs: 'tgtSchema' },
-  tgtCol: { label: 'Columns', needs: 'tgtTable' },
+  srcPipe: { label: 'Pipeline', chip: 'Pipeline', of: (t) => [t.pipeline_name] },
+  srcDb: { label: 'Database', chip: 'Source database', of: (t) => [t.source_database] },
+  srcSchema: { label: 'Schema', chip: 'Source schema', of: (t) => [t.source_schema] },
+  srcTable: { label: 'Table', chip: 'Source table', of: (t) => [t.table_name] },
+  srcCol: { label: 'Columns', chip: 'Source column', of: colsOf, needs: 'srcTable' },
+  tgtDb: { label: 'Database', chip: 'Snowflake database', of: (t) => [t.target_database] },
+  tgtSchema: { label: 'Schema', chip: 'Snowflake schema', of: (t) => [t.target_schema] },
+  tgtTable: { label: 'Table', chip: 'Snowflake table', of: (t) => [t.snowflake_table] },
+  tgtCol: { label: 'Columns', chip: 'Snowflake column', of: colsOf, needs: 'tgtTable' },
 };
-const colNames = (list) => uniq(list.flatMap((t) => (t.column_statistics || []).map((c) => c.column_name)));
+const F_SIDES = [['src', ['srcPipe', 'srcDb', 'srcSchema', 'srcTable', 'srcCol']], ['tgt', ['tgtDb', 'tgtSchema', 'tgtTable', 'tgtCol']]];
+const realValue = (v) => v != null && v !== '' && v !== 'Unknown';
 
-// Options for one dropdown, given the rest of the filter state. Each level only
-// offers values that exist under the parent selection (same cascade as before).
-function optionsFor(key, f, tables, db) {
-  const inDb = db === 'all' ? tables : tables.filter((t) => t._src === db);
-  const bySrc = inDb.filter((t) =>
-    (!f.srcSchema.length || f.srcSchema.includes(t.source_schema)) &&
-    (!f.srcTable.length || f.srcTable.includes(t.table_name)));
-  switch (key) {
-    case 'srcSchema': return uniq(inDb.map((t) => t.source_schema));
-    case 'srcTable': return f.srcSchema.length ? uniq(inDb.filter((t) => f.srcSchema.includes(t.source_schema)).map((t) => t.table_name)) : [];
-    case 'srcCol': return f.srcTable.length ? colNames(inDb.filter((t) => f.srcTable.includes(t.table_name))) : [];
-    case 'tgtDb': return uniq(bySrc.map((t) => t.target_database));
-    case 'tgtSchema': return f.tgtDb.length ? uniq(bySrc.filter((t) => f.tgtDb.includes(t.target_database)).map((t) => t.target_schema)) : [];
-    case 'tgtTable': return f.tgtSchema.length ? uniq(bySrc.filter((t) => f.tgtDb.includes(t.target_database) && f.tgtSchema.includes(t.target_schema)).map((t) => t.snowflake_table)) : [];
-    case 'tgtCol': return f.tgtTable.length ? colNames(bySrc.filter((t) => f.tgtTable.includes(t.snowflake_table))) : [];
-    default: return [];
-  }
+// does table t pass every filter (but `skip`)?
+function passes(t, f, skip) {
+  return F_ORDER.every((k) => k === skip || !f[k].length || F_DEFS[k].of(t).some((v) => f[k].includes(v)));
 }
-// drop any selection that's no longer reachable from its parents
-function prune(f, tables, db) {
-  const next = { ...f };
-  F_ORDER.forEach((k) => {
-    if (!next[k].length) return;
-    const ok = new Set(optionsFor(k, next, tables, db));
-    next[k] = next[k].filter((v) => ok.has(v));
+// One filter's choices under every other pick and the source picked above the table: [[value, tables], ...]
+function optionsFor(key, f, tables, db) {
+  const need = F_DEFS[key].needs;
+  if (need && !f[need].length) return [];
+  const n = new Map();
+  tables.forEach((t) => {
+    if ((db !== 'all' && t._src !== db) || !passes(t, f, key)) return;
+    new Set(F_DEFS[key].of(t)).forEach((v) => { if (realValue(v)) n.set(v, (n.get(v) || 0) + 1); });
   });
+  return [...n].sort((x, y) => x[0].localeCompare(y[0]));
+}
+// Drop picks nothing matches any more (after other picks, a source change or new results). Repeated until
+// stable: dropping one pick can free or rule out values in another filter.
+function prune(f, tables, db) {
+  let next = { ...f };
+  for (let round = 0; round < F_ORDER.length; round += 1) {
+    let changed = false;
+    const fixed = { ...next };
+    F_ORDER.forEach((k) => {
+      if (!fixed[k].length) return;
+      const ok = new Set(optionsFor(k, fixed, tables, db).map(([v]) => v));
+      const kept = fixed[k].filter((v) => ok.has(v));
+      if (kept.length !== fixed[k].length) { fixed[k] = kept; changed = true; }
+    });
+    next = fixed;
+    if (!changed) break;
+  }
   return next;
 }
 
@@ -768,14 +780,16 @@ function Tile({ def, n, total, active, onClick, loading, failed }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // Filter dropdown
 // ═══════════════════════════════════════════════════════════════════════════════
+// options: [[value, tables], ...] - each value with how many tables it would show
 function MultiSelect({ id, label, options, selected, onChange, disabled, blockedText, open, setOpen }) {
   const [q, setQ] = useState('');
   const inputRef = useRef(null);
   useEffect(() => {
     if (open) { setQ(''); setTimeout(() => inputRef.current?.focus(), 20); }
   }, [open]);
-  const shown = q ? options.filter((o) => o.toLowerCase().includes(q.toLowerCase())) : options;
-  const all = options.length > 0 && selected.length === options.length;
+  const values = options.map(([o]) => o);
+  const shown = q ? options.filter(([o]) => o.toLowerCase().includes(q.toLowerCase())) : options;
+  const all = values.length > 0 && values.every((o) => selected.includes(o));
   return (
     <div className={`ms${open ? ' open' : ''}`}>
       <label>{label}</label>
@@ -791,18 +805,18 @@ function MultiSelect({ id, label, options, selected, onChange, disabled, blocked
         <div className="ms-pop">
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${label.toLowerCase()}…`} autoComplete="off" spellCheck={false} />
           {options.length > 1 && (
-            <button type="button" className="ms-all" onClick={() => onChange(all ? [] : options)}>{all ? '− Deselect all' : '+ Select all'}</button>
+            <button type="button" className="ms-all" onClick={() => onChange(all ? [] : values)}>{all ? '− Deselect all' : '+ Select all'}</button>
           )}
           <div className="ms-list">
-            {shown.length ? shown.map((o) => {
+            {shown.length ? shown.map(([o, n]) => {
               const on = selected.includes(o);
               return (
                 <button type="button" key={o} className={`ms-opt${on ? ' on' : ''}`} aria-pressed={on}
                   onClick={() => onChange(on ? selected.filter((x) => x !== o) : [...selected, o])}>
-                  <Tick on={on} />{o}
+                  <Tick on={on} /><span className="ms-v">{o}</span><span className="ms-n" data-tip={`${n} table${n === 1 ? '' : 's'}`}>{fmt(n)}</span>
                 </button>
               );
-            }) : <div className="ms-empty">Nothing matches</div>}
+            }) : <div className="ms-empty">{options.length ? 'Nothing matches' : 'Nothing left under the other picks'}</div>}
           </div>
         </div>
       )}
@@ -1710,16 +1724,7 @@ export default function ITChecksView({
   const baseAnySource = useMemo(() => {
     const s = q.toLowerCase();
     return allTables.filter((t) => {
-      if (f.srcSchema.length && !f.srcSchema.includes(t.source_schema)) return false;
-      if (f.srcTable.length && !f.srcTable.includes(t.table_name)) return false;
-      if (f.tgtDb.length && !f.tgtDb.includes(t.target_database)) return false;
-      if (f.tgtSchema.length && !f.tgtSchema.includes(t.target_schema)) return false;
-      if (f.tgtTable.length && !f.tgtTable.includes(t.snowflake_table)) return false;
-      if (f.srcCol.length || f.tgtCol.length) {
-        const cols = (t.column_statistics || []).map((c) => c.column_name);
-        if (f.srcCol.length && !f.srcCol.some((c) => cols.includes(c))) return false;
-        if (f.tgtCol.length && !f.tgtCol.some((c) => cols.includes(c))) return false;
-      }
+      if (!passes(t, f)) return false;
       if (s && !t.table_name.toLowerCase().includes(s) && !t.snowflake_table.toLowerCase().includes(s) && !srcWhere(t).toLowerCase().includes(s)) return false;
       return true;
     });
@@ -1825,6 +1830,8 @@ export default function ITChecksView({
     .sort((a, b) => Math.abs(b._rs - b._rt) - Math.abs(a._rs - a._rt)), [base]);
   const filterOptions = useMemo(() => Object.fromEntries(F_ORDER.map((k) => [k, optionsFor(k, f, allTables, db)])), [f, allTables, db]);
   const activeFilterCount = F_ORDER.reduce((a, k) => a + f[k].length, 0);
+  // "Oracle · SQL Server" - the source engines in these results, for the filter panel's heading
+  const sourceEngines = useMemo(() => uniq(allTables.map((t) => t._engine)).join(' · '), [allTables]);
   const runActive = !!run && run.dbs.some((d) => run.codes[d] === null);
 
   // ── re-validation ──
@@ -2120,7 +2127,7 @@ export default function ITChecksView({
   const chips = [];
   if (statusKey !== 'ALL') chips.push(['status', 'Status', TILE_NAME[statusKey]]);
   if (db !== 'all') chips.push(['db', 'Source', db]);
-  F_ORDER.forEach((k) => f[k].forEach((v) => chips.push([k, F_DEFS[k].label, v])));
+  F_ORDER.forEach((k) => f[k].forEach((v) => chips.push([k, F_DEFS[k].chip, v])));
   if (q) chips.push(['q', 'Search', `“${q}”`]);
   const dropChip = (k, v) => {
     if (k === 'status') setStatusKey('ALL');
@@ -2429,31 +2436,42 @@ export default function ITChecksView({
             <div className={`filters${filtersOpen ? ' open' : ''}`}>
               <div>
                 <div className="filters-inner">
-                  {[['src', 'SOURCE', 'Oracle / MariaDB', 'var(--blue-soft)', 'var(--blue)', ['srcSchema', 'srcTable', 'srcCol']],
-                    ['tgt', 'TARGET', 'Snowflake', 'var(--red-soft)', 'var(--red)', ['tgtDb', 'tgtSchema', 'tgtTable', 'tgtCol']]].map(([side, pill, name, bg, fg, keys], gi) => (
-                    <React.Fragment key={side}>
-                      {gi === 1 && <div className="flow-arrow"><Ico n="arrow" style={{ width: 22, height: 22 }} /></div>}
-                      <div className="fgroup">
-                        <h4>
-                          <span className="pill" style={{ background: bg, color: fg }}>{pill}</span>{name}
-                          {side === 'tgt' && (f.srcSchema.length > 0 || f.srcTable.length > 0) && <span className="hint-pill">Filtered by source</span>}
-                        </h4>
-                        <div className="fgrid">
-                          {keys.map((k) => {
-                            const def = F_DEFS[k];
-                            const blocked = def.needs && !f[def.needs].length;
-                            return (
-                              <MultiSelect key={k} id={k} label={def.label} selected={f[k]}
-                                options={blocked ? [] : filterOptions[k]}
-                                onChange={(v) => setFilter(k, v)} disabled={blocked}
-                                blockedText={blocked ? `Pick ${F_DEFS[def.needs].label.toLowerCase()} first` : ''}
-                                open={openMs === k} setOpen={setOpenMs} />
-                            );
-                          })}
+                  {F_SIDES.map(([side, keys], gi) => {
+                    const other = F_SIDES[1 - gi][1];
+                    const narrowed = other.some((k) => f[k].length > 0);
+                    return (
+                      <React.Fragment key={side}>
+                        {gi === 1 && <div className="flow-arrow"><Ico n="arrow" style={{ width: 22, height: 22 }} /></div>}
+                        <div className="fgroup">
+                          <h4>
+                            {side === 'src'
+                              ? <><span className="pill" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}>SOURCE</span>{sourceEngines || 'Source'}</>
+                              : <><span className="pill" style={{ background: 'var(--red-soft)', color: 'var(--red)' }}>TARGET</span>Snowflake</>}
+                            {narrowed && <span className="hint-pill">Narrowed by {side === 'src' ? 'Snowflake' : 'source'} picks</span>}
+                          </h4>
+                          <div className="fgrid">
+                            {keys.map((k) => {
+                              const def = F_DEFS[k];
+                              const blocked = def.needs && !f[def.needs].length;
+                              return (
+                                <MultiSelect key={k} id={k} label={def.label} selected={f[k]}
+                                  options={blocked ? [] : filterOptions[k]}
+                                  onChange={(v) => setFilter(k, v)} disabled={blocked}
+                                  blockedText={blocked ? `Pick ${F_DEFS[def.needs].label.toLowerCase()} first` : ''}
+                                  open={openMs === k} setOpen={setOpenMs} />
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    </React.Fragment>
-                  ))}
+                      </React.Fragment>
+                    );
+                  })}
+                  {activeFilterCount > 0 && (
+                    <div className="filters-foot">
+                      <span>{fmt(base.length)} table{base.length === 1 ? '' : 's'} match{base.length === 1 ? 'es' : ''}</span>
+                      <button type="button" className="chip-clear" onClick={() => { setF(EMPTY_F); setPage(1); }}>Clear filters</button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
