@@ -822,11 +822,13 @@ def check_it_validation(cfg):
             hint = " - it was renamed to 'haq'" if db == "mariadb" else ""
             report(WARN, w, f"isn't a source IT Checks knows ({', '.join(IT_SOURCES)}){hint}")
             continue
-        if not check_section(w, entry, {"config_path": S(required=True, file=True), "report_path": S(file=True)}):
+        if not check_section(w, entry, {"config_path": S(required=True, file=True), "report_path": S(file=True),
+                                        "streamsets": {"type": "dict"}}):
             continue
+        live = check_it_streamsets(w, entry.get("streamsets"), cfg)
         path = entry.get("config_path")
         if check_files and isinstance(path, str) and Path(path).is_file():
-            check_validation_config(f"{w} → {Path(path).name}", Path(path), IT_SOURCES[db], db)
+            check_validation_config(f"{w} → {Path(path).name}", Path(path), IT_SOURCES[db], db, live)
     missing = [db for db in IT_SOURCES if db not in sec]
     if missing:
         report(INFO, "it_validation", f"not set up: {', '.join(missing)} (shown as not set up on IT Checks)")
@@ -849,7 +851,32 @@ VAL_SOURCE = {
 }
 
 
-def check_validation_config(where, path, kind, db):
+def check_it_streamsets(where, spec, cfg):
+    """it_validation.<db>.streamsets: the source's pipelines, read live from StreamSets (it_streamsets.py).
+    True when it's set and usable."""
+    if spec is None:
+        return False
+    w = f"{where}.streamsets"
+    ok = True
+    for key, required in (("include", True), ("exclude", False)):
+        value = spec.get(key)
+        if value is None and not required:
+            continue
+        if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value) or (required and not value):
+            report(ERROR, f"{w}.{key}", "must be a list of pipeline names, name patterns (* and ?) or pipeline ids")
+            ok = False
+    for key in spec:
+        if key not in ("include", "exclude") and not key.startswith("_comment"):
+            report(WARN, f"{w}.{key}", "isn't a setting here (include, exclude)")
+    if not isinstance(cfg.get("streamsets_extractor"), dict):
+        report(ERROR, w, "needs the streamsets_extractor section: the pipelines are extracted with it")
+        ok = False
+    elif "report_path" in (cfg.get("it_validation") or {}).get(where.split(".")[-1], {}):
+        report(INFO, f"{where}.report_path", "isn't used: the pipelines come from StreamSets (streamsets)")
+    return ok
+
+
+def check_validation_config(where, path, kind, db, live=False):
     """One IT Checks validation config (it_validation.<db>.config_path)."""
     cfg = load_json(path, where)
     if cfg is None:
@@ -916,9 +943,9 @@ def check_validation_config(where, path, kind, db):
         if name and expect not in name.lower():
             report(WARN, f"{where}.validation.database_name", f"'{name}' doesn't contain '{expect.upper()}': the IT Checks "
                                                                f"page groups tables by this name, so they'd show under another source")
-        if not v.get("report_path"):
+        if not v.get("report_path") and not live:
             report(WARN, f"{where}.validation.report_path", "isn't set: runs need it unless it_validation."
-                                                            f"{db}.report_path is set")
+                                                            f"{db}.report_path or it_validation.{db}.streamsets is set")
         a, b = v.get("max_parallel_tables"), v.get("connection_pool_size")
         if isinstance(a, int) and isinstance(b, int) and b < a:
             report(WARN, f"{where}.validation.connection_pool_size", f"{b} is below max_parallel_tables ({a}); tables wait for connections")

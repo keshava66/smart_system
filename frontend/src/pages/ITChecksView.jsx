@@ -219,7 +219,9 @@ const abbr = (src) => (src === 'Insight7' ? 'I7' : src === 'RIMDocs' ? 'RD' : sr
 
 // ─── review before a run ─────────────────────────────────────────────────────
 // One source's review (POST /api/it-validation-plan, answered as a stream because listing tables can
-// take minutes). Resolves with { label, source_type, pipelines: [{ status, source_*, snowflake_*, tables }] }.
+// take minutes). Resolves with { label, source_type, origin, pipelines: [{ status, source_*, snowflake_*, tables }] }.
+// origin: { kind: 'streamsets', selection, matched, extracted } when the pipelines were read from StreamSets just now,
+// { kind: 'file', path } when they come from the pipeline report file.
 function fetchReview(db) {
   let es;
   const promise = new Promise((resolve, reject) => {
@@ -257,7 +259,9 @@ function ReviewPipeline({ p, engine }) {
     <div className="rv-p">
       <small data-tip={p.pipeline_name}>{p.pipeline_name}</small>
       <div className="rv-where">
-        <span><em>{engine}</em><b className="mono">{dotted(...new Set([p.source_database, p.source_schema]))}</b></span>
+        <span data-tip={p.source_server ? `${engine} server ${p.source_server}` : undefined}>
+          <em>{engine}</em><b className="mono">{dotted(...new Set([p.source_database, p.source_schema]))}</b>
+        </span>
         <Ico n="arrow" />
         <span><em>Snowflake</em><b className="mono">{dotted(p.snowflake_database, p.snowflake_schema)}</b></span>
       </div>
@@ -295,10 +299,14 @@ function ReviewSource({ label, r }) {
   const noSf = tables.filter((t) => t.in_snowflake === false).length;
   const noSrc = tables.filter((t) => t.in_source === false).length;
   const failed = r.plan.pipelines.length - ready.length;
+  const origin = r.plan.origin;
   const sub = [
     `${fmt(tables.length)} table${tables.length === 1 ? '' : 's'} in ${fmt(ready.length)} pipeline${ready.length === 1 ? '' : 's'}`,
     noSf && `${fmt(noSf)} not in Snowflake`, noSrc && `${fmt(noSrc)} not in ${engine}`,
     failed && `${fmt(failed)} pipeline${failed === 1 ? '' : 's'} can't run`,
+    // where the pipeline list came from: StreamSets now, or the report file in the config
+    origin?.kind === 'streamsets' ? `from StreamSets now (${fmt(origin.extracted)} of ${fmt(origin.matched)} matching pipelines read)`
+      : origin?.kind === 'file' ? 'from the pipeline report file' : null,
   ].filter(Boolean).join(' · ');
   return (
     <div className={`rv${ready.length ? '' : ' bad'}`}>
@@ -1109,7 +1117,10 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
         <div className="dr-top">
           <div className="dr-path">
             <div className="dr-end"><div className="k"><i style={{ background: 'var(--blue)' }} />{t._engine} · {t._src}</div>
-              <div className="v" data-tip={t.table_name}>{t.table_name}</div><div className="s">{srcWhere(t)}</div></div>
+              <div className="v" data-tip={t.table_name}>{t.table_name}</div>
+              <div className="s" data-tip={t.source_server ? `${t._engine} server ${t.source_server}` : undefined}>
+                {srcWhere(t)}{t.source_server && <> · <span className="mono">{t.source_server}</span></>}
+              </div></div>
             <div className="dr-flow"><Ico n="arrow" /></div>
             <div className="dr-end"><div className="k"><i style={{ background: 'var(--red)' }} />Snowflake</div>
               <div className="v" data-tip={t.snowflake_table}>{t.snowflake_table}</div><div className="s">{t.target_database}.{t.target_schema}</div></div>
@@ -1118,6 +1129,11 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
         </div>
         <div className="dr-sub">
           <Status s={busy ? 'RUNNING' : t.status} />
+          {t.pipeline_name !== 'Unknown' && (
+            <span className="dr-pipe" data-tip={t.pipeline_id ? `StreamSets pipeline ${t.pipeline_id}` : 'StreamSets pipeline'}>
+              <Ico n="grid" /><b>{t.pipeline_name}</b>
+            </span>
+          )}
           {t._t > 0 && <span><Ico n="clock" />{ago(t._t)} · {stamp(t._t)}</span>}
           {t.validation_time > 0 && <span data-tip="How long this check took">took {dur(Math.max(1, Math.round(t.validation_time)))}</span>}
           {toTime(t.Snowflake_Last_Updated) > 0 && (
@@ -1498,6 +1514,8 @@ export default function ITChecksView({
           // per-table annotation from multi-run merge wins over the pipeline value
           source_schema: table._source_schema || pipeline.source_schema || 'Unknown',
           source_database: table._source_database || pipeline.source_database || '', // runs before it was saved have none
+          source_server: table._source_server || pipeline.source_server || '',       // host:port; older runs have none
+          pipeline_id: table._pipeline_id || pipeline.pipeline_id || '',             // StreamSets pipeline id; older runs have none
           target_database: table._snowflake_database || pipeline.snowflake_database || 'Unknown',
           target_schema: table._snowflake_schema || pipeline.snowflake_schema || 'Unknown',
           table_name: table.table_name || 'Unknown',
@@ -1860,9 +1878,9 @@ export default function ITChecksView({
   // ── export ──
   const exportCsv = (list) => {
     if (!list.length) { toast('info', 'Nothing to export', 'No tables in the current view.'); return; }
-    const head = ['source_db', 'source_database', 'source_schema', 'table_name', 'target_database', 'target_schema', 'snowflake_table', 'status', 'source_rows', 'snowflake_rows', 'rows_match', 'last_checked', 'issues'];
+    const head = ['source_db', 'pipeline_name', 'pipeline_id', 'source_server', 'source_database', 'source_schema', 'table_name', 'target_database', 'target_schema', 'snowflake_table', 'status', 'source_rows', 'snowflake_rows', 'rows_match', 'last_checked', 'issues'];
     const lines = [head.join(',')].concat(list.map((t) => [
-      t._src, t.source_database, t.source_schema, t.table_name, t.target_database, t.target_schema, t.snowflake_table, t.status,
+      t._src, t.pipeline_name, t.pipeline_id, t.source_server, t.source_database, t.source_schema, t.table_name, t.target_database, t.target_schema, t.snowflake_table, t.status,
       t._hasRows ? t._rs : '', t._hasRows ? t._rt : '', t._hasRows ? t._match : '', t.Last_Checked, issuesOf(t).join(' | '),
     ].map(csvCell).join(',')));
     const a = document.createElement('a');

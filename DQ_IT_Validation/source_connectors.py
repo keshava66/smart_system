@@ -344,6 +344,19 @@ def sqlserver_connector(v):
     class SQLServerConnector(v.OracleConnector):
         opts: dict = {}
 
+        @classmethod
+        def database_name(cls, dsn, schema):
+            """The SQL Server database this pipeline's connection opens (the report's source database)."""
+            return cls.opts.get("database") or ""
+
+        @classmethod
+        def server_name(cls, dsn):
+            """host[\\instance]:port, for the report."""
+            o = cls.opts
+            if not o.get("host"):
+                return dsn or ""
+            return f"{o['host']}{chr(92) + o['instance'] if o.get('instance') else ''}:{o.get('port') or 1433}"
+
         def connect(self):
             o = self.opts
             try:
@@ -592,6 +605,15 @@ def _mariadb_connector(v):
 
     class MariaDBConnector(v.OracleConnector):
         use_ssl = False   # set per pipeline from the JDBC URL (useSSL=true) or config 'ssl'
+
+        @classmethod
+        def database_name(cls, dsn, schema):
+            """In MariaDB the database is the schema."""
+            return schema or ""
+
+        @classmethod
+        def server_name(cls, dsn):
+            return dsn or ""   # host:port
         def __init__(self, user, password, dsn, schema):
             super().__init__(user, password, dsn, schema)
             host, _, port = dsn.rpartition(":")

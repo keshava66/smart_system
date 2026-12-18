@@ -202,7 +202,7 @@ def test_review_runs_the_script_with_plan_and_streams_its_answer(client, monkeyp
     calls = fake_script(monkeypatch, A, plan=plan)
     r = c.post("/api/it-validation-plan", json={"db": "lift"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
-    assert events(r) == [{"type": "plan", "db": "lift", "label": "Lift", **plan}]
+    assert events(r) == [{"type": "plan", "db": "lift", "label": "Lift", **plan, "origin": {"kind": "file", "path": None}}]
     assert calls[0][:4] == ["python", "/x/script.py", "--config", "/x/lift.json"] and "--plan" in calls[0]
 
 

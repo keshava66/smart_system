@@ -331,6 +331,30 @@ describe('IT Checks run dialog', () => {
     expect(host.querySelector('.modal.show')).toBe(null);
   });
 
+  it('says the Lift pipelines were read from StreamSets just now, and which ones could not be', async () => {
+    routes['plan:lift'] = {
+      type: 'plan', db: 'lift', label: 'Lift', source_type: 'SQL Server',
+      origin: { kind: 'streamsets', selection: 'RND_RID_Lift_*', matched: 3, extracted: 2 },
+      pipelines: [
+        { pipeline_number: 1, pipeline_name: 'RND_RID_Lift_Views', status: 'READY', source_database: 'LIFT', source_schema: 'dbo',
+          snowflake_database: 'RID_PROD', snowflake_schema: 'LIFT_STG', tables: [{ source: 'vw_A', snowflake: 'VW_A', in_source: true, in_snowflake: true }] },
+        { pipeline_number: 2, pipeline_name: 'RND_RID_Lift_Intake', status: 'READY', source_database: 'LIFT_INTAKE', source_schema: 'dbo',
+          snowflake_database: 'RID_PROD', snowflake_schema: 'LIFT_CORE', tables: [{ source: 'intake', snowflake: 'INTAKE', in_source: true, in_snowflake: true }] },
+        { pipeline_number: 'x1', pipeline_name: 'RND_RID_Lift_CDC', status: 'ERROR', tables: [], error: "Couldn't read it from StreamSets: 401 Unauthorized" },
+      ],
+    };
+    await open('/dqe?check=IT_Checks');
+    act(() => button('Run validation').click());
+    pick('Lift');
+    act(() => foot('Review tables').click());
+    await flush();
+    const lift = host.querySelector('.rv');
+    expect(lift.querySelector('.rv-h .tx span').textContent)
+      .toBe("2 tables in 2 pipelines · 1 pipeline can't run · from StreamSets now (2 of 3 matching pipelines read)");
+    expect(lift.textContent).toContain("Couldn't read it from StreamSets: 401 Unauthorized");
+    expect(foot('Start validation').disabled).toBe(false);
+  });
+
   it('offers Run again once a run is over, and starts the same sources', async () => {
     await open('/dqe?check=IT_Checks');
     act(() => button('Run validation').click());
@@ -409,6 +433,30 @@ describe('IT Checks run dialog', () => {
 
 describe('IT Checks source database', () => {
   const rows = () => [...host.querySelectorAll('tbody tr')];
+  it('shows which pipeline and server a table came from, and exports them', async () => {
+    routes['/dq/validation_report'] = report([
+      { ...table('LIFT_PROD', 'INTAKE'), _source_schema: 'dbo', _source_database: 'LIFT_INTAKE', _source_server: 'opcits:1433', _pipeline_id: 'abc:its' },
+      table('INSIGHT7_DB', 'ORDERS'), // a run from before these were saved
+    ]);
+    await open('/dqe?check=IT_Checks&table=LIFT_PROD%7Cdbo%7Cp%7CINTAKE');
+    const drawer = host.querySelector('.drawer.show');
+    expect(drawer.querySelector('.dr-end .s').textContent).toBe('LIFT_INTAKE.dbo · opcits:1433');
+    const pipe = drawer.querySelector('.dr-pipe');
+    expect(pipe.textContent).toBe('p');
+    expect(pipe.getAttribute('data-tip')).toBe('StreamSets pipeline abc:its');
+
+    let blob;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blob = b; return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    act(() => host.querySelector('[aria-label="Export CSV"]').click());
+    const lines = (await blob.text()).replace(/^\ufeff/, '').split('\r\n');
+    expect(lines[0].split(',').slice(0, 7)).toEqual(['source_db', 'pipeline_name', 'pipeline_id', 'source_server', 'source_database', 'source_schema', 'table_name']);
+    const lift = lines.find((l) => l.includes('INTAKE'));
+    expect(lift.split(',').slice(1, 7)).toEqual(['p', 'abc:its', 'opcits:1433', 'LIFT_INTAKE', 'dbo', 'INTAKE']);
+    expect(lines.find((l) => l.includes('ORDERS')).split(',').slice(1, 4)).toEqual(['p', '', '']);
+  });
+
   it('shows database.schema for the source, like Snowflake, and one name when both are the same', async () => {
     routes['/dq/validation_report'] = report([
       { ...table('LIFT_PROD', 'INTAKE'), _source_schema: 'dbo', _source_database: 'LIFT_INTAKE' },

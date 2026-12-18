@@ -1016,6 +1016,21 @@ def oracle_service_name(dsn) -> str:
     return parts[2] if len(parts) == 3 else ''
 
 
+def oracle_server_name(dsn) -> str:
+    """Where an Oracle DSN connects, without any login: host:port from host:port/SERVICE, host:port:SID,
+    //host:port/SERVICE or a (DESCRIPTION=...) descriptor (its first address); a bare TNS alias as it is."""
+    dsn = (dsn or '').strip()
+    if '@' in dsn:   # user/password@host... : never keep the login
+        dsn = dsn.rsplit('@', 1)[1]
+    host = re.search(r'\bHOST\s*=\s*([^)\s]+)', dsn, re.I)
+    if host:
+        port = re.search(r'\bPORT\s*=\s*(\d+)', dsn, re.I)
+        return f"{host.group(1)}:{port.group(1)}" if port else host.group(1)
+    dsn = dsn.lstrip('/').split('?')[0].split('/')[0]
+    parts = dsn.split(':')
+    return ':'.join(parts[:2]) if len(parts) >= 2 else dsn
+
+
 def oracle_parallel_hint(degree) -> str:
     """'/*+ PARALLEL(n) */ ' for n >= 2, '' (no hint) for 0, 1 or blank."""
     try:
@@ -1059,6 +1074,16 @@ def is_access_error(error_message: str) -> bool:
 
 class OracleConnector(DeadlineMixin):
     """Oracle database connector with connection pooling support"""
+
+    @classmethod
+    def database_name(cls, dsn: str, schema: str) -> str:
+        """The source database a pipeline reads, for the report: Oracle's service name."""
+        return oracle_service_name(dsn)
+
+    @classmethod
+    def server_name(cls, dsn: str) -> str:
+        """Where the source is, for the report (host:port, never a login)."""
+        return oracle_server_name(dsn)
 
     def __init__(self, user: str, password: str, dsn: str, schema: str):
         self.user = user
@@ -2960,6 +2985,52 @@ def _error_result(pipeline_name: str, pipeline_number, error: str, source_type: 
     return result
 
 
+def pipeline_id_of(pipeline_data: Dict) -> Optional[str]:
+    """The StreamSets pipeline id the extractor recorded (metadata.pipeline_id), if any."""
+    return (pipeline_data.get('metadata') or {}).get('pipeline_id') or pipeline_data.get('pipeline_id') or None
+
+
+def _identity(ctx: Dict) -> Dict:
+    """What every pipeline result records about where it ran, so the saved report says it even for a failure:
+    the StreamSets pipeline id, the source server, database and schema, and the Snowflake database and schema.
+    (source_type is passed on its own.)"""
+    return {
+        'pipeline_id': ctx['pipeline_id'],
+        'source_server': ctx['source_server'],
+        'source_database': ctx['source_database'],
+        'source_schema': ctx['oracle_schema'],
+        'snowflake_database': ctx['sf_database'],
+        'snowflake_schema': ctx['sf_schema'],
+    }
+
+
+def unread_pipelines(pipeline_source: Optional[Dict], first_number: int, source_label: str) -> List[Dict]:
+    """Error results for the pipelines the portal couldn't read from StreamSets (pipeline_source.not_extracted),
+    so a run's report lists every pipeline it was meant to cover. They count as failed pipelines."""
+    out = []
+    for i, p in enumerate((pipeline_source or {}).get('not_extracted') or []):
+        out.append(_error_result(p.get('name') or p.get('id') or 'Unknown pipeline', first_number + i,
+                                 f"Couldn't read it from StreamSets: {p.get('reason') or 'unknown reason'}",
+                                 source_label, pipeline_id=p.get('id')))
+    return out
+
+
+def load_pipeline_source(path: Optional[str]) -> Optional[Dict]:
+    """--pipeline-source: where the report's pipelines came from (written by the portal), or None."""
+    if not path:
+        return None
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print_safe(f"❌ Couldn't read --pipeline-source {path}: {e}")
+        sys.exit(1)
+    if not isinstance(data, dict) or not isinstance(data.get('kind'), str):
+        print_safe(f"❌ --pipeline-source {path} isn't a pipeline source description")
+        sys.exit(1)
+    return data
+
+
 def snowflake_table_for(table: str, table_mapping: Dict[str, str], use_prefix: bool, prefix: str) -> str:
     """The Snowflake table a source table is compared with: the explicit mapping first, then prefix + name,
     else the same name."""
@@ -2975,18 +3046,21 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
     Returns a context dict, or {'error': result} for a pipeline that can't run."""
     pipeline_name = pipeline_data.get('pipeline_name', f'Pipeline_{pipeline_index}')
     pipeline_number = pipeline_data.get('pipeline_number', pipeline_index)
+    pipeline_id = pipeline_id_of(pipeline_data)
+    # OracleConnector is read at call time: Pipeline Studio swaps in the SQL Server / MariaDB connector
     source_cls, source_label = OracleConnector, 'Oracle'
     if source:
         ready = source.prepare(pipeline_data, config)
         if 'error' in ready:
             print_safe(f"  ❌ {ready['error']}")
-            return {'error': _error_result(pipeline_name, pipeline_number, ready['error'], source.label)}
+            return {'error': _error_result(pipeline_name, pipeline_number, ready['error'], source.label, pipeline_id=pipeline_id)}
         pipeline_data, config, source_cls, source_label = ready['p'], ready['cfg'], ready['cls'], source.label
 
-    def config_error(error_msg, details):
+    def config_error(error_msg, details, **known):
         log_detailed_error(f"Pipeline {pipeline_number} Configuration Error", Exception(error_msg),
                            {"Pipeline": pipeline_name, **details})
-        return {'error': _error_result(pipeline_name, pipeline_number, error_msg, source_label)}
+        return {'error': _error_result(pipeline_name, pipeline_number, error_msg, source_label, pipeline_id=pipeline_id,
+                                       **{k: v for k, v in known.items() if v})}
 
     config_loader = ConfigLoader(pipeline_data)
     format_type = config_loader.get_format_type()
@@ -3000,7 +3074,7 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
             return config_error('Missing query-based configuration (sql_query, sf_target_table, or oracle_schema)', {
                 "SQL Query Present": bool(sql_query),
                 "Target Table Present": bool(sf_target_table),
-                "Oracle Schema Present": bool(oracle_schema)})
+                "Oracle Schema Present": bool(oracle_schema)}, source_schema=oracle_schema)
         tables, table_prefix, use_prefix = [], "", False
         sf_target = config_loader.get_snowflake_config()
         sf_database, sf_schema = sf_target.get('database'), sf_target.get('schema')
@@ -3014,7 +3088,8 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
             return config_error('Missing table-list configuration (oracle_schema, sf_schema, or sf_database)', {
                 "Oracle Schema Present": bool(oracle_schema),
                 "Snowflake Schema Present": bool(sf_schema),
-                "Snowflake Database Present": bool(sf_database)})
+                "Snowflake Database Present": bool(sf_database)},
+                source_schema=oracle_schema, snowflake_database=sf_database, snowflake_schema=sf_schema)
         sql_query = sf_target_table = oracle_table_from_query = None
         use_prefix = True
 
@@ -3025,17 +3100,14 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
     max_parallel_tables = get_optional_config_value(config, 'validation', 'max_parallel_tables', 5)
     oracle_dsn = get_config_value(config, 'oracle', 'dsn')
 
-    # The source's database, shown next to Snowflake's: Oracle service, SQL Server database,
-    # MariaDB database (the same thing as its schema)
-    if source is None:
-        source_database = oracle_service_name(oracle_dsn)
-    elif source.kind == 'mariadb':
-        source_database = oracle_schema
-    else:
-        source_database = source_cls.opts.get('database') or ''
+    # The source's database, shown next to Snowflake's (Oracle service, SQL Server database, MariaDB database =
+    # its schema), and its server: each connector knows its own
+    source_database = source_cls.database_name(oracle_dsn, oracle_schema)
+    source_server = source_cls.server_name(oracle_dsn)
 
     return {
         'pipeline_name': pipeline_name, 'pipeline_number': pipeline_number, 'config': config,
+        'pipeline_id': pipeline_id, 'source_server': source_server,
         'source_cls': source_cls, 'source_label': source_label, 'config_loader': config_loader,
         'format_type': format_type, 'tables': tables, 'table_prefix': table_prefix, 'use_prefix': use_prefix,
         'table_mapping': {}, 'sql_query': sql_query, 'sf_target_table': sf_target_table,
@@ -3092,14 +3164,14 @@ def check_connections(ctx: Dict, oracle_pool, snowflake_pool) -> Optional[Dict]:
     if not oracle_test:
         print_safe(f"  ❌ Failed to connect to {label}")
         return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
-                             f'Failed to establish {label} connection - see detailed error log above', label)
+                             f'Failed to establish {label} connection - see detailed error log above', label, **_identity(ctx))
     oracle_pool.return_connection(oracle_test)
 
     sf_test = snowflake_pool.get_connection()
     if not sf_test:
         print_safe("  ❌ Failed to connect to Snowflake")
         return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
-                             'Failed to establish Snowflake connection - see detailed error log above', label)
+                             'Failed to establish Snowflake connection - see detailed error log above', label, **_identity(ctx))
     if isinstance(snowflake_pool, MultiRoleSnowflakePoolManager):
         snowflake_pool.return_connection(sf_test, ctx['sf_roles'][0])
     else:
@@ -3129,7 +3201,7 @@ def resolve_tables(ctx: Dict, oracle_pool) -> Optional[Dict]:
                 "Reason": "Schema exists but contains no tables, or user lacks permission to view tables"})
             print_safe(f"  ❌ No tables found in {ctx['source_label']} schema")
             return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
-                                 f"No tables found in {ctx['source_label']} schema", ctx['source_label'])
+                                 f"No tables found in {ctx['source_label']} schema", ctx['source_label'], **_identity(ctx))
         use_prefix = True
     else:
         use_prefix = config_loader.should_use_prefix()
@@ -3163,10 +3235,15 @@ def close_pools(oracle_pool, snowflake_pool, validator=None):
             print_safe(f"  ⚠️  Error closing {name} pool: {e}")
 
 
-def _pipeline_failed(ctx_name: str, pipeline_number, e: Exception, source_label: str, what: str) -> Dict:
+def _pipeline_failed(ctx_name: str, pipeline_number, e: Exception, source_label: str, what: str, known: Dict) -> Dict:
+    """known: _identity(ctx) when the pipeline got that far, else at least its pipeline_id."""
     log_detailed_error(f"Pipeline {pipeline_number} {what} Failed", e, {"Pipeline": ctx_name})
     print_safe(f"  ❌ Pipeline {what.lower()} failed - see detailed error log above")
-    return _error_result(ctx_name, pipeline_number, str(e), source_label, error_details=tb.format_exc())
+    return _error_result(ctx_name, pipeline_number, str(e), source_label, error_details=tb.format_exc(), **known)
+
+
+def _known(ctx: Optional[Dict], pipeline_data: Dict) -> Dict:
+    return _identity(ctx) if ctx and 'error' not in ctx else {'pipeline_id': pipeline_id_of(pipeline_data)}
 
 
 def validate_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, source=None) -> Dict:
@@ -3177,6 +3254,7 @@ def validate_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: 
     print_header(f"PIPELINE {pipeline_number}: {pipeline_name}", "=", 80)
 
     source_label = source.label if source else 'Oracle'
+    ctx = None
     try:
         ctx = resolve_pipeline(pipeline_data, config, pipeline_index, source)
         if 'error' in ctx:
@@ -3220,17 +3298,14 @@ def validate_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: 
                 'pipeline_name': pipeline_name,
                 'pipeline_number': pipeline_number,
                 'status': 'SUCCESS',
-                'source_database': ctx['source_database'],
-                'source_schema': ctx['oracle_schema'],
                 'source_type': source_label,  # the database type of the source (Pipeline Studio sets its own)
-                'snowflake_database': ctx['sf_database'],
-                'snowflake_schema': ctx['sf_schema'],
+                **_identity(ctx),
                 'validation_results': validation_results
             }
         finally:
             close_pools(oracle_pool, snowflake_pool, validator)
     except Exception as e:
-        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Validation')
+        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Validation', _known(ctx, pipeline_data))
 
 
 def _bare_name(name: str) -> str:
@@ -3290,6 +3365,7 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
     pipeline_number = pipeline_data.get('pipeline_number', pipeline_index)
     print_safe(f"\n🔎 {pipeline_name}")
     source_label = source.label if source else 'Oracle'
+    ctx = None
     try:
         ctx = resolve_pipeline(pipeline_data, config, pipeline_index, source)
         if 'error' in ctx:
@@ -3319,24 +3395,22 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
                 'pipeline_number': pipeline_number,
                 'status': 'READY',
                 'source_type': source_label,
-                'source_database': ctx['source_database'],
-                'source_schema': ctx['oracle_schema'],
-                'snowflake_database': ctx['sf_database'],
-                'snowflake_schema': ctx['sf_schema'],
+                **_identity(ctx),
                 'query_based': ctx['format_type'] == 'query_based',
                 'tables': rows,
             }
         finally:
             close_pools(oracle_pool, snowflake_pool)
     except Exception as e:
-        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Review')
+        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Review', _known(ctx, pipeline_data))
 
 
 _SEE_LOG = ' - see detailed error log above'
 
 
-def write_plan(output_path: str, pipelines: List[Dict], config: Dict, source=None):
-    """--plan: review every pipeline (connect, list tables, no comparison) and write the result as JSON."""
+def write_plan(output_path: str, pipelines: List[Dict], config: Dict, source=None, pipeline_source: Optional[Dict] = None):
+    """--plan: review every pipeline (connect, list tables, no comparison) and write the result as JSON.
+    pipeline_source: from --pipeline-source; pipelines it says couldn't be read are listed as errors."""
     max_pipelines = get_optional_config_value(config, 'validation', 'max_parallel_pipelines', 3)
     if not isinstance(max_pipelines, int) or isinstance(max_pipelines, bool) or max_pipelines < 1:
         max_pipelines = 1
@@ -3344,6 +3418,7 @@ def write_plan(output_path: str, pipelines: List[Dict], config: Dict, source=Non
     with ThreadPoolExecutor(max_workers=max(1, min(len(pipelines), max_pipelines))) as executor:
         # map keeps the report's order
         plans = list(executor.map(lambda ip: plan_single_pipeline(ip[1], config, ip[0] + 1, source), enumerate(pipelines)))
+    plans += unread_pipelines(pipeline_source, len(pipelines) + 1, source.label if source else 'Oracle')
     for p in plans:   # tracebacks went to the output above; the page only needs the message
         p.pop('error_details', None)
         p.pop('validation_results', None)
@@ -3367,7 +3442,11 @@ def main():
     parser.add_argument('--report', '-r', help='StreamSets report JSON file (with multiple pipelines)', default=None)
     parser.add_argument('--plan', metavar='OUTPUT_JSON', default=None,
                         help="Don't validate: write what a run would compare (databases, schemas, tables) to this file")
+    parser.add_argument('--pipeline-source', metavar='JSON', default=None,
+                        help="Where the report's pipelines came from (the portal writes it when it extracts them from "
+                             "StreamSets); saved with the run, and pipelines it lists as not extracted are reported as failed")
     args = parser.parse_args()
+    pipeline_source = load_pipeline_source(args.pipeline_source)
 
     print_header("Multi-Pipeline Oracle to Snowflake Validation", "=", 80)
 
@@ -3414,7 +3493,7 @@ def main():
         sys.exit(1)
 
     if args.plan:
-        write_plan(args.plan, pipelines, config, source)
+        write_plan(args.plan, pipelines, config, source, pipeline_source)
         return
 
     # Validate all pipelines in parallel
@@ -3459,14 +3538,21 @@ def main():
 
     # Sort results by pipeline number for consistent output
     all_results.sort(key=lambda x: x.get('pipeline_number', 0))
+    # pipelines that should have been in this run but couldn't be read: listed, and counted as failed
+    unread = unread_pipelines(pipeline_source, len(pipelines) + 1, source.label if source else 'Oracle')
+    for r in unread:
+        print_safe(f"❌ Not validated: {r['pipeline_name']} - {r['error']}")
+    all_results += unread
 
     # Create consolidated report
     consolidated_report = {
         'report_metadata': {
             'generated_timestamp': datetime.now(EASTERN).isoformat(),
-            'total_pipelines': len(pipelines),
+            'total_pipelines': len(all_results),
             'total_execution_time': round(overall_time, 2),
-            'source_report': report_path
+            # where the pipeline list came from: StreamSets at run time, or the report file
+            'pipeline_source': pipeline_source or {'kind': 'file', 'path': report_path},
+            'source_report': report_path if not pipeline_source else None,
         },
         'overall_summary': {
             'successful_pipelines': sum(1 for r in all_results if r['status'] == 'SUCCESS'),

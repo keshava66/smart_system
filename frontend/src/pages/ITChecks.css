@@ -629,6 +629,8 @@
 .itc .dr-sub .sp { flex: 1; }
 .itc .dr-sub > span { display: inline-flex; align-items: center; gap: 5px; }
 .itc .dr-sub > span svg { width: 13px; height: 13px; }
+.itc .dr-sub > span.dr-pipe { min-width: 0; max-width: 100%; }
+.itc .dr-sub .dr-pipe b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .itc .tabs { display: flex; gap: 2px; position: relative; overflow-x: auto; }
 .itc .tabs button { border: 0; background: none; padding: 10px 14px 12px; font-size: 13px; font-weight: 600; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; transition: color .15s; white-space: nowrap; }
 .itc .tabs button:hover, .itc .tabs button.on { color: var(--ink); }

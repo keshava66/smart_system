@@ -270,13 +270,18 @@ def _allow_password_login(v):
     v.SnowflakeConnector.connect = connect
 
 
-def _consolidated(v, results, report_path, seconds):
+def _consolidated(v, results, seconds):
     """Same report shape save_report_to_snowflake() writes, so the IT Checks page reads it unchanged."""
     ok = [r for r in results if r.get("status") == "SUCCESS" and r.get("validation_results")]
     total = lambda key: sum(r["validation_results"]["summary"].get(key, 0) for r in ok)
     return {
         "report_metadata": {"generated_timestamp": datetime.now(v.EASTERN).isoformat(), "total_pipelines": len(results),
-                            "total_execution_time": round(seconds, 2), "source_report": os.path.basename(report_path),
+                            "total_execution_time": round(seconds, 2), "source_report": None,
+                            # Pipeline Studio extracts the pipeline from StreamSets for each review
+                            "pipeline_source": {"kind": "streamsets", "selection": "Pipeline Studio",
+                                                "matched": len(results), "extracted": len(results),
+                                                "pipelines": [{"id": r.get("pipeline_id"), "name": r.get("pipeline_name")} for r in results],
+                                                "not_extracted": []},
                             "generated_by": "pipeline_validation"},
         "overall_summary": {"successful_pipelines": len(ok), "failed_pipelines": len(results) - len(ok),
                             "total_tables_validated": total("total_validations"), "total_passed": total("passed"),
@@ -289,7 +294,7 @@ def _consolidated(v, results, report_path, seconds):
     }
 
 
-def _write_report(v, config, results, database_name, report_path, seconds):
+def _write_report(v, config, results, database_name, seconds):
     """Append one report row to CORE for the IT Checks page. Append-only: CREATE TABLE IF NOT EXISTS + one INSERT.
     No STG copy and no trimming (the scheduled IT run still trims its own database as before)."""
     ok = [r for r in results if r.get("status") == "SUCCESS" and r.get("validation_results")]
@@ -297,7 +302,7 @@ def _write_report(v, config, results, database_name, report_path, seconds):
         return {"written": False, "reason": "Nothing to write - validation didn't complete for any pipeline"}
     sf = v.load_snowflake_save_config(config)   # raises with the missing key's name
     table = f"{sf['database']}.{sf['core_schema']}.{REPORT_TABLE}"
-    report = _consolidated(v, ok, report_path, seconds)
+    report = _consolidated(v, ok, seconds)
     load_date = datetime.now(v.EASTERN).strftime("%Y-%m-%d %H:%M:%S.%f")   # Eastern, like the script
     conn = v.create_snowflake_connection(sf)
     try:
@@ -377,7 +382,7 @@ def _runner_main():
     if a.write:
         # the saved report keeps the script's field names (source_*, as the IT Checks page reads them)
         try:
-            write = _write_report(v, config, raw, a.database_name or None, a.report, time.time() - started)
+            write = _write_report(v, config, raw, a.database_name or None, time.time() - started)
         except Exception as e:   # validation results still go back to the page
             print(f"❌ Couldn't write to Snowflake: {type(e).__name__}: {e}")
             write = {"written": False, "reason": f"{type(e).__name__}: {e}"}
