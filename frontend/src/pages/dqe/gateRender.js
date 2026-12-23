@@ -242,7 +242,7 @@ export function createRenderer(o) {
   const textAtlas = makeCanvas(144, 40 * WORDS.length * 2);
   const atlas = textAtlas.getContext('2d');
   if (atlas) {
-    atlas.font = '600 22px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+    atlas.font = '700 22px JohnsonText, Arial, sans-serif';
     for (let side = 0; side < 2; side++) {
       atlas.fillStyle = side ? '#076cba' : '#dd4b30';
       WORDS.forEach((word, i) => atlas.fillText(word, 0, (side * WORDS.length + i) * 40 + 27));

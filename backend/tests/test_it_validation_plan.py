@@ -2,6 +2,7 @@
 No databases: the source and Snowflake pools are stand-ins."""
 import copy
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -173,15 +174,16 @@ def fake_script(monkeypatch, A, *, plan=None, code=0, output=b"", slow=False):
         def __init__(self, cmd, **kw):
             calls.append(cmd)
             self.cmd, self.returncode, self.killed = cmd, None, False
+            self.stdout = io.BytesIO(output)
 
-        def communicate(self, timeout=None):
+        def wait(self, timeout=None):
             if slow and not self.killed:
                 raise A.subprocess.TimeoutExpired("python", timeout)
             if plan is not None:
                 with open(self.cmd[self.cmd.index("--plan") + 1], "w", encoding="utf-8") as f:
                     json.dump(plan, f)
             self.returncode = code
-            return output, None
+            return code
 
         def kill(self):
             self.killed = True
@@ -202,8 +204,38 @@ def test_review_runs_the_script_with_plan_and_streams_its_answer(client, monkeyp
     calls = fake_script(monkeypatch, A, plan=plan)
     r = c.post("/api/it-validation-plan", json={"db": "lift"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
-    assert events(r) == [{"type": "plan", "db": "lift", "label": "Lift", **plan}]
+    assert events(r) == [{"type": "plan", "db": "lift", "label": "Lift", **plan, "origin": {"kind": "file", "path": None, "matched": 0, "extracted": 0}}]
     assert calls[0][:4] == ["python", "/x/script.py", "--config", "/x/lift.json"] and "--plan" in calls[0]
+
+
+def test_review_streams_its_steps_when_asked(client, monkeypatch):
+    A, c = client
+    said = "🔎 Reviewing 2 pipeline(s)...\n  ✅ Connected to SQL Server\n  ❌ Failed to connect to SQL Server\n" \
+           "  ✅ Connected to Snowflake\n  ✅ Connected to SQL Server\n  📋 204 table(s): L.dbo -> R.L\n  📋 1 table(s): L.dbo -> R.L\n"
+    fake_script(monkeypatch, A, plan={"pipelines": []}, output=said.encode())
+    evs = events(c.post("/api/it-validation-plan", json={"db": "lift", "steps": True}))
+    assert evs[-1]["type"] == "plan"
+    told = [{k: v for k, v in e.items() if k != "type"} for e in evs[:-1]]
+    assert told[:2] == [{"step": "runs", "state": "now"}, {"step": "runs", "state": "done", "pipelines": 0}]
+    told = told[2:]
+    assert told[1:3] == [{"step": "streamsets", "state": "warn"}, {"step": "source", "state": "now"}]   # no report file here
+    # one pipeline that can't connect doesn't undo a side another one reached
+    assert told[3:] == [{"step": "source", "state": "done"}, {"step": "snowflake", "state": "now"}, {"step": "snowflake", "state": "done"},
+                        {"step": "tables", "state": "now", "tables": 0, "done": 0, "of": 2},
+                        {"step": "tables", "state": "now", "tables": 204, "done": 1, "of": 2},
+                        {"step": "tables", "state": "now", "tables": 205, "done": 2, "of": 2}]
+
+
+def test_the_script_says_when_each_side_connects(script, pipeline, monkeypatch, tmp_path, capsys):
+    """The lines _ReviewSteps reads, from the real script."""
+    pools(monkeypatch, script, ["ALERT", "USERS"], [])
+    script.write_plan(str(tmp_path / "p.json"), [pipeline], CONFIG)
+    import app as A
+    told = []
+    steps = A._ReviewSteps(told.append)
+    [steps.line(x) for x in capsys.readouterr().out.splitlines()]
+    assert [(e["step"], e["state"]) for e in told][:4] == [("source", "done"), ("snowflake", "now"), ("snowflake", "done"), ("tables", "now")]
+    assert told[-1]["done"] == told[-1]["of"] == 1 and told[-1]["tables"] > 0
 
 
 def test_a_failed_review_says_why_in_one_line(client, monkeypatch):

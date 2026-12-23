@@ -317,12 +317,24 @@ def create_snowflake_connection(sf_config: dict):
         raise
 
 
-def create_core_table_if_not_exists(conn, core_schema: str):
-    """Create CORE validation_report table if it doesn't exist in Snowflake"""
+CORE_TABLE = "DQ_IT_VALIDATION_REPORT"
+_CORE_TABLE_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*(\.[A-Za-z_][A-Za-z0-9_$]*){0,2}$')
+
+
+def core_table_of(sf_config: dict, core_table: str = None) -> str:
+    """The CORE table runs are written to: the one given (the portal passes the table its IT Checks page
+    reads), else <core_schema>.DQ_IT_VALIDATION_REPORT."""
+    if core_table:
+        if not _CORE_TABLE_RE.match(core_table):
+            raise ValueError(f"'{core_table}' isn't a table name (database.schema.table)")
+        return core_table
+    return f"{sf_config['core_schema']}.{CORE_TABLE}"
+
+
+def create_core_table_if_not_exists(conn, table_name: str):
+    """Create the CORE validation report table if it doesn't exist in Snowflake"""
     try:
         cur = conn.cursor()
-
-        table_name = f"{core_schema}.DQ_IT_VALIDATION_REPORT"
 
         cur.execute(f"""
             CREATE TABLE IF NOT EXISTS {table_name} (
@@ -339,7 +351,8 @@ def create_core_table_if_not_exists(conn, core_schema: str):
         raise
 
 
-def save_report_to_snowflake(consolidated_report: dict, sf_config: dict, database_name: str = None):
+def save_report_to_snowflake(consolidated_report: dict, sf_config: dict, database_name: str = None,
+                             core_table: str = None):
     """
     Save validation report to Snowflake with STG and CORE pattern.
 
@@ -356,7 +369,8 @@ def save_report_to_snowflake(consolidated_report: dict, sf_config: dict, databas
         # STG and CORE schemas must already exist; the save role only does table work, no schema changes
 
         # Create CORE table if needed
-        create_core_table_if_not_exists(conn, sf_config['core_schema'])
+        core_table_name = core_table_of(sf_config, core_table)
+        create_core_table_if_not_exists(conn, core_table_name)
 
         # Generate timestamp for table naming
         timestamp = datetime.now(EASTERN).strftime('%Y%m%d_%H%M%S_%f')
@@ -396,8 +410,6 @@ def save_report_to_snowflake(consolidated_report: dict, sf_config: dict, databas
         failed_pipelines = consolidated_report.get('overall_summary', {}).get('failed_pipelines', 0)
 
         if failed_pipelines == 0:
-            core_table_name = f"{sf_config['core_schema']}.DQ_IT_VALIDATION_REPORT"
-
             # Step 1 — Insert the new run — load_date supplied explicitly in Eastern time
             cur.execute(f"""
                 INSERT INTO {core_table_name} (report_data, run_timestamp, load_date, database)
@@ -1016,6 +1028,21 @@ def oracle_service_name(dsn) -> str:
     return parts[2] if len(parts) == 3 else ''
 
 
+def oracle_server_name(dsn) -> str:
+    """Where an Oracle DSN connects, without any login: host:port from host:port/SERVICE, host:port:SID,
+    //host:port/SERVICE or a (DESCRIPTION=...) descriptor (its first address); a bare TNS alias as it is."""
+    dsn = (dsn or '').strip()
+    if '@' in dsn:   # user/password@host... too, never keep the login
+        dsn = dsn.rsplit('@', 1)[1]
+    host = re.search(r'\bHOST\s*=\s*([^)\s]+)', dsn, re.I)
+    if host:
+        port = re.search(r'\bPORT\s*=\s*(\d+)', dsn, re.I)
+        return f"{host.group(1)}:{port.group(1)}" if port else host.group(1)
+    dsn = dsn.lstrip('/').split('?')[0].split('/')[0]
+    parts = dsn.split(':')
+    return ':'.join(parts[:2]) if len(parts) >= 2 else dsn
+
+
 def oracle_parallel_hint(degree) -> str:
     """'/*+ PARALLEL(n) */ ' for n >= 2, '' (no hint) for 0, 1 or blank."""
     try:
@@ -1025,6 +1052,20 @@ def oracle_parallel_hint(degree) -> str:
     if degree < 0 or degree > 64:
         raise ValueError(f"validation.oracle_parallel_degree must be between 0 and 64, got {degree}")
     return f'/*+ PARALLEL({degree}) */ ' if degree >= 2 else ''
+
+
+def source_table_ref(conn, table: str) -> str:
+    """How queries name a source table: "schema"."table", unless the connector knows better (a SQL Server table
+    read from another database of the same server: "database"."schema"."table")."""
+    ref = getattr(conn, 'table_ref', None)
+    return ref(table) if ref else f'"{conn.schema}"."{table}"'
+
+
+def table_home(source_cls, table: str, pipeline_database: str) -> Optional[str]:
+    """The database a table is read from when it isn't the pipeline's own (SQL Server: sqlserver.databases), else None."""
+    home = getattr(source_cls, 'table_database', None)
+    db = home(table) if home else None
+    return db if db and db.lower() != (pipeline_database or '').lower() else None
 
 
 def build_scan_query(cols: List[str], stat_cols: List[str], source: str, hint: str = '') -> str:
@@ -1059,6 +1100,16 @@ def is_access_error(error_message: str) -> bool:
 
 class OracleConnector(DeadlineMixin):
     """Oracle database connector with connection pooling support"""
+
+    @classmethod
+    def database_name(cls, dsn: str, schema: str) -> str:
+        """The source database a pipeline reads, for the report: Oracle's service name."""
+        return oracle_service_name(dsn)
+
+    @classmethod
+    def server_name(cls, dsn: str) -> str:
+        """Where the source is, for the report (host:port, never a login)."""
+        return oracle_server_name(dsn)
 
     def __init__(self, user: str, password: str, dsn: str, schema: str):
         self.user = user
@@ -1821,7 +1872,7 @@ class DataValidator:
                     raise Exception(f"Query contains bind variables that cannot be wrapped: {bind_vars}")
             ora_from = f"({oracle_source})"
         else:
-            ora_from = f'"{oracle_conn.schema}"."{oracle_source}"'
+            ora_from = source_table_ref(oracle_conn, oracle_source)
         oracle_query = build_scan_query([c['name'] for c in oracle_common_cols],
                                         [m['oracle_col']['name'] for m in stat_matches],
                                         ora_from, self.oracle_hint)
@@ -1890,13 +1941,14 @@ class DataValidator:
                     # If only LOB columns, can't detect duplicates
                     return 0
 
-                # IMPORTANT: Quote Oracle column names to handle spaces and special characters
+                # IMPORTANT: Quote Oracle column names to handle spaces and special characters.
+                # The subquery selects only a constant, because a table with its own CNT column used to clash with the alias.
                 col_list = ', '.join([f'"{col["name"]}"' for col in filtered_oracle_columns])
 
                 if is_query:
                     query = f"""
                         SELECT {self.oracle_hint}COUNT(*) FROM (
-                            SELECT {col_list}, COUNT(*) as cnt
+                            SELECT 1 AS dup_group
                             FROM ({oracle_source})
                             GROUP BY {col_list}
                             HAVING COUNT(*) > 1
@@ -1905,8 +1957,8 @@ class DataValidator:
                 else:
                     query = f"""
                         SELECT {self.oracle_hint}COUNT(*) FROM (
-                            SELECT {col_list}, COUNT(*) as cnt
-                            FROM "{oracle_conn.schema}"."{oracle_source}"
+                            SELECT 1 AS dup_group
+                            FROM {source_table_ref(oracle_conn, oracle_source)}
                             GROUP BY {col_list}
                             HAVING COUNT(*) > 1
                         ) duplicates
@@ -1946,7 +1998,7 @@ class DataValidator:
 
                 query = f"""
                     SELECT COUNT(*) FROM (
-                        SELECT {col_list}, COUNT(*) as cnt
+                        SELECT 1 AS dup_group
                         FROM "{sf_conn.database}"."{sf_conn.schema}"."{sf_table}"
                         GROUP BY {col_list}
                         HAVING COUNT(*) > 1
@@ -2959,12 +3011,71 @@ def _error_result(pipeline_name: str, pipeline_number, error: str, source_type: 
     return result
 
 
+def pipeline_id_of(pipeline_data: Dict) -> Optional[str]:
+    """The StreamSets pipeline id the extractor recorded (metadata.pipeline_id), if any."""
+    return (pipeline_data.get('metadata') or {}).get('pipeline_id') or pipeline_data.get('pipeline_id') or None
+
+
+def _identity(ctx: Dict) -> Dict:
+    """What every pipeline result records about where it ran, so the saved report says it even for a failure:
+    the StreamSets pipeline id, the source server, database and schema, and the Snowflake database and schema.
+    (source_type is passed on its own.)"""
+    return {
+        'pipeline_id': ctx['pipeline_id'],
+        'source_server': ctx['source_server'],
+        'source_database': ctx['source_database'],
+        'source_schema': ctx['oracle_schema'],
+        'snowflake_database': ctx['sf_database'],
+        'snowflake_schema': ctx['sf_schema'],
+    }
+
+
+def unread_pipelines(pipeline_source: Optional[Dict], first_number: int, source_label: str) -> List[Dict]:
+    """Error results for the pipelines the portal couldn't read from StreamSets (pipeline_source.not_extracted),
+    so a run's report lists every pipeline it was meant to cover. They count as failed pipelines."""
+    out = []
+    for i, p in enumerate((pipeline_source or {}).get('not_extracted') or []):
+        out.append(_error_result(p.get('name') or p.get('id') or 'Unknown pipeline', first_number + i,
+                                 f"Couldn't read it from StreamSets: {p.get('reason') or 'unknown reason'}",
+                                 source_label, pipeline_id=p.get('id')))
+    return out
+
+
+def load_pipeline_source(path: Optional[str]) -> Optional[Dict]:
+    """--pipeline-source: where the report's pipelines came from (written by the portal), or None."""
+    if not path:
+        return None
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print_safe(f"❌ Couldn't read --pipeline-source {path}: {e}")
+        sys.exit(1)
+    if not isinstance(data, dict) or not isinstance(data.get('kind'), str):
+        print_safe(f"❌ --pipeline-source {path} isn't a pipeline source description")
+        sys.exit(1)
+    return data
+
+
 def snowflake_table_for(table: str, table_mapping: Dict[str, str], use_prefix: bool, prefix: str) -> str:
     """The Snowflake table a source table is compared with: the explicit mapping first, then prefix + name,
     else the same name."""
     if table in table_mapping:
         return table_mapping[table]
     return f"{prefix}{table}" if use_prefix else table
+
+
+def missing_settings(pipeline_data: Dict, source_schema, sf_database, sf_schema) -> str:
+    """Which of the needed settings a pipeline doesn't have, and what its origin has instead."""
+    missing = [name for name, value in (('source schema', source_schema), ('Snowflake database', sf_database),
+                                        ('Snowflake schema', sf_schema)) if not value]
+    message = f"Can't find the {' and '.join(missing)} in this pipeline."
+    sources = (pipeline_data.get('pipeline_flow') or {}).get('sources') or []
+    if not source_schema and sources:
+        settings = [k for k in sources[0].get('configuration') or {} if 'table' in k.lower() or 'schema' in k.lower()]
+        message += (f" Its origin is {sources[0].get('type') or sources[0].get('technology') or 'unknown'}, "
+                    f"with these table settings: {', '.join(settings) or 'none'}.")
+    return message
 
 
 def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, source=None) -> Dict:
@@ -2974,18 +3085,21 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
     Returns a context dict, or {'error': result} for a pipeline that can't run."""
     pipeline_name = pipeline_data.get('pipeline_name', f'Pipeline_{pipeline_index}')
     pipeline_number = pipeline_data.get('pipeline_number', pipeline_index)
+    pipeline_id = pipeline_id_of(pipeline_data)
+    # OracleConnector is read at call time: Pipeline Studio swaps in the SQL Server / MariaDB connector
     source_cls, source_label = OracleConnector, 'Oracle'
     if source:
         ready = source.prepare(pipeline_data, config)
         if 'error' in ready:
             print_safe(f"  ❌ {ready['error']}")
-            return {'error': _error_result(pipeline_name, pipeline_number, ready['error'], source.label)}
+            return {'error': _error_result(pipeline_name, pipeline_number, ready['error'], source.label, pipeline_id=pipeline_id)}
         pipeline_data, config, source_cls, source_label = ready['p'], ready['cfg'], ready['cls'], source.label
 
-    def config_error(error_msg, details):
+    def config_error(error_msg, details, **known):
         log_detailed_error(f"Pipeline {pipeline_number} Configuration Error", Exception(error_msg),
                            {"Pipeline": pipeline_name, **details})
-        return {'error': _error_result(pipeline_name, pipeline_number, error_msg, source_label)}
+        return {'error': _error_result(pipeline_name, pipeline_number, error_msg, source_label, pipeline_id=pipeline_id,
+                                       **{k: v for k, v in known.items() if v})}
 
     config_loader = ConfigLoader(pipeline_data)
     format_type = config_loader.get_format_type()
@@ -2999,7 +3113,7 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
             return config_error('Missing query-based configuration (sql_query, sf_target_table, or oracle_schema)', {
                 "SQL Query Present": bool(sql_query),
                 "Target Table Present": bool(sf_target_table),
-                "Oracle Schema Present": bool(oracle_schema)})
+                "Oracle Schema Present": bool(oracle_schema)}, source_schema=oracle_schema)
         tables, table_prefix, use_prefix = [], "", False
         sf_target = config_loader.get_snowflake_config()
         sf_database, sf_schema = sf_target.get('database'), sf_target.get('schema')
@@ -3010,10 +3124,11 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
         sf_database = config_loader.get_snowflake_config().get('database')
         if not oracle_schema or not sf_schema or not sf_database:
             print_safe("  ❌ Missing table-list configuration")
-            return config_error('Missing table-list configuration (oracle_schema, sf_schema, or sf_database)', {
+            return config_error(missing_settings(pipeline_data, oracle_schema, sf_database, sf_schema), {
                 "Oracle Schema Present": bool(oracle_schema),
                 "Snowflake Schema Present": bool(sf_schema),
-                "Snowflake Database Present": bool(sf_database)})
+                "Snowflake Database Present": bool(sf_database)},
+                source_schema=oracle_schema, snowflake_database=sf_database, snowflake_schema=sf_schema)
         sql_query = sf_target_table = oracle_table_from_query = None
         use_prefix = True
 
@@ -3024,19 +3139,17 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
     max_parallel_tables = get_optional_config_value(config, 'validation', 'max_parallel_tables', 5)
     oracle_dsn = get_config_value(config, 'oracle', 'dsn')
 
-    # The source's database, shown next to Snowflake's: Oracle service, SQL Server database,
-    # MariaDB database (the same thing as its schema)
-    if source is None:
-        source_database = oracle_service_name(oracle_dsn)
-    elif source.kind == 'mariadb':
-        source_database = oracle_schema
-    else:
-        source_database = source_cls.opts.get('database') or ''
+    # The source's database, shown next to Snowflake's (Oracle service, SQL Server database, MariaDB database =
+    # its schema), and its server: each connector knows its own
+    source_database = source_cls.database_name(oracle_dsn, oracle_schema)
+    source_server = source_cls.server_name(oracle_dsn)
 
     return {
         'pipeline_name': pipeline_name, 'pipeline_number': pipeline_number, 'config': config,
+        'pipeline_id': pipeline_id, 'source_server': source_server,
         'source_cls': source_cls, 'source_label': source_label, 'config_loader': config_loader,
         'format_type': format_type, 'tables': tables, 'table_prefix': table_prefix, 'use_prefix': use_prefix,
+        'other_schemas': pipeline_data.get('_other_schemas') or [],
         'table_mapping': {}, 'sql_query': sql_query, 'sf_target_table': sf_target_table,
         'oracle_table_from_query': oracle_table_from_query,
         'source_database': source_database, 'oracle_schema': oracle_schema,
@@ -3091,19 +3204,20 @@ def check_connections(ctx: Dict, oracle_pool, snowflake_pool) -> Optional[Dict]:
     if not oracle_test:
         print_safe(f"  ❌ Failed to connect to {label}")
         return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
-                             f'Failed to establish {label} connection - see detailed error log above', label)
+                             f'Failed to establish {label} connection - see detailed error log above', label, **_identity(ctx))
     oracle_pool.return_connection(oracle_test)
+    print_safe(f"  ✅ Connected to {label}")   # the portal follows a review by these lines (app.py _ReviewSteps)
 
     sf_test = snowflake_pool.get_connection()
     if not sf_test:
         print_safe("  ❌ Failed to connect to Snowflake")
         return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
-                             'Failed to establish Snowflake connection - see detailed error log above', label)
+                             'Failed to establish Snowflake connection - see detailed error log above', label, **_identity(ctx))
     if isinstance(snowflake_pool, MultiRoleSnowflakePoolManager):
         snowflake_pool.return_connection(sf_test, ctx['sf_roles'][0])
     else:
         snowflake_pool.return_connection(sf_test)
-    print_safe("  ✅ Connections established")
+    print_safe("  ✅ Connected to Snowflake")
     return None
 
 
@@ -3128,10 +3242,15 @@ def resolve_tables(ctx: Dict, oracle_pool) -> Optional[Dict]:
                 "Reason": "Schema exists but contains no tables, or user lacks permission to view tables"})
             print_safe(f"  ❌ No tables found in {ctx['source_label']} schema")
             return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
-                                 f"No tables found in {ctx['source_label']} schema", ctx['source_label'])
+                                 f"No tables found in {ctx['source_label']} schema", ctx['source_label'], **_identity(ctx))
         use_prefix = True
     else:
         use_prefix = config_loader.should_use_prefix()
+
+    if not tables:   # nothing to compare is a failure, not a clean run
+        return _error_result(ctx['pipeline_name'], ctx['pipeline_number'],
+                             f"No tables in {ctx['source_label']} schema {ctx['oracle_schema']} match this pipeline. "
+                             "Check that the login can see that schema", ctx['source_label'], **_identity(ctx))
 
     table_mapping = {}
     if config_loader.has_explicit_snowflake_list() and not use_prefix:
@@ -3162,20 +3281,26 @@ def close_pools(oracle_pool, snowflake_pool, validator=None):
             print_safe(f"  ⚠️  Error closing {name} pool: {e}")
 
 
-def _pipeline_failed(ctx_name: str, pipeline_number, e: Exception, source_label: str, what: str) -> Dict:
+def _pipeline_failed(ctx_name: str, pipeline_number, e: Exception, source_label: str, what: str, known: Dict) -> Dict:
+    """known: _identity(ctx) when the pipeline got that far, else at least its pipeline_id."""
     log_detailed_error(f"Pipeline {pipeline_number} {what} Failed", e, {"Pipeline": ctx_name})
     print_safe(f"  ❌ Pipeline {what.lower()} failed - see detailed error log above")
-    return _error_result(ctx_name, pipeline_number, str(e), source_label, error_details=tb.format_exc())
+    return _error_result(ctx_name, pipeline_number, str(e), source_label, error_details=tb.format_exc(), **known)
+
+
+def _known(ctx: Optional[Dict], pipeline_data: Dict) -> Dict:
+    return _identity(ctx) if ctx and 'error' not in ctx else {'pipeline_id': pipeline_id_of(pipeline_data)}
 
 
 def validate_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, source=None) -> Dict:
     """Validate a single pipeline and return results.
-    source: a source_connectors.Source for MariaDB / SQL Server runs, None for Oracle."""
+    source: the run's source_connectors.Source. None when the caller prepared the pipeline (Pipeline Studio)."""
     pipeline_name = pipeline_data.get('pipeline_name', f'Pipeline_{pipeline_index}')
     pipeline_number = pipeline_data.get('pipeline_number', pipeline_index)
     print_header(f"PIPELINE {pipeline_number}: {pipeline_name}", "=", 80)
 
     source_label = source.label if source else 'Oracle'
+    ctx = None
     try:
         ctx = resolve_pipeline(pipeline_data, config, pipeline_index, source)
         if 'error' in ctx:
@@ -3214,22 +3339,23 @@ def validate_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: 
             )
             validator.validate_all_tables()
             validation_results = validator.get_results()
+            for tv in validation_results.get('table_validations') or []:
+                home = table_home(ctx['source_cls'], tv.get('table_name'), ctx['source_database'])
+                if home:
+                    tv['source_database'] = home
             print_safe("  ✅ Pipeline validation completed")
             return {
                 'pipeline_name': pipeline_name,
                 'pipeline_number': pipeline_number,
                 'status': 'SUCCESS',
-                'source_database': ctx['source_database'],
-                'source_schema': ctx['oracle_schema'],
                 'source_type': source_label,  # the database type of the source (Pipeline Studio sets its own)
-                'snowflake_database': ctx['sf_database'],
-                'snowflake_schema': ctx['sf_schema'],
+                **_identity(ctx),
                 'validation_results': validation_results
             }
         finally:
             close_pools(oracle_pool, snowflake_pool, validator)
     except Exception as e:
-        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Validation')
+        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Validation', _known(ctx, pipeline_data))
 
 
 def _bare_name(name: str) -> str:
@@ -3289,6 +3415,7 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
     pipeline_number = pipeline_data.get('pipeline_number', pipeline_index)
     print_safe(f"\n🔎 {pipeline_name}")
     source_label = source.label if source else 'Oracle'
+    ctx = None
     try:
         ctx = resolve_pipeline(pipeline_data, config, pipeline_index, source)
         if 'error' in ctx:
@@ -3307,10 +3434,14 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
                 in_source = _source_table_names(oracle_pool)
                 pairs = [(t, snowflake_table_for(t, ctx['table_mapping'], ctx['use_prefix'], ctx['table_prefix']))
                          for t in ctx['tables']]
-            rows = [{'source': src, 'snowflake': sf,
-                     'in_source': None if in_source is None else _bare_name(src) in in_source,
-                     'in_snowflake': None if in_snowflake is None else _bare_name(sf) in in_snowflake}
-                    for src, sf in pairs]
+            rows = []
+            for src, sf in pairs:
+                home = table_home(ctx['source_cls'], src, ctx['source_database'])
+                rows.append({'source': src, 'snowflake': sf,
+                             # a table found in another database (sqlserver.databases) is in the source, there
+                             'in_source': True if home else None if in_source is None else _bare_name(src) in in_source,
+                             'in_snowflake': None if in_snowflake is None else _bare_name(sf) in in_snowflake,
+                             **({'source_database': home} if home else {})})
             print_safe(f"  📋 {len(rows)} table(s): {ctx['source_database'] or '-'}.{ctx['oracle_schema']} -> "
                        f"{ctx['sf_database']}.{ctx['sf_schema']}")
             return {
@@ -3318,24 +3449,23 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
                 'pipeline_number': pipeline_number,
                 'status': 'READY',
                 'source_type': source_label,
-                'source_database': ctx['source_database'],
-                'source_schema': ctx['oracle_schema'],
-                'snowflake_database': ctx['sf_database'],
-                'snowflake_schema': ctx['sf_schema'],
+                **_identity(ctx),
                 'query_based': ctx['format_type'] == 'query_based',
+                'other_schemas': ctx['other_schemas'],   # the pipeline reads these too, a run covers one schema
                 'tables': rows,
             }
         finally:
             close_pools(oracle_pool, snowflake_pool)
     except Exception as e:
-        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Review')
+        return _pipeline_failed(pipeline_name, pipeline_number, e, source_label, 'Review', _known(ctx, pipeline_data))
 
 
 _SEE_LOG = ' - see detailed error log above'
 
 
-def write_plan(output_path: str, pipelines: List[Dict], config: Dict, source=None):
-    """--plan: review every pipeline (connect, list tables, no comparison) and write the result as JSON."""
+def write_plan(output_path: str, pipelines: List[Dict], config: Dict, source=None, pipeline_source: Optional[Dict] = None):
+    """--plan: review every pipeline (connect, list tables, no comparison) and write the result as JSON.
+    pipeline_source: from --pipeline-source; pipelines it says couldn't be read are listed as errors."""
     max_pipelines = get_optional_config_value(config, 'validation', 'max_parallel_pipelines', 3)
     if not isinstance(max_pipelines, int) or isinstance(max_pipelines, bool) or max_pipelines < 1:
         max_pipelines = 1
@@ -3343,6 +3473,7 @@ def write_plan(output_path: str, pipelines: List[Dict], config: Dict, source=Non
     with ThreadPoolExecutor(max_workers=max(1, min(len(pipelines), max_pipelines))) as executor:
         # map keeps the report's order
         plans = list(executor.map(lambda ip: plan_single_pipeline(ip[1], config, ip[0] + 1, source), enumerate(pipelines)))
+    plans += unread_pipelines(pipeline_source, len(pipelines) + 1, source.label if source else 'Oracle')
     for p in plans:   # tracebacks went to the output above; the page only needs the message
         p.pop('error_details', None)
         p.pop('validation_results', None)
@@ -3366,7 +3497,17 @@ def main():
     parser.add_argument('--report', '-r', help='StreamSets report JSON file (with multiple pipelines)', default=None)
     parser.add_argument('--plan', metavar='OUTPUT_JSON', default=None,
                         help="Don't validate: write what a run would compare (databases, schemas, tables) to this file")
+    parser.add_argument('--core-table', metavar='DATABASE.SCHEMA.TABLE', default=None,
+                        help='CORE table to write the run to (the portal passes the one IT Checks reads); '
+                             'default <snowflake_save.core_schema>.DQ_IT_VALIDATION_REPORT')
+    parser.add_argument('--pipeline-source', metavar='JSON', default=None,
+                        help="Where the report's pipelines came from (the portal writes it when it extracts them from "
+                             "StreamSets); saved with the run, and pipelines it lists as not extracted are reported as failed")
     args = parser.parse_args()
+    pipeline_source = load_pipeline_source(args.pipeline_source)
+    if args.core_table and not _CORE_TABLE_RE.match(args.core_table):   # say so now, not after the whole run
+        print_safe(f"❌ --core-table '{args.core_table}' isn't a table name (database.schema.table)")
+        sys.exit(1)
 
     print_header("Multi-Pipeline Oracle to Snowflake Validation", "=", 80)
 
@@ -3376,8 +3517,8 @@ def main():
     # A 'sqlserver' (Lift) or 'mariadb' (HAQ) section in the config picks that source, else Oracle
     from source_connectors import Source, source_kind
     kind = source_kind(config)
-    source = Source(sys.modules[__name__], kind) if kind != 'oracle' else None
-    print_safe(f"🗄️  Source: {source.label if source else 'Oracle'}")
+    source = Source(sys.modules[__name__], kind)
+    print_safe(f"🗄️  Source: {source.label}")
 
     # Load Snowflake config (for validation queries)
     try:
@@ -3413,7 +3554,7 @@ def main():
         sys.exit(1)
 
     if args.plan:
-        write_plan(args.plan, pipelines, config, source)
+        write_plan(args.plan, pipelines, config, source, pipeline_source)
         return
 
     # Validate all pipelines in parallel
@@ -3458,14 +3599,21 @@ def main():
 
     # Sort results by pipeline number for consistent output
     all_results.sort(key=lambda x: x.get('pipeline_number', 0))
+    # pipelines that should have been in this run but couldn't be read, listed and counted as failed
+    unread = unread_pipelines(pipeline_source, len(pipelines) + 1, source.label if source else 'Oracle')
+    for r in unread:
+        print_safe(f"❌ {r['pipeline_name']} not validated: {r['error']}")
+    all_results += unread
 
     # Create consolidated report
     consolidated_report = {
         'report_metadata': {
             'generated_timestamp': datetime.now(EASTERN).isoformat(),
-            'total_pipelines': len(pipelines),
+            'total_pipelines': len(all_results),
             'total_execution_time': round(overall_time, 2),
-            'source_report': report_path
+            # where the pipeline list came from: StreamSets at run time, or the report file
+            'pipeline_source': pipeline_source or {'kind': 'file', 'path': report_path},
+            'source_report': pipeline_source.get('path') if pipeline_source else report_path,
         },
         'overall_summary': {
             'successful_pipelines': sum(1 for r in all_results if r['status'] == 'SUCCESS'),
@@ -3518,7 +3666,7 @@ def main():
     print_safe("\n💾 Saving report to Snowflake...")
     database_name = get_optional_config_value(config, 'validation', 'database_name', None)
     try:
-        save_report_to_snowflake(consolidated_report, sf_save_config, database_name)
+        save_report_to_snowflake(consolidated_report, sf_save_config, database_name, args.core_table)
     except Exception as e:
         print_safe(f"\n❌ Failed to save report to Snowflake: {e}")
         print_safe("❌ Validation aborted due to database save failure")

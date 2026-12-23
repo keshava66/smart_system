@@ -571,7 +571,7 @@ if (typeof document !== 'undefined' && !document.getElementById('sf-peer-css')) 
 // Where text positions are on screen. The text is laid out once in a hidden
 // copy of the textarea (same font, padding and width, so it wraps the same)
 // and every caret and selection is read off that one layout.
-const COPIED = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'tabSize',
+const COPIED = ['fontFamily', 'fontKerning', 'fontVariantLigatures', 'fontVariantNumeric', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'tabSize',
   'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'wordSpacing', 'textIndent'];
 let mirror = null;
 

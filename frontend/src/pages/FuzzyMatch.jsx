@@ -649,7 +649,7 @@ function DbPicker({ list, value, onChange, status, indexState = 'ok', onRetry })
           ))}
         </div>
         <div className="dbp-foot">
-          <span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> pick</span><span><kbd>Esc</kbd> close</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> pick</span><span><kbd>Esc</kbd> close</span>
           <span className="dbp-count">{value.length} picked</span>
         </div>
       </div>
@@ -2199,7 +2199,7 @@ export default function FuzzyMatch() {
       cx.textAlign = 'center'; cx.textBaseline = 'middle';
       let font = 0;
       for (const p of pts) {
-        if (p.s !== font) { font = p.s; cx.font = `600 ${font}px 'Segoe UI', system-ui, sans-serif`; }
+        if (p.s !== font) { font = p.s; cx.font = `600 ${font}px JohnsonText, Arial, sans-serif`; }
         cx.fillStyle = p.fl > 0.05 ? `rgba(235,23,0,${Math.min(0.9, p.a + p.fl * 0.6).toFixed(3)})` : `rgba(49,44,42,${p.a.toFixed(3)})`;
         cx.fillText(p.g, p.x, p.y);
       }
@@ -3421,7 +3421,7 @@ export default function FuzzyMatch() {
                           <span className="m"><span><b style={{ width: `${s.score}%` }} /></span>{s.score}%</span>
                         </button>
                       ))}
-                      <div className="sg-f"><span><kbd>↑</kbd><kbd>↓</kbd>pick</span><span><kbd>↵</kbd>search</span><span><kbd>Tab</kbd>complete</span><span><kbd>Esc</kbd>close</span></div>
+                      <div className="sg-f"><span><kbd>↑</kbd><kbd>↓</kbd>pick</span><span><kbd>Enter</kbd>search</span><span><kbd>Tab</kbd>complete</span><span><kbd>Esc</kbd>close</span></div>
                     </>
                   )}
                 </div>

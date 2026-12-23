@@ -1779,7 +1779,7 @@ function MoleculeView({ smiles, width = 300, height = 220, onFail, theme = 'ligh
     (smilesLib ||= import('smiles-drawer').then(m => m.default || m))
       .then(SD => {
         if (dead || !ref.current) return;
-        const drawer = new SD.SvgDrawer({ width, height, bondThickness: bond, padding: 14, compactDrawing: false, fontSizeLarge: 7, fontSizeSmall: 5, themes: MOL_THEMES });
+        const drawer = new SD.SvgDrawer({ width, height, bondThickness: bond, padding: 14, compactDrawing: false, fontSizeLarge: 7, fontSizeSmall: 5, fontFamily: 'JohnsonText, Arial, sans-serif', themes: MOL_THEMES });
         SD.parse(smiles, tree => {
           if (dead || !ref.current) return;
           try {

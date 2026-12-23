@@ -220,7 +220,7 @@ const CSS = `
 .cw-type:hover .mini .bn{transform:translateY(6px)}
 .cw-type .nm{padding:0 14px;font-family:var(--display);font-weight:500;font-size:17px;letter-spacing:-.015em;display:flex;align-items:center;gap:8px}
 .cw-type .nm::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--k);box-shadow:0 0 10px var(--k)}
-.cw-type .pf{padding:4px 14px 0;font-size:11px;color:#81766f;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cw-type .pf{padding:4px 14px 0;font-size:11px;color:#81766f;font-family:'JohnsonText', Arial, sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cw-type .ds{padding:6px 14px 0;font-size:12px;font-weight:300;color:#6e6259;line-height:1.45}
 .cw-works{display:flex;flex-direction:column;gap:8px}
 .cw-work{display:flex;align-items:center;gap:14px;padding:12px 16px;width:100%}

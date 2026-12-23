@@ -462,7 +462,7 @@ let caretMarker = null;
 // wraps differently from the textarea, which is how the dropdown ends up
 // nowhere near the caret.
 const MIRROR_STYLES = [
-  'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'lineHeight',
+  'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'fontKerning', 'lineHeight',
   'letterSpacing', 'wordSpacing', 'textIndent', 'textTransform', 'tabSize',
   'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
   'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',

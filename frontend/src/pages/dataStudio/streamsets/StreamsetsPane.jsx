@@ -77,7 +77,7 @@ const PANE_CSS = `
   --sh-2: 0 2px 6px rgba(49, 44, 42, .10);
   --sh-3: 0 6px 16px rgba(49, 44, 42, .18);
   --ease: cubic-bezier(.2, .8, .2, 1);
-  --mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  --mono: 'JohnsonText', Arial, sans-serif;
   position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column;
   container: ss-pane / inline-size;   /* layout reacts to the pane's width, not the window's (the app sidebar takes some) */
   background: #fff; color: var(--ink); font-family: 'JohnsonText', Arial, sans-serif; font-size: 13px; line-height: 1.45;
@@ -212,7 +212,7 @@ const PANE_CSS = `
 .ss-tray-top { display: flex; align-items: center; gap: 10px; }
 .ss-tray-h { display: block; font-size: 13px; }
 .ss-ring { width: 38px; height: 38px; flex-shrink: 0; position: relative; }
-.ss-ring svg, .ss-pring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ss-ring > svg, .ss-pring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ss-ring circle, .ss-pring circle { fill: none; stroke-width: 4; }
 .ss-ring-bg { stroke: var(--wash-2); }
 .ss-ring-fg { stroke: var(--red); stroke-linecap: round; transition: stroke-dashoffset .4s var(--ease); }
@@ -247,7 +247,7 @@ const PANE_CSS = `
 .ss-hero-lede { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink-2); max-width: 600px; animation: ss-rise .5s var(--ease) .1s both; }
 .ss-hero-actions { display: flex; gap: 10px; margin-top: 22px; animation: ss-rise .5s var(--ease) .15s both; }
 .ss-hero-art { margin: 32px 0 6px; padding: 22px; border-radius: 12px; background: #fff; border: 1px solid var(--line); box-shadow: var(--sh-2); animation: ss-rise .5s var(--ease) .2s both; }
-.ss-hero-svg { width: 100%; height: auto; display: block; overflow: visible; font-family: Arial, sans-serif; }
+.ss-hero-svg { width: 100%; height: auto; display: block; overflow: visible; font-family: 'JohnsonText', Arial, sans-serif; }
 .ss-hero-wire { fill: none; stroke: var(--line-2); stroke-width: 2; }
 .ss-hero-node { animation: ss-fade .5s var(--ease) both; }
 .ss-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 26px; }
@@ -273,7 +273,7 @@ const PANE_CSS = `
 @container ss-pane (max-width: 1150px) { .ss-steps, .ss-recent { grid-template-columns: 1fr; } }
 
 /* tiles + kind colours */
-.ss-tile { --t: #eb1700; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; display: inline-grid; place-items: center; color: #fff; font: 700 10.5px Arial, sans-serif; letter-spacing: .02em; background: var(--t); }
+.ss-tile { --t: #eb1700; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; display: inline-grid; place-items: center; color: #fff; font: 700 10.5px 'JohnsonText', Arial, sans-serif; letter-spacing: .02em; background: var(--t); }
 .ss-tile-sm { width: 20px; height: 20px; border-radius: 6px; font-size: 8px; }
 .ss-tile-lg { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }
 .ss-k-src { --k: var(--src); --kb: var(--src-bg); }

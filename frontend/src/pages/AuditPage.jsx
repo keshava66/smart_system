@@ -1125,7 +1125,7 @@ function Suggest({ id, label, className, groups, onEnter, children }) {
               })}
             </div>
           ))}
-          <div className="sg-foot" aria-hidden="true"><span className="kbd">↑</span><span className="kbd">↓</span> to move <span className="kbd">↵</span> to pick <span className="kbd">esc</span> to close</div>
+          <div className="sg-foot" aria-hidden="true"><span className="kbd">↑</span><span className="kbd">↓</span> to move <span className="kbd">Enter</span> to pick <span className="kbd">esc</span> to close</div>
         </div>
       )}
     </div>
@@ -2841,7 +2841,7 @@ export default function AuditPage({ editable = false, forceSilent = false }) {
         </main>
 
         <footer className="foot">
-          <span>Shortcuts: <span className="kbd">/</span> search · <span className="kbd">J</span><span className="kbd">K</span> move · <span className="kbd">↵</span> open · <span className="kbd">←</span><span className="kbd">→</span> page · <span className="kbd">Esc</span> close · <span className="kbd">?</span> all</span>
+          <span>Shortcuts: <span className="kbd">/</span> search · <span className="kbd">J</span><span className="kbd">K</span> move · <span className="kbd">Enter</span> open · <span className="kbd">←</span><span className="kbd">→</span> page · <span className="kbd">Esc</span> close · <span className="kbd">?</span> all</span>
           <span className="r">Filters live in the URL, so a copied link opens this exact view.</span>
         </footer>
       </div>
@@ -2905,7 +2905,7 @@ export default function AuditPage({ editable = false, forceSilent = false }) {
             <div className="keys">
               <span><span className="kbd">/</span></span><span>Focus search</span>
               <span><span className="kbd">J</span><span className="kbd">K</span></span><span>Move down / up (or next / previous in the detail panel)</span>
-              <span><span className="kbd">↵</span></span><span>Open focused event</span>
+              <span><span className="kbd">Enter</span></span><span>Open focused event</span>
               <span><span className="kbd">←</span><span className="kbd">→</span></span><span>Previous / next page</span>
               <span><span className="kbd">1</span><span className="kbd">2</span><span className="kbd">3</span></span><span>Stream · Analytics · People</span>
               <span><span className="kbd">L</span></span><span>Live on / off</span>

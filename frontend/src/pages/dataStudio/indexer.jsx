@@ -1785,7 +1785,7 @@ function Palette({ env, cat, all, statusOf, onSelect, onClose, onRetry }) {
         {cat.status === 'streaming' && <div className="ih-pal-nil sm"><Spin c="xs" />Still reading {plural(cat.pending.length, 'database')}, results keep coming in…</div>}
       </div>
       <div className="ih-pal-ft">
-        <span><Kbd>↑</Kbd><Kbd>↓</Kbd>move</span><span><Kbd>↵</Kbd>open</span>
+        <span><Kbd>↑</Kbd><Kbd>↓</Kbd>move</span><span><Kbd>Enter</Kbd>open</span>
         <span className="grow" />
         <span>{cat.data ? (needle ? `${list.length}${list.length === 80 ? '+' : ''} of ${fmt(all.length)}` : `${fmt(all.length)} tables`) : ''}</span>
       </div>

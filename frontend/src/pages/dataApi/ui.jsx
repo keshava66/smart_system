@@ -835,8 +835,7 @@ export function TooltipLayer() {
     };
     const show = (hit) => {
       cur = hit.el;
-      const mono = /mono|Menlo|Consolas/.test(getComputedStyle(hit.el).fontFamily);
-      tip.className = `tipx${mono ? ' mono' : ''}`;
+      tip.className = 'tipx';
       tip.textContent = hit.text;
       const r = hit.el.getBoundingClientRect();
       tip.style.left = '0px';

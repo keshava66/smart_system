@@ -53,8 +53,8 @@ const KEYFRAMES = `
 }
 `;
 
-const DISPLAY = "'JohnsonDisplay', 'Johnson Display', Arial, Helvetica, sans-serif";
-const TEXT = "'JohnsonText', 'Johnson Text', Arial, Helvetica, sans-serif";
+const DISPLAY = "'JohnsonDisplay', Arial, Helvetica, sans-serif";
+const TEXT = "'JohnsonText', Arial, Helvetica, sans-serif";
 
 const useKeyframes = () => {
   useEffect(() => {

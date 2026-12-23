@@ -13,14 +13,15 @@ export const kindOf = (stage) => (stage.fragment ? FRAGMENT : KIND[stage.kind] |
 export const MASK = '********';
 
 // Colour + two-letter mark per technology the backend names (TECHNOLOGIES in streamsets_extractor.py).
+// Every color carries white text, so each is dark enough to read it (4.5:1).
 const TECH = {
-  Snowflake: ['#29b5e8', 'SF'], Oracle: ['#c74634', 'OR'], 'SQL Server': ['#a91d22', 'MS'], MySQL: ['#00758f', 'MY'],
-  PostgreSQL: ['#336791', 'PG'], Teradata: ['#f37440', 'TD'], JDBC: ['#57606a', 'DB'], Kafka: ['#3a3532', 'KF'],
-  'Amazon Kinesis': ['#8c4fff', 'KN'], 'Amazon S3': ['#3f8624', 'S3'], Azure: ['#0078d4', 'AZ'], 'Google Cloud Storage': ['#4285f4', 'GC'],
-  BigQuery: ['#669df6', 'BQ'], HDFS: ['#66ccff', 'HD'], Hive: ['#c9a400', 'HV'], MongoDB: ['#13aa52', 'MG'],
-  Elasticsearch: ['#00a9a5', 'ES'], Salesforce: ['#00a1e0', 'SA'], SFTP: ['#81766f', 'FT'], FTP: ['#81766f', 'FT'],
-  HTTP: ['#0f68b2', 'API'], Directory: ['#81766f', 'DR'], Jython: ['#d99a00', 'PY'], Groovy: ['#4298b8', 'GV'],
-  JavaScript: ['#c9a400', 'JS'], Fragment: ['#8c3bbb', 'FR'], 'Pipeline Finisher': ['#6e6259', 'PF'], Trash: ['#a39992', 'TR'],
+  Snowflake: ['#0f7db8', 'SF'], Oracle: ['#c74634', 'OR'], 'SQL Server': ['#a91d22', 'MS'], MySQL: ['#00758f', 'MY'],
+  PostgreSQL: ['#336791', 'PG'], Teradata: ['#bb5931', 'TD'], JDBC: ['#57606a', 'DB'], Kafka: ['#3a3532', 'KF'],
+  'Amazon Kinesis': ['#8b4efc', 'KN'], 'Amazon S3': ['#3f8624', 'S3'], Azure: ['#0078d4', 'AZ'], 'Google Cloud Storage': ['#3972d2', 'GC'],
+  BigQuery: ['#4c76b8', 'BQ'], HDFS: ['#3e7c9c', 'HD'], Hive: ['#8d7300', 'HV'], MongoDB: ['#0f8641', 'MG'],
+  Elasticsearch: ['#00827f', 'ES'], Salesforce: ['#007eaf', 'SA'], SFTP: ['#7e746d', 'FT'], FTP: ['#7e746d', 'FT'],
+  HTTP: ['#0f68b2', 'API'], Directory: ['#7e746d', 'DR'], Jython: ['#9a6d00', 'PY'], Groovy: ['#377e99', 'GV'],
+  JavaScript: ['#8d7300', 'JS'], Fragment: ['#8c3bbb', 'FR'], 'Pipeline Finisher': ['#6e6259', 'PF'], Trash: ['#7c746f', 'TR'],
   StreamSets: ['#eb1700', 'SS'],
 };
 export const techMeta = (tech) => { const [color, mark] = TECH[tech] || TECH.StreamSets; return { color, mark }; };

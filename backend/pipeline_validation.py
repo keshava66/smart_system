@@ -6,7 +6,8 @@ Query, SQL Server CDC / Change Tracking, Oracle CDC or MySQL binlog origins. Tar
 The pipeline's processors are read too (pipeline_transforms.py): differences they cause on purpose - columns added,
 removed or renamed, values rewritten, rows filtered - are reported as expected instead of as problems.
 Reads only, on source and target. The one write is opt-in ("Write to Snowflake"): CREATE TABLE IF NOT EXISTS
-+ a single INSERT into {snowflake_save.database}.{core_schema}.DQ_IT_VALIDATION_REPORT - no updates, no deletes.
++ a single INSERT into the table the IT Checks page reads (dq_config.json snowflake database.schema.table_name;
+without one, {snowflake_save.database}.{core_schema}.DQ_IT_VALIDATION_REPORT) - no updates, no deletes.
 
 This one file is both:
   - the FastAPI router (imported by app.py)
@@ -36,7 +37,8 @@ if _IT_DIR not in sys.path:
 from source_connectors import (LABELS, SUPPORTED, driver_kind, origin_family, FAMILY_KIND,  # noqa: E402
                                FAMILY_LABEL, source_stage, normalize_origin, sqlserver_connector,
                                _mariadb_connector, _source_of, _shared_connection, _prepare, _follow_table_switch,
-                               prepare_sqlserver, prepare_mariadb)
+                               prepare_sqlserver, prepare_mariadb, parse_sqlserver_url, sqlserver_settings,
+                               sqlserver_databases, mariadb_settings)
 import pipeline_transforms as ptx  # noqa: E402
 
 
@@ -81,13 +83,13 @@ def _with_source(config, kind, src):
         dsn = _oracle_dsn(conn) if conn else (config.get("oracle") or {}).get("dsn")
         if not dsn:
             return config, ("Enter the Oracle connection (host:port/service, host:port:SID or jdbc:oracle:thin:@...)"
-                            if not conn else "That connection isn't an Oracle one - this pipeline's source is Oracle")
+                            if not conn else "That connection isn't an Oracle one, this pipeline's source is Oracle")
         return {**config, "oracle": {"username": src["user"], "password": src["password"], "dsn": dsn}}, None
     if kind == "sqlserver":
         m = {**(config.get("sqlserver") or {}), "user": src["user"], "password": src["password"]}
         if conn:
             if driver_kind(conn) != "sqlserver":
-                return config, "That connection isn't a SQL Server one - use jdbc:sqlserver://host:1433;databaseName=DB"
+                return config, "That connection isn't a SQL Server one, use jdbc:sqlserver://host:1433;databaseName=DB"
             m["jdbc_url"] = conn
             for k in ("host", "port", "instance", "database", "domain"):
                 m.pop(k, None)   # the typed URL decides; a domain in it (domain=NA) still applies
@@ -95,7 +97,7 @@ def _with_source(config, kind, src):
     m = {**(config.get("mariadb") or {}), "user": src["user"], "password": src["password"]}
     if conn:
         if not re.match(r"jdbc:(mariadb|mysql)://", conn, re.I):
-            return config, "That connection isn't a MariaDB one - use jdbc:mariadb://host:3306/database"
+            return config, "That connection isn't a MariaDB one, use jdbc:mariadb://host:3306/database"
         m["jdbc_url"] = conn
         m.pop("host", None), m.pop("port", None)
     return {**config, "mariadb": m}, None
@@ -107,7 +109,7 @@ def _kind_for(pipeline, config, source):
     kind, url, user = _source_of(pipeline)
     s = source_stage(pipeline)
     if s and _shared_connection(s.get("configuration") or {}):
-        print("ℹ️  The source uses a shared StreamSets connection - its URL isn't in the pipeline, so the connection "
+        print("ℹ️  The source uses a shared StreamSets connection, its URL isn't in the pipeline, so the connection "
               "comes from the validation config (or the one entered / captured for this run)")
     typed = driver_kind((source or {}).get("connection", ""))
     if not url and typed:
@@ -130,7 +132,7 @@ def _setup(v, pipeline, config, index, conns, source=None):
                                                            "status": "ERROR", "error": msg, "validation_results": None,
                                                            "source_type": st, "_own_error": True}})[1]
     if kind not in SUPPORTED:
-        return fail(f"Source '{kind}' isn't supported yet - only Oracle, MariaDB/MySQL and SQL Server sources can be validated", kind)
+        return fail(f"Source '{kind}' isn't supported yet, only Oracle, MariaDB/MySQL and SQL Server sources can be validated", kind)
     s = source_stage(pipeline)
     fam = origin_family((s or {}).get("type"))
     if fam not in ("multitable", "query", "other"):
@@ -139,11 +141,14 @@ def _setup(v, pipeline, config, index, conns, source=None):
         config, err = _with_source(config, kind, source)
         if err:
             return fail(err, label)
+        typed = (source.get("connection") or "").strip()
+        if kind == "sqlserver" and typed and parse_sqlserver_url(typed).get("database"):
+            url = typed   # a database typed for this run beats the pipeline's own
         print(f"🔑 Using the source login entered for this run ({source['user']})")
     if kind == "oracle":
         v.OracleConnector = conns["oracle"]
         if not (config.get("oracle") or {}).get("password"):
-            return fail("Source is Oracle but there's no Oracle login - the validation config has no 'oracle' section", label)
+            return fail("Source is Oracle but there's no Oracle login, the validation config has no 'oracle' section", label)
         p = _prepare(_follow_table_switch(_prepare(pipeline, None), conns["oracle"], config.get("oracle")), None)
         return {"p": p, "cfg": config, "label": label}
 
@@ -219,16 +224,20 @@ def _plan(v, pipeline, config, index, conns, source=None):
                 tables = src.get_all_tables()   # same as the script: empty list + '%' = every table in the schema
             use_prefix = cl.should_use_prefix()
             mapping = cl.create_table_mapping(tables) if cl.has_explicit_snowflake_list() and not use_prefix else {}
-            plan["tables"] = [{"source": t, "target": mapping.get(t) or (f"{prefix or ''}{t}" if use_prefix else t)} for t in tables]
+            home = so.get("database") if so else None
+            plan["tables"] = [{"source": t, "target": mapping.get(t) or (f"{prefix or ''}{t}" if use_prefix else t),
+                               # a Lift table read from another database than the pipeline's (sqlserver.databases)
+                               **({"database": d} if (d := v.table_home(v.OracleConnector, t, home)) else {})}
+                              for t in tables]
     finally:
         src.disconnect()
         tgt.disconnect()
     # every check a run depends on; each failure is listed so the page (and Auto mode) can say exactly why it stopped
     problems = []
     if not plan["source"]["login_ok"]:
-        problems.append(f"Source login failed ({plan['source']['type']}, user {plan['source']['user']}) - see the log")
+        problems.append(f"Source login failed ({plan['source']['type']}, user {plan['source']['user']}), see the log")
     if not plan["target"]["login_ok"]:
-        problems.append(f"Snowflake login failed (user {plan['target']['user']}, role {plan['target']['role']}) - see the log")
+        problems.append(f"Snowflake login failed (user {plan['target']['user']}, role {plan['target']['role']}), see the log")
     if not plan["target"]["database"] or not plan["target"]["schema"]:
         problems.append("The pipeline doesn't say which Snowflake database/schema it loads")
     if not plan["tables"]:
@@ -240,11 +249,18 @@ def _plan(v, pipeline, config, index, conns, source=None):
     plan["problems"] = problems
     plan["_own_error"] = True   # every message in a plan is ours
     if problems:
-        plan["error"] = problems[0] if len(problems) == 1 else f"{len(problems)} problems - see below"
+        plan["error"] = problems[0] if len(problems) == 1 else f"{len(problems)} problems, see below"
     return plan
 
 
-REPORT_TABLE = "DQ_IT_VALIDATION_REPORT"   # the CORE table the IT Checks page reads
+REPORT_TABLE = "DQ_IT_VALIDATION_REPORT"   # CORE table when dq_config.json names no IT Checks table
+
+
+def _core_table(save: dict, report_table: str = None) -> str:
+    """Where 'Write to Snowflake' appends: the table the IT Checks page reads (dq_config.json 'snowflake'),
+    else <snowflake_save.database>.<core_schema>.DQ_IT_VALIDATION_REPORT. The write runs in the worker
+    process, which gets the IT Checks table on its command line (report_table); the server passes its own."""
+    return report_table or f"{save['database']}.{save['core_schema']}.{REPORT_TABLE}"
 PASSWORD_LOGIN = "<password-login>"         # in private_key_path: sign in to Snowflake with user/password instead
 
 
@@ -270,13 +286,18 @@ def _allow_password_login(v):
     v.SnowflakeConnector.connect = connect
 
 
-def _consolidated(v, results, report_path, seconds):
+def _consolidated(v, results, seconds):
     """Same report shape save_report_to_snowflake() writes, so the IT Checks page reads it unchanged."""
     ok = [r for r in results if r.get("status") == "SUCCESS" and r.get("validation_results")]
     total = lambda key: sum(r["validation_results"]["summary"].get(key, 0) for r in ok)
     return {
         "report_metadata": {"generated_timestamp": datetime.now(v.EASTERN).isoformat(), "total_pipelines": len(results),
-                            "total_execution_time": round(seconds, 2), "source_report": os.path.basename(report_path),
+                            "total_execution_time": round(seconds, 2), "source_report": None,
+                            # Pipeline Studio extracts the pipeline from StreamSets for each review
+                            "pipeline_source": {"kind": "streamsets", "selection": "Pipeline Studio",
+                                                "matched": len(results), "extracted": len(results),
+                                                "pipelines": [{"id": r.get("pipeline_id"), "name": r.get("pipeline_name")} for r in results],
+                                                "not_extracted": []},
                             "generated_by": "pipeline_validation"},
         "overall_summary": {"successful_pipelines": len(ok), "failed_pipelines": len(results) - len(ok),
                             "total_tables_validated": total("total_validations"), "total_passed": total("passed"),
@@ -289,15 +310,17 @@ def _consolidated(v, results, report_path, seconds):
     }
 
 
-def _write_report(v, config, results, database_name, report_path, seconds):
+def _write_report(v, config, results, database_name, seconds, report_table=None):
     """Append one report row to CORE for the IT Checks page. Append-only: CREATE TABLE IF NOT EXISTS + one INSERT.
     No STG copy and no trimming (the scheduled IT run still trims its own database as before)."""
     ok = [r for r in results if r.get("status") == "SUCCESS" and r.get("validation_results")]
     if not ok:
-        return {"written": False, "reason": "Nothing to write - validation didn't complete for any pipeline"}
+        return {"written": False, "reason": "Nothing to write, validation didn't complete for any pipeline"}
     sf = v.load_snowflake_save_config(config)   # raises with the missing key's name
-    table = f"{sf['database']}.{sf['core_schema']}.{REPORT_TABLE}"
-    report = _consolidated(v, ok, report_path, seconds)
+    if report_table and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*(\.[A-Za-z_][A-Za-z0-9_$]*){2}", report_table):
+        return {"written": False, "reason": f"'{report_table}' isn't a database.schema.table name (dq_config.json snowflake)"}
+    table = _core_table(sf, report_table)
+    report = _consolidated(v, ok, seconds)
     load_date = datetime.now(v.EASTERN).strftime("%Y-%m-%d %H:%M:%S.%f")   # Eastern, like the script
     conn = v.create_snowflake_connection(sf)
     try:
@@ -326,6 +349,7 @@ def _runner_main():
     ap.add_argument("--output", required=True)
     ap.add_argument("--write", action="store_true", help="append the report to Snowflake CORE for IT Checks")
     ap.add_argument("--database-name", default="", help="'database' column value (IT Checks groups by it)")
+    ap.add_argument("--core-table", default="", help="database.schema.table the IT Checks page reads; written to")
     ap.add_argument("--overrides", help="JSON file with the logins typed for this run; read once, then deleted")
     ap.add_argument("--plan", action="store_true", help="don't validate: work out and test what would be compared")
     a = ap.parse_args()
@@ -377,7 +401,7 @@ def _runner_main():
     if a.write:
         # the saved report keeps the script's field names (source_*, as the IT Checks page reads them)
         try:
-            write = _write_report(v, config, raw, a.database_name or None, a.report, time.time() - started)
+            write = _write_report(v, config, raw, a.database_name or None, time.time() - started, a.core_table or None)
         except Exception as e:   # validation results still go back to the page
             print(f"❌ Couldn't write to Snowflake: {type(e).__name__}: {e}")
             write = {"written": False, "reason": f"{type(e).__name__}: {e}"}
@@ -424,6 +448,7 @@ from pydantic import BaseModel, Field
 
 from audit import write_audit_event
 from auth import require_permission
+import pipeline_runs as pr            # runs live in the portal database, so they outlive the browser tab and the session
 import streamsets_extractor as ssx   # reuse its Control Hub client + extractor settings, no edits there
 
 logger = logging.getLogger(__name__)
@@ -439,11 +464,10 @@ HEARTBEAT = 15
 _it: Dict[str, Any] = {}
 _scripts: Dict[str, Any] = {}
 _runs = threading.BoundedSemaphore(2)   # ponytail: 2 runs per server, raise it if Oracle/Snowflake can take more
-_active: set = set()                    # pipeline ids running on this server - one run per pipeline at a time
-_active_lock = threading.Lock()
-PREPARED_TTL = 30 * 60   # a reviewed extract waits this long for "Confirm & validate"
-_prepared: Dict[str, Dict[str, Any]] = {}   # token -> {user, pipeline_id, db, fingerprint, work, expires}
-_prepared_lock = threading.Lock()
+# One run per pipeline across every server. The pv_runs table (pipeline_runs.py) holds that, not this process.
+REVIEW_TTL = 30 * 60     # a review that checked out waits this long for "Confirm & validate"
+_live_work: set = set()  # pv_ folders runs on this server are using right now
+_TASKS: set = set()      # strong refs, so running runs aren't garbage-collected
 SAVE_KEYS = ("account", "user", "private_key_path", "private_key_password", "role", "warehouse", "database", "stg_schema", "core_schema")   # what the script's load_snowflake_save_config requires
 
 
@@ -455,7 +479,7 @@ def set_pipeline_validation_dependencies(it_validation: Optional[Dict[str, Any]]
     _scripts = dict(scripts or {})
     _report_connect, _report_table = report_connect, report_table
     _latest_cache.clear()
-    _purge_prepared()   # tidy anything a previous server process left behind
+    _purge_orphans()   # tidy anything a previous server process left behind
 
 
 def _sse(ev: Dict[str, Any]) -> str:
@@ -490,7 +514,7 @@ def _write_target(db: str, config_path: str) -> Dict[str, Any]:
     if missing:
         return {"can_write": False, "write_reason": f"Add snowflake_save ({', '.join(missing)}) to the validation config to enable writing"}
     return {"can_write": True, "write_reason": None,
-            "table": f"{save['database']}.{save['core_schema']}.{REPORT_TABLE}",
+            "table": _core_table(save, _report_table),
             "database_name": (cfg.get("validation") or {}).get("database_name") or DBS[db]}
 
 
@@ -649,6 +673,103 @@ def _url_kind(value: str, constants: Dict[str, str]) -> Optional[str]:
     return _url_cache[value]
 
 
+# ── "Config" logins: what the validation config signs in with, for the page to show (never a secret) ──
+
+def _oracle_parts(dsn: str) -> List[List[str]]:
+    """host:port/service, host:port:SID or (DESCRIPTION=...) -> [[label, value]]."""
+    d = (dsn or "").strip()
+    d = _oracle_dsn(d) or d   # jdbc:oracle:thin:@... and host:port:SID read like the run reads them
+    if d.startswith("("):
+        kv = lambda k: (re.search(rf"\(\s*{k}\s*=\s*([^)]+)\)", d, re.I) or [None, None])[1]
+        parts = [["Host", kv("HOST")], ["Port", kv("PORT")], ["Service", kv("SERVICE_NAME")], ["SID", kv("SID")]]
+    else:
+        m = re.fullmatch(r"/*([^:/\s]+)(?::(\d+))?(?:([/:])(.+))?", d)
+        parts = ([["Host", m[1]], ["Port", m[2]], ["SID" if m[3] == ":" else "Service", m[4]]] if m
+                 else [["Connection", d]])
+    return [[k, x.strip()] for k, x in parts if x]
+
+
+def _row(label, value, note=None):
+    return {"label": label, "value": value, **({"note": note} if note else {})}
+
+
+def _secret(cfg: dict, key: str) -> str:
+    return "set" if cfg.get(key) else "missing"
+
+
+def _config_logins(cfg: dict) -> Dict[str, Any]:
+    """{source: {kind: {label, rows, problem}}, target: {...}} from a validation config. Names, hosts and whether a
+    password is set; never a password, key or passphrase. A section the config doesn't have is left out."""
+    report_user = (cfg.get("oracle") or {}).get("username")   # SQL Server / MariaDB fall back to it, like the run
+    source = {}
+    if "oracle" in cfg:
+        o = cfg["oracle"] or {}
+        rows = [_row(k, x) for k, x in _oracle_parts(o.get("dsn"))] + [
+            _row("User", o.get("username") or "-"), _row("Password", _secret(o, "password"))]
+        source["oracle"] = {"label": LABELS["oracle"], "rows": rows,
+                            "problem": None if o.get("dsn") and o.get("username") and o.get("password")
+                            else "Needs dsn, username and password in the 'oracle' section"}
+    if "sqlserver" in cfg:
+        m = cfg["sqlserver"] or {}
+        o = sqlserver_settings(m)
+        dbs = sqlserver_databases(m, o["database"])
+        user = m.get("user") or report_user
+        rows = [_row("Host", (o["host"] or "-") + (f"\\{o['instance']}" if o["instance"] else "")),
+                _row("Port", str(o["port"])),
+                _row("Database", o["database"] or (dbs[0] if dbs else "login default"),
+                     "used when the pipeline names none, a pipeline's own database comes first"),
+                *([_row("Also looks in", ", ".join(x for x in dbs if x.lower() != (o["database"] or dbs[0]).lower()),
+                        "for tables that aren't in the pipeline's database")] if len(dbs) > 1 else []),
+                _row("Login", "Windows account the portal runs as" if o["trusted"] else
+                     (f"{o['domain']}\\{user}" if o["domain"] else (user or "-")),
+                     "Windows (NTLM)" if o["domain"] and not o["trusted"] else None),
+                *([] if o["trusted"] else [_row("Password", _secret(m, "password"))]),
+                _row("Encrypted", "yes" if o["encrypt"] else "no"),
+                _row("Driver", o["driver"] + (f" ({os.path.basename(o['driver_jar'])})" if o["driver"] == "jdbc" and o["driver_jar"] else ""))]
+        problem = (None if (m.get("password") or o["trusted"]) and o["host"] else
+                   "Needs user and password (or trusted: true) in the 'sqlserver' section" if o["host"] else
+                   "No host, runs use the pipeline's own URL, Re-validate needs jdbc_url")
+        source["sqlserver"] = {"label": LABELS["sqlserver"], "rows": rows, "problem": problem}
+    if "mariadb" in cfg:
+        m = cfg["mariadb"] or {}
+        host, port, ssl = mariadb_settings(m)
+        rows = [_row("Host", host or "-"), _row("Port", str(port)),
+                _row("Database", "the pipeline's own", "MariaDB pipelines name their schema"),
+                _row("User", m.get("user") or report_user or "-"), _row("Password", _secret(m, "password")),
+                _row("SSL", "yes" if ssl else "no")]
+        source["mariadb"] = {"label": LABELS["mariadb"], "rows": rows,
+                             "problem": None if m.get("password") and host else
+                             "Needs user and password in the 'mariadb' section" if host else
+                             "No host, runs use the pipeline's own URL"}
+    sf = cfg.get("snowflake") or {}
+    role = sf.get("role")
+    roles = [r for r in (role if isinstance(role, list) else [role]) if r]
+    target = None
+    if sf:
+        login = ("key pair · " + os.path.basename(str(sf["private_key_path"]).replace("\\", "/"))) if sf.get("private_key_path") else "missing"
+        target = {"label": "Snowflake", "rows": [
+            _row("Account", sf.get("account") or "-"), _row("User", sf.get("user") or "-"),
+            _row("Role", ", then ".join(roles) or "-", "the first one that can read the tables" if len(roles) > 1 else None),
+            _row("Warehouse", sf.get("warehouse") or "user default"),
+            *([_row("Database", sf["database"])] if sf.get("database") else []),
+            _row("Login", login)],
+            "problem": None if sf.get("account") and sf.get("user") and sf.get("private_key_path") else
+            "Needs account, user and private_key_path in the 'snowflake' section"}
+    return {"source": source, "target": target}
+
+
+@pipeline_validation_router.get("/config-logins")
+def config_logins(db: str = Query(..., max_length=40), auth: dict = Depends(require_permission("runITChecks"))):
+    """What 'Config' signs in with for this validation config: hosts, databases, users, whether a password is set."""
+    path = _validation_settings(db)["config"]
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as e:
+        raise HTTPException(503, f"Validation config can't be read: {e}")
+    return {"db": db, "file": os.path.basename(path), **_config_logins(cfg)}
+
+
 def _verdict(pipeline_id: str, commit_id: Optional[str], name: str = "") -> Dict[str, Any]:
     """Same rules the run applies, read from the pipeline definition (no extraction):
     Snowflake target + JDBC table/query origin + an oracle/mariadb/mysql/sqlserver source. The source is read from
@@ -745,7 +866,7 @@ def _resolve(value, constants: Dict[str, str], origin: str = "pipeline setting",
             return None, f"parameter {name}", "the pipeline doesn't define this parameter (set at job level?)"
         return _resolve(constants[name], constants, f"parameter {name}", depth + 1)
     if "${" in v:   # credential:get(...), str: functions...: only StreamSets can work these out at run time
-        return None, origin, "uses an expression StreamSets resolves at run time - can't be captured"
+        return None, origin, "uses an expression StreamSets resolves at run time, can't be captured"
     return v, origin, None
 
 
@@ -793,7 +914,7 @@ def _capture(pipeline_id: str, commit_id: Optional[str] = None) -> Dict[str, Any
         cfg = _settings_of(o)
         sel = cfg.get("connectionselection")
         if sel and sel != "MANUAL":
-            public["source"] = {"ok": False, "reason": f"Signs in through a shared Control Hub connection ({sel}) - its logins aren't in the pipeline"}
+            public["source"] = {"ok": False, "reason": f"Signs in through a shared Control Hub connection ({sel}), its logins aren't in the pipeline"}
         else:
             url, url_f = field(cfg, "connectionstring", constants)
             if url:   # a password can ride in the URL itself (…?password=x / user/pw@host): never show it
@@ -820,9 +941,9 @@ def _capture(pipeline_id: str, commit_id: Optional[str] = None) -> Dict[str, Any
         sel = cfg.get("snowflakeconnectionselection")
         auth_m = str(cfg.get("snowflakeauthenticationmethod") or "CREDENTIALS").upper()
         if sel and sel != "MANUAL":
-            public["target"] = {"ok": False, "reason": f"Signs in through a shared Control Hub connection ({sel}) - its logins aren't in the pipeline"}
+            public["target"] = {"ok": False, "reason": f"Signs in through a shared Control Hub connection ({sel}), its logins aren't in the pipeline"}
         elif auth_m != "CREDENTIALS":
-            public["target"] = {"ok": False, "reason": f"Signs in with {auth_m} - only user/password logins can be captured"}
+            public["target"] = {"ok": False, "reason": f"Signs in with {auth_m}, only user/password logins can be captured"}
         else:
             acc, acc_f = field(cfg, "account", constants)
             user, user_f = field(cfg, "user", constants)
@@ -889,7 +1010,7 @@ async def capture_reveal(body: RevealRequest, response: Response, auth: dict = D
                                 target=body.pipeline_id, details=f"Viewed captured {body.side} password (commit {body.commit_id})")
     except Exception:
         logger.exception("Couldn't audit a captured-password reveal")
-        raise HTTPException(503, "Couldn't record the audit entry, so the password wasn't shown - try again")
+        raise HTTPException(503, "Couldn't record the audit entry, so the password wasn't shown. Try again")
     return {"side": body.side, "value": value}
 
 
@@ -939,18 +1060,26 @@ def _scrub(line: str, hidden: List[str]) -> str:
     return line
 
 
-def _kill_later(procs: list, work: str):
-    """Off the event loop: stop anything still running, then remove the temp folder."""
-    for p in procs:
-        if p.poll() is None:
+def _stop_procs(procs: list):
+    """Ask every process still running to stop now; one that hasn't after 5 seconds is killed (off the loop)."""
+    alive = [p for p in list(procs) if p.poll() is None]
+    for p in alive:
+        try:
             p.terminate()
+        except OSError:
+            pass
+
+    def reap():
+        for p in alive:
             try:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
-    if work:
-        shutil.rmtree(work, ignore_errors=True)
+            except OSError:
+                pass
+    if alive:
+        threading.Thread(target=reap, name="pv-stop", daemon=True).start()
 
 
 class SourceLogin(BaseModel):
@@ -986,6 +1115,7 @@ class RunRequest(BaseModel):
     target: Optional[TargetLogin] = None
     captured: Optional[CapturedLogins] = None
     token: Optional[str] = Field(None, max_length=100, description="from /prepare: validate the extract the user reviewed")
+    auto: bool = Field(False, description="/prepare only: when the checks pass, validate (and write) in the same run")
 
 
 def _key_for_script(pem: str, passphrase: str):
@@ -995,10 +1125,10 @@ def _key_for_script(pem: str, passphrase: str):
     try:
         key = serialization.load_pem_private_key(pem.strip().encode(), password=passphrase.encode() if passphrase else None)
     except TypeError:   # passphrase given for an unencrypted key, or none for an encrypted one
-        raise HTTPException(400, "The Snowflake private key " + ("isn't encrypted - leave the passphrase empty"
-                                                                 if passphrase else "is encrypted - enter its passphrase"))
+        raise HTTPException(400, "The Snowflake private key " + ("isn't encrypted, leave the passphrase empty"
+                                                                 if passphrase else "is encrypted, enter its passphrase"))
     except Exception:   # bad PEM, wrong passphrase, unsupported key type
-        raise HTTPException(400, "The Snowflake private key couldn't be read - paste the whole PEM and check the passphrase")
+        raise HTTPException(400, "The Snowflake private key couldn't be read, paste the whole PEM and check the passphrase")
     one_off = secrets.token_urlsafe(24)
     return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                              serialization.BestAvailableEncryption(one_off.encode())), one_off
@@ -1016,10 +1146,16 @@ SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "Connection": "keep-al
 
 @pipeline_validation_router.post("/run")
 async def run(body: RunRequest, auth: dict = Depends(require_permission("runITChecks"))):
-    """POST (logins never go in a URL). Streams SSE (data JSON): start, step {step, state}, log {step, message},
-    extract {report}, result {result}, write {written, table, database, load_date | reason}, error {message},
-    done {ok, seconds}.
-    A run refused before it starts (bad key, unknown pipeline, write not allowed...) also comes back as an
+    """POST (logins never go in a URL). Starts the validation on this server and streams it as SSE (data JSON):
+    run {run}, start, step {step, state}, log {step, message}, extract {report}, plan {plan}, result {result},
+    write {written, table, database, load_date | reason}, error {message}, done {ok, seconds, status}.
+    Every event after `run` carries seq and ts.
+
+    The run belongs to the server, not to this request. Closing the tab, losing the connection or an expired
+    session only stops the watching. GET /runs/{id}/stream picks it up again (from any server); POST
+    /runs/{id}/stop stops it. If the pipeline is already being validated the stream says busy {run} instead.
+
+    A run refused before it starts (bad key, unknown pipeline, write not allowed...) comes back as an
     error + done event with HTTP 200, carrying the original status: EventSource-style clients can't read
     the body of a 4xx, so the reason would otherwise be lost."""
     return await _refusable(_start_run(body, auth, "run"))
@@ -1028,9 +1164,61 @@ async def run(body: RunRequest, auth: dict = Depends(require_permission("runITCh
 @pipeline_validation_router.post("/prepare")
 async def prepare(body: RunRequest, auth: dict = Depends(require_permission("runITChecks"))):
     """Step 1 of 2: extract the pipeline and work out what a validation would compare - source and Snowflake
-    details, both logins tested, every table pair - without comparing anything. Streams SSE like /run and ends
-    with plan {token, plan, expires_in}. Pass the token to /run (with the same logins) once the user has checked it."""
+    details, both logins tested, every table pair - without comparing anything. Streams like /run; ends with
+    plan {token, plan, expires_in}. Pass the token to /run (with the same logins) once the user has checked it.
+    With auto=true the same run goes straight on to validate (and write) when every check passes."""
     return await _refusable(_start_run(body, auth, "prepare"))
+
+
+@pipeline_validation_router.get("/runs")
+async def runs(pipeline_id: Optional[str] = Query(None, max_length=300), active: bool = Query(False),
+               limit: int = Query(50, ge=1, le=200), auth: dict = Depends(require_permission("runITChecks"))):
+    """Runs started from Pipeline Studio by anyone, newest first (running ones too, on any server)."""
+    try:
+        return {"runs": await pr.list_runs(pipeline_id, active, limit, _email(auth))}
+    except Exception:   # noqa: BLE001 - a driver error can carry SQL; the reason goes to the log
+        logger.exception("Couldn't list Pipeline Studio runs")
+        raise HTTPException(503, "Couldn't read the validation runs. Try again shortly")
+
+
+@pipeline_validation_router.get("/runs/{run_id}/stream")
+async def run_stream(run_id: str, after: int = Query(0, ge=0, description="resume after this seq"),
+                     auth: dict = Depends(require_permission("runITChecks"))):
+    """Watch any run, live or finished, from the start or from `after`. Never starts one."""
+    _check_run_id(run_id)
+    return StreamingResponse(pr.watch(run_id, after, _email(auth)), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@pipeline_validation_router.post("/runs/{run_id}/stop")
+async def stop_run(run_id: str, auth: dict = Depends(require_permission("runITChecks"))):
+    """Ask the server running it to stop. Its watchers then see the run end as stopped."""
+    _check_run_id(run_id)
+    who = _display_name(auth)
+    try:
+        row = await pr.request_stop(run_id, who)
+    except Exception:   # noqa: BLE001
+        logger.exception("Couldn't ask Pipeline Studio run %s to stop", run_id)
+        raise HTTPException(503, "Couldn't reach the run to stop it. Try again")
+    if row is None:
+        raise HTTPException(404, "That validation isn't running any more")
+    await _audit("pipeline_validation_stop_requested", _email(auth), row["pipeline_id"], f"run={run_id}")
+    return {"stopping": True, "run_id": run_id}
+
+
+def _check_run_id(run_id: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id or ""):
+        raise HTTPException(400, "Not a run id")
+
+
+def _email(auth: dict) -> str:
+    return (auth.get("user") or {}).get("email") or "unknown"
+
+
+def _display_name(auth: dict) -> str:
+    """'Doe, Jane [JRDUS NON-J&J]' -> 'Doe, Jane' (the e-mail when there's no name)."""
+    user = auth.get("user") or {}
+    name = re.sub(r"\s*\[[^\]]*\]", "", user.get("name") or "").strip()
+    return name or user.get("email") or "a user"
 
 
 async def _refusable(started):
@@ -1043,18 +1231,12 @@ async def _refusable(started):
         return StreamingResponse(iter(events), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
-ORPHAN_AGE = 6 * 3600   # a pv_ folder this old belongs to no live run or review (e.g. left by a server restart)
+ORPHAN_AGE = 6 * 3600   # a pv_ folder this old belongs to no live run (e.g. left by a server restart)
 
 
-def _purge_prepared():
-    """Drop reviews nobody confirmed in time (and their extract folders), plus folders orphaned by a restart."""
+def _purge_orphans():
+    """Remove pv_ work folders no run on this server is using that a crash or restart left behind."""
     now = time.time()
-    with _prepared_lock:
-        old = [k for k, x in _prepared.items() if x["expires"] < now]
-        gone = [_prepared.pop(k) for k in old]
-        live = {x["work"] for x in _prepared.values()}
-    for x in gone:
-        shutil.rmtree(x["work"], ignore_errors=True)
     tmp = tempfile.gettempdir()
     try:
         names = [n for n in os.listdir(tmp) if n.startswith("pv_")]
@@ -1063,7 +1245,7 @@ def _purge_prepared():
     for n in names:
         path = os.path.join(tmp, n)
         try:
-            if path not in live and now - os.path.getmtime(path) > ORPHAN_AGE:
+            if path not in _live_work and now - os.path.getmtime(path) > ORPHAN_AGE:
                 shutil.rmtree(path, ignore_errors=True)
         except OSError:
             pass
@@ -1082,10 +1264,34 @@ def _fingerprint(body: "RunRequest") -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
+def _busy(run: Dict[str, Any]):
+    return _sse_once({"type": "busy", "run": run,
+                      "message": f"This pipeline is already being validated by {run.get('started_by') or 'someone'}"},
+                     {"type": "done", "ok": False})
+
+
+async def _running_for(pipeline_id: str, viewer: str) -> Optional[Dict[str, Any]]:
+    try:
+        runs = await pr.list_runs(pipeline_id, True, 1, viewer)
+    except Exception:   # noqa: BLE001 - only used to explain a refusal
+        return None
+    return runs[0] if runs else None
+
+
+def _sse_once(*events):
+    return StreamingResponse(iter([_sse(e) for e in events]), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
 async def _start_run(body: RunRequest, auth: dict, phase: str):
-    pipeline_id, db, write = body.pipeline_id, body.db, body.write and phase == "run"
-    _purge_prepared()
+    """Check everything that can be checked up front, record the run, start it on this server and return a
+    watcher's stream of it. Raises HTTPException for a run that can't start (turned into events by _refusable)."""
+    pipeline_id, db = body.pipeline_id, body.db
+    auto = bool(body.auto) and phase == "prepare"
+    write = body.write and (phase == "run" or auto)
+    _purge_orphans()
     ssx._check_id(pipeline_id)
+    if body.token and phase != "run":
+        raise HTTPException(400, "A review token only goes with /run")
     ext = ssx._settings()
     st = ssx._extractor_status(ext)
     if not st["ready"]:
@@ -1099,19 +1305,7 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
         names = {p["id"]: p["name"] for p in (await asyncio.to_thread(ssx._pipelines, True))["pipelines"]}
     if pipeline_id not in names:
         raise HTTPException(404, "Pipeline not found in StreamSets")
-    user = (auth.get("user") or {}).get("email") or "unknown"
-
-    reviewed = None
-    if phase == "run" and body.token:
-        with _prepared_lock:
-            reviewed = _prepared.get(body.token)
-            if reviewed and reviewed["user"] == user:
-                _prepared.pop(body.token)   # one validation per review
-        if not reviewed or reviewed["user"] != user:
-            raise HTTPException(410, "That review has expired or was already used - extract and review again")
-        if reviewed["pipeline_id"] != pipeline_id or reviewed["db"] != db or reviewed["fingerprint"] != _fingerprint(body):
-            shutil.rmtree(reviewed["work"], ignore_errors=True)
-            raise HTTPException(409, "The pipeline, config or logins changed after the review - extract and review again")
+    user = _email(auth)
 
     # logins for this run: config (nothing here), typed (body.source / body.target) or captured from the pipeline
     cap = body.captured if body.captured and (body.captured.source or body.captured.target) else None
@@ -1123,7 +1317,7 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
         _need_capture_perm(auth)
         got = await asyncio.to_thread(_capture, pipeline_id, cap.commit_id)
         if not got["public"]["is_latest"]:
-            raise HTTPException(409, "The pipeline has changed since its logins were checked - capture and confirm them again")
+            raise HTTPException(409, "The pipeline has changed since its logins were checked, capture and confirm them again")
         for side, wanted in (("source", cap.source), ("target", cap.target)):
             if wanted and side not in got["secret"]:
                 raise HTTPException(400, f"The pipeline's {'source' if side == 'source' else 'Snowflake'} login can't be used: "
@@ -1136,13 +1330,50 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
                 sf_password_login["role"] = cap.target_role.strip()
 
     key_pem, key_pass = _key_for_script(body.target.private_key, body.target.private_key_password) if body.target else (None, None)
-    # every secret in play is scrubbed from every log line before it reaches the browser (belt and braces: the
-    # scripts already leave passwords out of their logs)
+    # every secret in play is scrubbed from every log line before it is stored or shown as a second
+    # guard, since the scripts already leave passwords out of their logs
     hidden = [x for x in ((src_login or {}).get("password"), body.target and body.target.private_key_password, key_pass,
                           (sf_password_login or {}).get("password")) if x and len(x) >= 3]
     if body.target:
         hidden += [ln.strip() for ln in body.target.private_key.splitlines() if len(ln.strip()) >= 16]
     scrub = (lambda line: _scrub(line, hidden)) if hidden else (lambda line: line)
+    fingerprint = _fingerprint(body)
+
+    # ── a slot on this server, then the pipeline (one run per pipeline, every server) ──
+    if not _runs.acquire(blocking=False):
+        going = await _running_for(pipeline_id, user)   # full here, but if this pipeline is running, show that run
+        if going:
+            return _busy(going)
+        raise HTTPException(429, "Two validations are already running on this server. Try again shortly")
+    run_id = pr.new_id()
+    meta = {"id": run_id, "pipeline_id": pipeline_id, "pipeline_name": names[pipeline_id], "db": db, "phase": phase,
+            "auto": auto, "write": write, "started_by": _display_name(auth), "started_by_email": user}
+    try:
+        busy = await pr.claim(meta)
+        if busy and not busy.get("id"):   # the other run ended just now, so the pipeline is free
+            busy = await pr.claim(meta)
+    except Exception:   # noqa: BLE001
+        _runs.release()
+        logger.exception("Couldn't record a Pipeline Studio run")
+        raise HTTPException(503, "Couldn't start the validation (the portal database didn't answer). Try again")
+    if busy and not busy.get("id"):
+        _runs.release()
+        raise HTTPException(409, "The pipeline was busy a moment ago. Try again")
+    if busy:
+        _runs.release()
+        return _busy(busy)
+
+    reviewed = None
+    if phase == "run" and body.token:
+        try:
+            reviewed = await pr.redeem_review(body.token, user, pipeline_id, db, fingerprint)
+        except Exception as e:   # noqa: BLE001 - never started: take the row back out
+            _runs.release()
+            await _forget(run_id)
+            if isinstance(e, pr.ReviewError):
+                raise HTTPException(e.status, e.message)
+            logger.exception("Couldn't read a Pipeline Studio review")
+            raise HTTPException(503, "Couldn't read the review (the portal database didn't answer). Try again")
 
     def overrides_file(work: str) -> Optional[str]:
         if not (src_login or body.target or sf_password_login):
@@ -1154,19 +1385,29 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
             data["target"] = sf_password_login   # 'password' key -> the runner signs in with user/password
         if body.target:
             key_path = os.path.join(work, "sf_key.p8")
-            _write_private(key_path, key_pem)
+            if not os.path.exists(key_path):
+                _write_private(key_path, key_pem)
             t = body.target
             account = re.sub(r"^https?://|\.snowflakecomputing\.com.*$", "", t.account.strip(), flags=re.I)   # pasted URL -> account
             data["target"] = {"account": account, "user": t.user.strip(), "role": t.role.strip(),
                               "warehouse": t.warehouse.strip(), "private_key_path": key_path, "private_key_password": key_pass}
         path = os.path.join(work, "overrides.json")
+        if os.path.exists(path):
+            os.remove(path)
         _write_private(path, json.dumps(data).encode())
         return path
 
     async def steps(work: str, procs: list):
         report, result_path = os.path.join(work, "report.json"), os.path.join(work, "result.json")
-        yield {"type": "start", "pipeline": {"id": pipeline_id, "name": names[pipeline_id]}, "db": db, "phase": phase}
-        if reviewed:   # the extract the user reviewed is already here
+        yield {"type": "start", "pipeline": {"id": pipeline_id, "name": names[pipeline_id]}, "db": db, "phase": phase,
+               "auto": auto, "write": write}
+        if reviewed:   # the extract the user reviewed, from the database, so any server can carry on with it
+            with open(report, "w", encoding="utf-8") as f:
+                json.dump(reviewed["report"], f, ensure_ascii=False)
+            yield {"type": "extract", "report": reviewed["report"]}
+            yield {"type": "step", "step": "extract", "state": "done"}
+            yield {"type": "plan", "token": None, "plan": reviewed["plan"], "expires_in": None}
+            yield {"type": "step", "step": "review", "state": "done"}
             async for ev in validate_steps(work, procs, report, result_path):
                 yield ev
             return
@@ -1187,7 +1428,7 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
                 code = v
         if code != 0 or not os.path.isfile(report):
             yield {"type": "step", "step": "extract", "state": "failed"}
-            yield {"type": "error", "message": f"Extraction failed (exit {code}) - see the log"}
+            yield {"type": "error", "message": f"Extraction failed (exit {code}), see the log"}
             return
         with open(report, encoding="utf-8") as f:
             yield {"type": "extract", "report": json.load(f)}
@@ -1214,15 +1455,21 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
                     code = v
             if not os.path.isfile(plan_path):
                 yield {"type": "step", "step": "review", "state": "failed"}
-                yield {"type": "error", "message": f"Couldn't work out what to compare (exit {code}) - see the log"}
+                yield {"type": "error", "message": f"Couldn't work out what to compare (exit {code}), see the log"}
                 return
             with open(plan_path, encoding="utf-8") as f:
                 plan = json.load(f)["plan"]
             ok = bool(plan) and all(x.get("ok") for x in plan)
+            if ok and auto:   # Straight through: the same checks a person would confirm, then on to validate
+                yield {"type": "plan", "token": None, "plan": plan, "expires_in": None}
+                yield {"type": "step", "step": "review", "state": "done"}
+                async for ev in validate_steps(work, procs, report, result_path):
+                    yield ev
+                return
             token = secrets.token_urlsafe(24) if ok else None   # only a review that checked out can be confirmed
             if token:
-                yield {"type": "prepared", "token": token}
-            yield {"type": "plan", "token": token, "plan": plan, "expires_in": PREPARED_TTL if token else None}
+                await pr.set_review(run_id, token, fingerprint, REVIEW_TTL)
+            yield {"type": "plan", "token": token, "plan": plan, "expires_in": REVIEW_TTL if token else None}
             yield {"type": "step", "step": "review", "state": "done" if ok else "failed"}
             if ok:
                 yield {"type": "ok"}
@@ -1241,7 +1488,7 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
         if ov:
             cmd += ["--overrides", ov]
         if write:
-            cmd += ["--write", "--database-name", target["database_name"]]
+            cmd += ["--write", "--database-name", target["database_name"], "--core-table", target["table"]]
             yield {"type": "step", "step": "write", "state": "pending"}
         code = None
         async for kind, v in _run_step(cmd, os.path.dirname(val["config"]) or None, env,
@@ -1254,7 +1501,7 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
                 code = v
         if not os.path.isfile(result_path):
             yield {"type": "step", "step": "validate", "state": "failed"}
-            yield {"type": "error", "message": f"Validation failed (exit {code}) - see the log"}
+            yield {"type": "error", "message": f"Validation failed (exit {code}), see the log"}
             return
         with open(result_path, encoding="utf-8") as f:
             out = json.load(f)
@@ -1275,68 +1522,88 @@ async def _start_run(body: RunRequest, auth: dict, phase: str):
         if ok:
             yield {"type": "ok"}
 
-    async def stream():
-        with _active_lock:
-            busy = pipeline_id in _active
-            if not busy:
-                _active.add(pipeline_id)
-        if busy:
-            yield _sse({"type": "error", "message": "This pipeline is already being validated - wait for that run to finish"})
-            yield _sse({"type": "done", "ok": False})
-            return
-        if not _runs.acquire(blocking=False):
-            with _active_lock:
-                _active.discard(pipeline_id)
-            yield _sse({"type": "error", "message": "Two runs are already going on this server - try again shortly"})
-            yield _sse({"type": "done", "ok": False})
-            return
-        work, procs, started, ok, finished, keep = None, [], time.monotonic(), False, False, False
-        login = lambda typed, captured: "pipeline" if captured else "custom" if typed else "config"
-        what = (f"{names[pipeline_id]} ({pipeline_id}) phase={'review' if phase == 'prepare' else 'validate'}"
-                f" config={db} write={'yes' if write else 'no'}"
-                f" source_login={login(body.source, cap and cap.source)} snowflake_login={login(body.target, cap and cap.target)}"
-                + (f" commit={cap.commit_id}" if cap else ""))
-        logger.info("Pipeline validation by %s: %s", user, what)
-        try:
-            await _audit("pipeline_validation_started", user, pipeline_id, what)
-            work = reviewed["work"] if reviewed else tempfile.mkdtemp(prefix="pv_")
-            try:
-                async for ev in steps(work, procs):
-                    if ev == "ping":
-                        yield ": ping\n\n"
-                    elif ev == "timeout":
-                        yield _sse({"type": "error", "message": "Step timed out"})
-                    elif ev.get("type") == "ok":
-                        ok = True
-                    elif ev.get("type") == "audit":
-                        await _audit(ev["action"], user, pipeline_id, ev["details"])
-                    elif ev.get("type") == "prepared":   # keep the extract for "Confirm & validate"
-                        for f in ("overrides.json", "sf_key.p8", "plan.json"):   # nothing secret waits on disk
-                            try:
-                                os.remove(os.path.join(work, f))
-                            except OSError:
-                                pass
-                        with _prepared_lock:
-                            _prepared[ev["token"]] = {"user": user, "pipeline_id": pipeline_id, "db": db, "work": work,
-                                                      "fingerprint": _fingerprint(body), "expires": time.time() + PREPARED_TTL}
-                        keep = True
-                    else:
-                        yield _sse(ev)
-            except Exception as e:   # noqa: BLE001 - the stream must always end with done
-                logger.exception("Pipeline validation crashed")
-                yield _sse({"type": "error", "message": f"{type(e).__name__}: {e}"})
-            seconds = round(time.monotonic() - started, 1)
-            await _audit("pipeline_validation_finished", user, pipeline_id, f"{what} ok={ok} seconds={seconds}")
-            finished = True
-            yield _sse({"type": "done", "ok": ok, "seconds": seconds})
-        finally:
-            if not finished:   # browser closed / Stop pressed: can't await here, so audit from a thread
-                threading.Thread(target=lambda: _audit_sync("pipeline_validation_cancelled", user, pipeline_id, what),
-                                 daemon=True).start()
-            # runs on success, error, and when the browser leaves mid-run (no yield allowed here)
-            threading.Thread(target=_kill_later, args=(procs, None if keep else work), daemon=True).start()
-            with _active_lock:
-                _active.discard(pipeline_id)
-            _runs.release()
+    login = lambda typed, captured: "pipeline" if captured else "custom" if typed else "config"
+    what = (f"{names[pipeline_id]} ({pipeline_id}) run={run_id} "
+            f"phase={'review' if phase == 'prepare' else 'validate'}{' auto' if auto else ''}"
+            f" config={db} write={'yes' if write else 'no'}"
+            f" source_login={login(body.source, cap and cap.source)} snowflake_login={login(body.target, cap and cap.target)}"
+            + (f" commit={cap.commit_id}" if cap else "") + (f" review={reviewed['review_run']}" if reviewed else ""))
+    logger.info("Pipeline validation by %s: %s", user, what)
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
+    try:
+        work = tempfile.mkdtemp(prefix="pv_")
+    except OSError:
+        _runs.release()
+        await _forget(run_id)
+        logger.exception("Couldn't create a Pipeline Studio work folder")
+        raise HTTPException(503, "Couldn't create a work folder on the server. Try again")
+    procs: list = []
+    owner = pr.Owner(run_id, on_stop=lambda who: _stop_procs(procs))
+    _live_work.add(work)
+    owner.start()
+    task = asyncio.ensure_future(_drive(owner, steps(work, procs), procs, work, user, pipeline_id, what))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return StreamingResponse(pr.watch(run_id, 0, user), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+async def _forget(run_id: str):
+    """Take back a run that was recorded but never started."""
+    try:
+        await pr._db(lambda conn: conn.execute("DELETE FROM pv_runs WHERE id = ?", (run_id,)))
+    except Exception:   # noqa: BLE001 - the reaper closes it as lost in a minute
+        logger.exception("Couldn't remove unstarted Pipeline Studio run %s", run_id)
+
+
+async def _drive(owner, agen, procs: list, work: str, user: str, pipeline_id: str, what: str):
+    """Run to the end on this server, whoever is watching. Every page event goes to the database."""
+    started, ok, status = time.monotonic(), False, "failed"
+    try:
+        await _audit("pipeline_validation_started", user, pipeline_id, what)
+        async for ev in agen:
+            if owner.stopped_by:
+                break
+            if ev == "ping":
+                continue
+            if ev == "timeout":
+                owner.add({"type": "error", "message": "Step timed out"})
+                continue
+            kind = ev.get("type")
+            if kind == "ok":
+                ok = True
+            elif kind == "audit":
+                await _audit(ev["action"], user, pipeline_id, ev["details"])
+            else:
+                owner.add(ev)
+    except asyncio.CancelledError:   # the server is shutting down, pipeline_runs.shutdown closes the run
+        _stop_procs(procs)
+        raise
+    except Exception as e:   # noqa: BLE001 - the run must always end with done
+        logger.exception("Pipeline validation crashed")
+        owner.add({"type": "error", "message": f"{type(e).__name__}: {e}"})
+        ok = False
+    try:
+        await agen.aclose()
+    except Exception:   # noqa: BLE001
+        pass
+    _stop_procs(procs)
+    await asyncio.to_thread(shutil.rmtree, work, True)   # logins and keys never outlive the run
+    _live_work.discard(work)
+    seconds = round(time.monotonic() - started, 1)
+    if owner.stopped_by:
+        ok, status = False, "stopped"
+        owner.add({"type": "error", "message": f"Stopped by {owner.stopped_by}"})
+        await _audit("pipeline_validation_cancelled", user, pipeline_id, f"{what} stopped_by={owner.stopped_by}")
+    else:
+        status = "success" if ok else "failed"
+    owner.add({"type": "done", "ok": ok, "seconds": seconds, "status": status})
+    try:
+        await owner.finish(ok, seconds, status)
+    finally:
+        _runs.release()
+    await _audit("pipeline_validation_finished", user, pipeline_id, f"{what} ok={ok} status={status} seconds={seconds}")
+
+
+def shutdown():
+    """Server going down. Stop this server's runs and close them, so they don't wait a minute to show as lost."""
+    pr.shutdown("The server restarted, so this validation was stopped. Start it again when ready.")

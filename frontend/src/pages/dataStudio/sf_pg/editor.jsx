@@ -523,7 +523,8 @@ export const SfEditor = forwardRef(function SfEditor({ value, onChange: setValue
     },
   }));
 
-  const textStyle = { fontSize: FONT_SIZE, lineHeight: `${LINE_H}px`, paddingLeft: padLeft, paddingRight: 16, paddingTop: 10, paddingBottom: 10 };
+  // no kerning: the colored copy is one span per word, the textarea one long text, and they have to line up
+  const textStyle = { fontKerning: 'none', fontVariantLigatures: 'none', fontSize: FONT_SIZE, lineHeight: `${LINE_H}px`, paddingLeft: padLeft, paddingRight: 16, paddingTop: 10, paddingBottom: 10 };
 
   return (
     <div className="relative h-full w-full overflow-hidden" style={{ background: th.bg }}>
@@ -548,7 +549,7 @@ export const SfEditor = forwardRef(function SfEditor({ value, onChange: setValue
                 />
               )}
               {line.length ? line.map((tok, j) => (
-                <span key={j} style={{ color: palette[tok.kind] || palette.plain, fontStyle: tok.kind === 'comment' ? 'italic' : undefined }}>{tok.text}</span>
+                <span key={j} style={{ color: palette[tok.kind] || palette.plain}}>{tok.text}</span>
               )) : '\u200b'}
             </div>
           ))}

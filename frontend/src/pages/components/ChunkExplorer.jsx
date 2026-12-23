@@ -542,7 +542,7 @@ function TrendLine({ data, granularity, height = 230, unit = 'Documents' }) {
             {[0, 0.25, 0.5, 0.75, 1].map(f => (
               <g key={f}>
                 <line x1={padL} x2={w - padR} y1={padT + plotH * (1 - f)} y2={padT + plotH * (1 - f)} stroke="#eceae7" />
-                <text x={padL - 10} y={padT + plotH * (1 - f) + 4} textAnchor="end" className="fill-jj-gray-06" style={{ font: '11px "Johnson Text", sans-serif' }}>
+                <text x={padL - 10} y={padT + plotH * (1 - f) + 4} textAnchor="end" className="fill-jj-gray-06" style={{ font: '11px JohnsonText, Arial, sans-serif' }}>
                   {f === 0 ? '0' : formatCompact(niceMax * f)}
                 </text>
               </g>
@@ -560,7 +560,7 @@ function TrendLine({ data, granularity, height = 230, unit = 'Documents' }) {
                 <circle cx={p.x} cy={p.y} r={hoverIdx === i ? 6 : data.length > 60 ? 2.5 : 4.5} fill={RED} stroke="white" strokeWidth="1.5" pointerEvents="none" />
                 {i % labelEvery === 0 && (
                   <text x={p.x} y={height - 6} textAnchor={pts.length === 1 ? 'middle' : i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}
-                    className="fill-jj-gray-06" style={{ font: '10.5px "Johnson Text", sans-serif' }}>
+                    className="fill-jj-gray-06" style={{ font: '10.5px JohnsonText, Arial, sans-serif' }}>
                     {periodLabel(p.period, granularity)}
                   </text>
                 )}

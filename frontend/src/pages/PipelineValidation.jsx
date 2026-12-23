@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useRBAC } from '../context/RBACContext';
 import { useBreadcrumbExtra } from '../components/Breadcrumbs';
 import { apiEventSource, apiJson } from '../utils/apiClient';
+import { EMPTY_SRC, EMPTY_TGT, useValidation } from './dataStudio/useValidation';
 import { useInPageLog } from './dataStudio/useInPageLog';
 import { fetchJson, formatWhen } from './dataStudio/shared/studioHelpers';
 import { SkeletonLine } from './dataStudio/shared/studioParts';
@@ -20,7 +21,8 @@ import {
 //
 // It is the StreamSets Extractor pane (dataStudio/streamsets) plus what the `studio` prop adds:
 // Validate + History tabs, source badges and last results in the list, a "Can validate" filter and the Validate actions.
-// Validation state lives here (useValidation), so a run carries on while you switch tabs or pipelines.
+// Validation state comes from useValidation (dataStudio/useValidation.js); runs belong to the server, so they carry on
+// while you switch tabs or pipelines, close the tab, or the session expires.
 //
 // Permissions: the page needs runStreamsetsExtractor; Validate needs runITChecks (logins from the pipeline also
 // viewStreamsetsSecrets); History and last results need viewITChecks. Locked tabs stay visible and say why.
@@ -65,7 +67,7 @@ const relativeTime = (iso) => {
 };
 const initials = (name) => String(name || '?').split(/[\s._@-]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
-/** A callback that never changes identity but always runs the latest code - keeps memo'd parts from re-rendering. */
+/** A callback that never changes identity but always runs the latest code, which keeps memo'd parts from re-rendering. */
 function useStable(fn) {
   const ref = useRef(fn);
   useLayoutEffect(() => { ref.current = fn; });
@@ -85,11 +87,11 @@ const PANE_CSS = `
 .ss-root {
   --red: #eb1700; --red-d: #b31200; --red-wash: #fff3f1; --red-line: #ffd2cb;
   --blue: #0f68b2; --violet: #8c3bbb; --green: #328714;
-  --ink: #312c2a; --ink-2: #6e6259; --ink-3: #81766f; --mute: #a39992;
+  --ink: #312c2a; --ink-2: #6e6259; --ink-3: #70665e; --mute: #766c65;
   --line: #e8e6e3; --line-2: #d5cfc9; --wash: #faf9f7; --wash-2: #f4f1ed;
-  --src: #328714; --src-bg: #eef6ea; --proc: #0f68b2; --proc-bg: #eaf2fa; --dst: #d9620f; --dst-bg: #fdf1e7;
+  --src: #328714; --src-bg: #eef6ea; --proc: #0f68b2; --proc-bg: #eaf2fa; --dst: #b34d06; --dst-bg: #fdf1e7;
   --exe: #6e6259; --exe-bg: #f1efed; --frag: #8c3bbb; --frag-bg: #f5edfb;
-  --ok: #328714; --bad: #b31200; --warn: #a35f00;
+  --ok: #2b7611; --bad: #b31200; --warn: #a35f00;
   --focus: #eb1700; --focus-ring: rgba(235, 23, 0, .12);
   --sh-1: 0 10px 24px -22px rgba(49, 44, 42, .6);
   --sh-2: 0 20px 40px -32px rgba(49, 44, 42, .7);
@@ -97,7 +99,7 @@ const PANE_CSS = `
   --display: 'JohnsonDisplay', Arial, Helvetica, sans-serif;
   --text: 'JohnsonText', Arial, Helvetica, sans-serif;
   --ease: cubic-bezier(.16, 1, .3, 1);
-  --mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  --mono: 'JohnsonText', Arial, sans-serif;
   position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column;
   container: ss-pane / inline-size;   /* layout reacts to the pane's width, not the window's (the app sidebar takes some) */
   background: #f4f1ed; color: var(--ink); font-family: var(--text); font-size: 13px; line-height: 1.45;
@@ -161,7 +163,7 @@ const PANE_CSS = `
 .ss-stack-10 { display: grid; gap: 10px; }
 .ss-center { display: flex; align-items: center; justify-content: center; height: 100%; }
 .ss-mt { margin-top: 10px; }
-.ss-pad { padding: 20px 26px 120px; max-width: 1180px; }
+.ss-pad { padding: 20px 28px 120px; }
 .ss-pad-s { padding: 10px; }
 .ss-mark { background: #fff0a6; color: inherit; border-radius: 3px; padding: 0 1px; }
 .ss-link { color: var(--ink-2); font-weight: 700; padding: 2px 5px; border-radius: 5px; font-size: 12px; }
@@ -232,7 +234,7 @@ const PANE_CSS = `
   background: #fff; border: 1px solid rgba(110, 98, 89, .2); box-shadow: 0 24px 50px -30px rgba(49, 44, 42, .55), inset 0 1px 0 #fff; transition: border-color .25s, box-shadow .25s; }
 .ss-cmd-box:focus-within { border-color: rgba(235, 23, 0, .45); box-shadow: 0 26px 60px -28px rgba(235, 23, 0, .32), 0 0 0 4px rgba(235, 23, 0, .07); }
 .ss-cmd-box > .ss-i { color: var(--red); }
-.ss-cmd-box input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font: 400 14.5px var(--text); color: var(--ink); }
+.ss-cmd-box input { flex: 1; min-width: 0; text-overflow: ellipsis; height: 100%; border: 0; outline: 0; background: transparent; font: 400 14.5px var(--text); color: var(--ink); }
 .ss-cmd-box input::placeholder { color: var(--mute); }
 .ss-cmd-box input:focus-visible { outline: none; }
 .ss-kbds { display: inline-flex; gap: 4px; flex-shrink: 0; }
@@ -278,7 +280,7 @@ const PANE_CSS = `
 .ss-map-disc b small { font-size: .5em; margin-left: 1px; color: var(--ink-3); }
 .ss-map-disc > small { font-size: 9.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
 .ss-map-wait { animation: ss-pulse 1.2s ease-in-out infinite; }
-.ss-map-sf { width: 26px; height: 26px; margin-bottom: 4px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: #29b5e8; box-shadow: 0 6px 14px -6px rgba(41, 181, 232, .9); }
+.ss-map-sf { width: 26px; height: 26px; margin-bottom: 4px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: #0f7db8; box-shadow: 0 6px 14px -6px rgba(15, 125, 184, .9); }
 .ss-map-pulse { position: absolute; inset: -14px; border-radius: 50%; border: 1px solid rgba(235, 23, 0, .4); animation: ss-ring 3.2s cubic-bezier(.3, 0, .5, 1) infinite; pointer-events: none; }
 .ss-map-pulse.is-b { animation-delay: 1.6s; border-color: rgba(15, 104, 178, .35); }
 @keyframes ss-ring { 0% { opacity: .6; transform: scale(.86); } 100% { opacity: 0; transform: scale(1.45); } }
@@ -306,6 +308,7 @@ const PANE_CSS = `
 .ss-subtools .ss-chip.is-on { background: var(--red-wash); border-color: var(--red-line); color: var(--red-d); }
 .ss-subtools .ss-chip em { font-style: normal; font-weight: 700; }
 @container ss-pane (max-width: 760px) { .ss-filters { align-items: flex-start; } .ss-subtools { justify-content: flex-start; } }
+@container ss-pane (max-width: 560px) { .ss-hero-note .ss-sep { flex-basis: 100%; height: 0; margin: 0; } }
 
 .ss-body { flex: 1; min-height: 0; display: flex; position: relative; }
 
@@ -321,7 +324,7 @@ const PANE_CSS = `
 .ss-lane-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--lane); flex-shrink: 0; box-shadow: 0 0 0 4px color-mix(in srgb, var(--lane) 16%, transparent); }
 .ss-lane-h b { font-family: var(--display); font-weight: 500; font-size: 15px; letter-spacing: -.01em; white-space: nowrap; color: var(--ink); }
 .ss-lane-btn:hover b { color: var(--red); }
-.ss-lane-n { min-width: 24px; height: 20px; padding: 0 7px; border-radius: 99px; display: inline-grid; place-items: center; font: 700 11px var(--text); color: #fff; background: var(--lane); font-variant-numeric: tabular-nums; }
+.ss-lane-n { min-width: 24px; height: 20px; padding: 0 7px; border-radius: 99px; display: inline-grid; place-items: center; font: 700 11px var(--text); color: var(--ink); background: color-mix(in srgb, var(--lane) 22%, #fff); font-variant-numeric: tabular-nums; }
 .ss-lane-h small { color: var(--ink-3); font-size: 11.5px; font-weight: 300; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ss-lane-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .ss-lane-empty { margin: 0; padding: 22px 14px; border: 1px dashed var(--line-2); border-radius: 16px; color: var(--ink-3); font-size: 12.5px; font-weight: 300; text-align: center; }
@@ -334,7 +337,7 @@ const PANE_CSS = `
 .ss-lane.is-collapsed .ss-lane-btn:hover { background: #fff; }
 .ss-lane.is-empty { opacity: .7; }
 .ss-lane.is-empty .ss-lane-btn { cursor: default; }
-.ss-lane.is-empty .ss-lane-n { background: var(--mute); }
+.ss-lane.is-empty .ss-lane-n { background: var(--wash-2); color: var(--ink-2); }
 
 /* cards: the Dashboard's card language at board density */
 .ss-card { position: relative; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(160deg, #fff 0%, #fbfaf8 100%);
@@ -354,13 +357,13 @@ const PANE_CSS = `
 .ss-card-nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--display); font-size: 14px; font-weight: 700; line-height: 1.3; letter-spacing: -.005em; color: var(--ink); overflow-wrap: anywhere; transition: color .2s; }
 .ss-card-open:hover .ss-card-nm, .ss-card.is-open .ss-card-nm { color: var(--red); }
 .ss-card-ds { display: block; margin-top: 3px; font-size: 12px; font-weight: 300; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ss-card-route { display: flex; align-items: center; gap: 0; margin: 12px 0 10px; }
+.ss-card-route { display: flex; align-items: center; gap: 0; margin: 12px -28px 10px 0; }   /* past the room kept for the tick, to line up with the result below */
 .ss-card-route .pvs-badge { width: auto; min-width: 34px; height: 22px; margin: 0; padding: 0 7px; border-radius: 7px; font-size: 10px; letter-spacing: .04em; }
-.ss-card-route i { flex: 1; max-width: 120px; height: 2px; margin: 0 6px; border-radius: 2px; background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 30%, transparent), var(--tone)); opacity: .75; }
+.ss-card-route i { flex: 1; height: 2px; margin: 0 6px; border-radius: 2px; background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 30%, transparent), var(--tone)); opacity: .75; }
 .ss-card.is-muted .ss-card-route i { background: none; border-top: 2px dashed var(--line-2); height: 0; }
 .ss-card-end { min-width: 30px; height: 22px; padding: 0 7px; border-radius: 7px; display: grid; place-items: center; font-size: 10px; font-weight: 700; letter-spacing: .04em; background: var(--wash-2); color: var(--ink-3); }
-.ss-card-end.is-sf { background: linear-gradient(145deg, #29b5e8, #1b8fbd); color: #fff; box-shadow: 0 6px 12px -8px #29b5e8; }
-.ss-card-tail { position: absolute; right: 14px; bottom: 13px; font-size: 11.5px; }
+.ss-card-end.is-sf { background: linear-gradient(145deg, #0f7db8, #0b6fa4); color: #fff; box-shadow: 0 6px 12px -8px #0f7db8; }
+.ss-card-tail { position: absolute; right: 14px; bottom: 13px; height: 19px; display: flex; align-items: center; font-size: 11.5px; }
 .ss-vtag { font-family: var(--display); font-weight: 500; color: var(--ink); }
 .ss-check { position: absolute; top: 13px; right: 13px; width: 20px; height: 20px; border-radius: 7px; border: 1.5px solid var(--line-2); background: #fff; display: grid; place-items: center; opacity: 0; transition: opacity .2s, background-color .2s, border-color .2s, transform .2s var(--ease); }
 .ss-card:hover .ss-check, .ss-check:focus-visible, .ss-check[aria-checked="true"], .ss-root.has-picks .ss-check { opacity: 1; }
@@ -369,7 +372,7 @@ const PANE_CSS = `
 .ss-check[aria-checked="true"] { background: var(--red); border-color: var(--red); box-shadow: 0 6px 14px -6px rgba(235, 23, 0, .8); }
 .ss-check[aria-checked="true"] svg { stroke-dashoffset: 0; }
 .ss-check:disabled { opacity: .35 !important; }
-.ss-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; font-size: 11.5px; color: var(--ink-3); }
+.ss-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; min-height: 19px; font-size: 11.5px; color: var(--ink-3); }
 .ss-card.has-tail .ss-meta { padding-right: 112px; }
 .ss-card-note { display: block; margin-top: 8px; font-size: 11.5px; line-height: 1.4; }
 .ss-tag { padding: 0 8px; height: 19px; display: inline-flex; align-items: center; border-radius: 99px; font-size: 10.5px; background: var(--wash-2); color: var(--ink-2); border: 1px solid var(--line); }
@@ -421,7 +424,7 @@ const PANE_CSS = `
 .ss-pad-s .ss-errbox, .ss-dock-err .ss-errbox, .ss-dr-body .ss-errbox { margin-top: 0; }
 
 /* tiles + kind colours */
-.ss-tile { --t: #eb1700; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; display: inline-grid; place-items: center; color: #fff; font: 700 10.5px Arial, sans-serif; letter-spacing: .02em; background: var(--t); }
+.ss-tile { --t: #eb1700; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; display: inline-grid; place-items: center; color: #fff; font: 700 10.5px 'JohnsonText', Arial, sans-serif; letter-spacing: .02em; background: var(--t); }
 .ss-tile-sm { width: 20px; height: 20px; border-radius: 6px; font-size: 8px; }
 .ss-tile-lg { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }
 .ss-k-src { --k: var(--src); --kb: var(--src-bg); }
@@ -475,7 +478,7 @@ const PANE_CSS = `
 .ss-track-line span::after { content: ''; position: absolute; left: 0; top: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--proc); }
 @keyframes ss-travel { 0% { transform: translateX(0); opacity: 0; } 10%, 85% { opacity: 1; } 100% { transform: translateX(calc(100% - 14px)); opacity: 0; } }
 
-.ss-tabs { display: flex; align-items: center; gap: 4px; margin-top: 12px; }
+.ss-tabs { display: flex; align-items: center; gap: 4px; margin: 12px 0 0 -12px; }   /* the first tab's icon lines up with the title */
 .ss-tab { position: relative; height: 40px; padding: 0 12px; font-size: 13px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 7px; }
 .ss-tab:hover { color: var(--ink); }
 .ss-tab::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink); transform: scaleX(0); transition: transform .25s var(--ease); }
@@ -485,6 +488,22 @@ const PANE_CSS = `
 .ss-tab .ss-tab-lock { color: var(--mute); }
 .ss-count { font-size: 11px; font-weight: 700; color: var(--ink-2); background: var(--wash-2); border-radius: 99px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
 .ss-tabs-tip { margin-left: auto; font-size: 12px; color: var(--ink-3); text-align: right; }
+/* phones: the title gets the full width, the buttons go under it, tabs scroll sideways */
+@container ss-pane (max-width: 760px) {
+  .ss-dhead { position: relative; padding: 14px 18px 0; }
+  .ss-dtop { flex-wrap: wrap; gap: 12px; }
+  .ss-dtop > .ss-grow { flex-basis: 100%; }
+  .ss-dactions { width: 100%; }
+  .ss-dactions .ss-btn { flex: 1; justify-content: center; padding: 0 8px; }
+  .ss-dactions > .ss-ibtn { position: absolute; top: 8px; right: 46px; }
+  .ss-dactions > .ss-ibtn:last-child { right: 12px; }
+  .ss-route, .ss-tabs-tip { display: none; }
+  .ss-tabs { overflow-x: auto; scrollbar-width: none; }
+  .ss-tab { flex: none; }
+  .ss-pad, .pvs-pad { padding-left: 18px; padding-right: 18px; }
+  .pvs-card:has(> .pvs-tbl) { overflow-x: auto; }
+  .pvs-card > .pvs-tbl { min-width: 700px; }
+}
 .ss-area { flex: 1; min-height: 0; position: relative; border-top: 1px solid var(--line); display: flex; }
 .ss-view { flex: 1; min-width: 0; overflow-y: auto; }
 .ss-view.is-flow { overflow: hidden; }
@@ -610,6 +629,7 @@ button.sx-frag-foot:hover { background: var(--frag-bg); }
 .ss-prow { display: grid; grid-template-columns: minmax(130px, .8fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; padding: 11px 16px; border-top: 1px solid var(--line); align-items: start; }
 .ss-prow:hover { background: var(--wash); }
 .ss-prow-head { border-top: 0; background: var(--wash); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); padding: 10px 16px; }
+@container ss-pane (max-width: 760px) { .ss-prow { grid-template-columns: minmax(0, 1fr); gap: 8px; } .ss-prow-head { display: none; } }
 .ss-pname { font: 12px var(--mono); word-break: break-all; }
 .ss-pval { font: 12px var(--mono); word-break: break-all; white-space: pre-wrap; }
 .ss-pval .ss-muted, .ss-pval .ss-secret { font-family: var(--text); }
@@ -766,7 +786,7 @@ button.sx-frag-foot:hover { background: var(--frag-bg); }
 .ss-pring.is-ok .ss-ring-fg { stroke: var(--ok); } .ss-pring.is-ok b { color: var(--ok); }
 .ss-pring.is-bad .ss-ring-fg { stroke: var(--bad); } .ss-pring.is-bad b { color: var(--bad); }
 .ss-pring.is-running::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid transparent; border-top-color: rgba(235, 23, 0, .35); animation: ss-spin 1.2s linear infinite; }
-.ss-pring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ss-pring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ss-pring circle { fill: none; stroke-width: 4; }
 .ss-ring-bg { stroke: var(--wash-2); }
 .ss-ring-fg { stroke: var(--red); stroke-linecap: round; transition: stroke-dashoffset .4s var(--ease); }
@@ -798,6 +818,10 @@ button.sx-frag-foot:hover { background: var(--frag-bg); }
 .ss-console .is-ok { color: var(--ok); } .ss-console .is-bad { color: var(--bad); } .ss-console .is-run { color: var(--proc); } .ss-console .is-dim { color: var(--mute); }
 .ss-dock-foot { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-top: 1px solid var(--line); background: var(--wash); }
 .ss-dock-foot small { color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container ss-pane (max-width: 560px) {
+  .ss-dock-body { flex-direction: column; overflow: auto; } .ss-runs, .ss-console { flex: none; } .ss-console { border-left: 0; border-top: 1px solid var(--line); }
+  .ss-dock-foot { flex-wrap: wrap; } .ss-dock-foot .ss-btn { flex: 1; margin: 0; } .ss-dock-foot .ss-btn + small { display: none; }
+}
 
 /* --------------------------- palette, toasts --------------------------- */
 .ss-scrim { position: absolute; inset: 0; z-index: 45; background: rgba(29, 36, 51, .24); display: flex; justify-content: center; align-items: flex-start; padding-top: 10vh; animation: ss-fade .15s; }
@@ -874,14 +898,14 @@ function Param({ name, value, compact, c }) {
       : <span className="ss-pchip" title={`From the pipeline parameter ${name}`}><i>{name}</i><b><Rich segs={c} compact /></b></span>;
   }
   if (compact) {
-    if (value === null) return <b className="ss-rt" title={`${name} isn't a pipeline parameter - the job or runtime supplies it`}>{name} (set at runtime)</b>;
-    if (value === '') return <b className="ss-rt" title={`The pipeline parameter ${name} is empty - the job fills it in`}>{name} (empty)</b>;
+    if (value === null) return <b className="ss-rt" title={`${name} isn't a pipeline parameter, the job or runtime supplies it`}>{name} (set at runtime)</b>;
+    if (value === '') return <b className="ss-rt" title={`The pipeline parameter ${name} is empty, the job fills it in`}>{name} (empty)</b>;
     return <b title={`From the pipeline parameter ${name}`}>{value === MASK ? <Secret kind="param" name={name} compact /> : bigNumber(value)}</b>;
   }
   const shown = value === null ? 'set at runtime' : value === MASK ? <Secret kind="param" name={name} compact /> : value === '' ? 'empty' : bigNumber(value);
   return (
     <span className={`ss-pchip ${value === null ? 'ss-pchip-rt' : ''}`}
-      title={value === null ? "Not one of the pipeline's parameters - the job or runtime supplies it" : `From the pipeline parameter ${name}`}>
+      title={value === null ? "Not one of the pipeline's parameters, the job or runtime supplies it" : `From the pipeline parameter ${name}`}>
       <i>{name}</i><b>{shown}</b>
     </span>
   );
@@ -937,14 +961,14 @@ function Secret({ kind, name, stage, compact = false }) {
   if (r?.state === 'done') {
     return (
       <span className="ss-secret">
-        <span className="ss-secret-val" title="Revealed - hides again in 30 seconds">{r.value === '' ? 'empty' : r.value}</span>
+        <span className="ss-secret-val" title="Revealed, hides again in 30 seconds">{r.value === '' ? 'empty' : r.value}</span>
         <button type="button" className="ss-res-btn is-hide" onClick={stop(() => files.hide(key))}>Hide</button>
       </span>
     );
   }
   return (
     <span className="ss-secret">
-      <Svg name="lock" size={compact ? 12 : 13} />{compact ? 'hidden' : 'Hidden - stored as a secret in StreamSets'}
+      <Svg name="lock" size={compact ? 12 : 13} />{compact ? 'hidden' : 'Hidden, stored as a secret in StreamSets'}
       {files?.canReveal && (
         <button type="button" className="ss-res-btn" disabled={r?.state === 'loading'}
           title="Show the real value (this is recorded in the audit log)"
@@ -964,7 +988,7 @@ function ResourceRef({ path, restricted }) {
   if (restricted || r?.state === 'secret') {
     tail = files?.canReveal
       ? <Secret kind="resource" name={path} compact />
-      : <span className="ss-res-lock" title="A restricted (secret) file - its value isn't shown"><Svg name="lock" size={12} />secret</span>;
+      : <span className="ss-res-lock" title="A restricted (secret) file, its value isn't shown"><Svg name="lock" size={12} />secret</span>;
   } else if (r?.state === 'done') {
     tail = <span className="ss-res-val" title={`Read from ${r.host}`}>{r.value === '' ? 'empty file' : r.value}</span>;
   } else if (r?.state === 'error') {
@@ -989,7 +1013,7 @@ function ResourceRef({ path, restricted }) {
   );
 }
 
-/** "Show all file values" for a list of { path, restricted } - hidden once there's nothing left to look up. */
+/** "Show all file values" for a list of { path, restricted }, hidden once there's nothing left to look up. */
 function ResolveAll({ refs }) {
   const files = useContext(FilesContext);
   const todo = refs.filter(f => !f.restricted && !['done', 'secret', 'loading'].includes(files?.get(f.path)?.state));
@@ -1180,7 +1204,7 @@ function Breakable({ text, q }) {
   });
 }
 
-// One memo'd card each, so ticking a box re-renders that card - not the whole board.
+// One memo'd card each, so ticking a box re-renders that card, not the whole board.
 const PipelineCard = memo(function PipelineCard({ p, query, isOpen, isPicked, locked, runState, maxPerRun, onPick, onOpen, infoOf, delay }) {
   const info = infoOf ? infoOf(p) : null;
   const tone = info?.tone || 'var(--line-2)';
@@ -1447,7 +1471,7 @@ function StagesView({ detail, selectedPath, onSelect, summaries }) {
           </button>
         ))}
       </div>
-      {shown.length === 0 && <div className="ss-nomatch">No stage matches “{filter}”.</div>}
+      {shown.length === 0 && <div className="ss-nomatch">No stage matches "{filter}".</div>}
       {shown.map(g => (
         <section key={g.key} className={`ss-k-${g.k.cls}`}>
           <h3 className="ss-group-h"><i />{g.k.plural} <em>{g.rows.length}</em></h3>
@@ -1475,7 +1499,7 @@ function StagesView({ detail, selectedPath, onSelect, summaries }) {
 
 function ParamsView({ detail, onSelect }) {
   const [filter, setFilter] = useState('');
-  // Which setting of which stage reads each parameter - where it's used says what it's for.
+  // Which setting of which stage reads each parameter. Where it's used says what it's for.
   const { uses, runtime } = useMemo(() => {
     const map = new Map();
     const rt = new Set();
@@ -1511,7 +1535,7 @@ function ParamsView({ detail, onSelect }) {
             <span className="ss-pname"><Hl text={p.name} q={filter} /></span>
             <span className="ss-pval">
               {p.value === MASK ? <Secret kind="param" name={p.name} />
-                : p.value === '' ? <span className="ss-muted">Empty here - the job fills it in when it runs</span>
+                : p.value === '' ? <span className="ss-muted">Empty here, the job fills it in when it runs</span>
                   : String(p.value).includes('${') ? <Rich segs={tmpl(p.value, ctx)} />
                     : <Hl text={p.value} q={filter} />}
             </span>
@@ -1525,7 +1549,7 @@ function ParamsView({ detail, onSelect }) {
             </span>
           </div>
         ))}
-        {rows.length === 0 && <div className="ss-prow"><span className="ss-muted">No parameter matches “{filter}”.</span></div>}
+        {rows.length === 0 && <div className="ss-prow"><span className="ss-muted">No parameter matches "{filter}".</span></div>}
       </div>
     </div>
   );
@@ -1577,7 +1601,7 @@ function StageDrawer({ found, path, detail, rawAll, onRawAll, onSelect, onClose 
   const frag = stage.fragment;
   const ctx = useMemo(() => stageCtx(detail, path), [detail, path]);
   const what = useMemo(() => describe(stage, ctx), [stage, ctx]);
-  // resource files this stage reads - in its own settings or the parameters they use (fragments: their steps too)
+  // resource files this stage reads, in its own settings or the parameters they use (fragments: their steps too)
   const fileRefs = useMemo(() => resourceRefs(flattenStages([stage]).flatMap(({ stage: s }) =>
     s.config.flatMap(c => [c.value, ...c.params.map(p => p.value)]))), [stage]);
   const parentPrefix = path.split('/').slice(0, -1);
@@ -1591,7 +1615,7 @@ function StageDrawer({ found, path, detail, rawAll, onRawAll, onSelect, onClose 
       await navigator.clipboard.writeText(c.value);
       setCopied(c.name);
       setTimeout(() => setCopied(x => (x === c.name ? null : x)), 1200);
-    } catch { /* clipboard blocked - nothing to do */ }
+    } catch { /* clipboard blocked, nothing to do */ }
   };
   const chip = (inst) => {
     const x = sibling(inst);
@@ -1697,7 +1721,7 @@ function StageDrawer({ found, path, detail, rawAll, onRawAll, onSelect, onClose 
             </span>
           </div>
           {stage.config.length === 0 && <div className="ss-muted">No settings have a value.</div>}
-          {stage.config.length > 0 && config.length === 0 && <div className="ss-muted">No setting matches “{filter}”.</div>}
+          {stage.config.length > 0 && config.length === 0 && <div className="ss-muted">No setting matches "{filter}".</div>}
           {SECTIONS.map(sec => {
             const items = config.filter(c => sectionOf(c.name) === sec);
             if (!items.length) return null;
@@ -1740,7 +1764,7 @@ function Endpoint({ title, rows, right, onSelect }) {
       {rows.slice(0, 2).map(({ stage, path }) => (
         <div key={path} className="ss-ep-row">
           <Tile tech={stage.technology} />
-          <button type="button" onClick={() => onSelect(path)} title={`${stage.label} - ${stageSubtitle(stage)}`}>
+          <button type="button" onClick={() => onSelect(path)} title={`${stage.label}, ${stageSubtitle(stage)}`}>
             <b>{stage.label}</b><small>{stageSubtitle(stage)}</small>
           </button>
         </div>
@@ -1800,7 +1824,7 @@ const DetailView = memo(function DetailView({
     available: filesAvailable,
     get: (path) => looked.get(`${detail.id}\n${path}`),
     resolve: lookUp,
-    // one at a time - each is an SSH round trip to the Data Collectors
+    // one at a time, each is an SSH round trip to the Data Collectors
     resolveAll: async (paths) => { for (const p of paths) await lookUp(p); },
   }), [canReveal, secrets, reveal, hide, filesAvailable, looked, detail.id, lookUp]);
 
@@ -2022,7 +2046,7 @@ function RunDock({ run, log, onCancel, onClose, onDownload, onOpenPipeline, onRe
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
           }}>
-            {log.length > LOG_SHOWN && <span className="is-dim">… {log.length - LOG_SHOWN} earlier lines hidden - Copy log has all of them{'\n'}</span>}
+            {log.length > LOG_SHOWN && <span className="is-dim">… {log.length - LOG_SHOWN} earlier lines hidden, Copy log has all of them{'\n'}</span>}
             {shown.length ? shown.map((l, i) => <span key={log.length - shown.length + i} className={lineTone(l)}>{l}{'\n'}</span>) : 'Waiting for output…'}
           </pre>
         )}
@@ -2031,7 +2055,7 @@ function RunDock({ run, log, onCancel, onClose, onDownload, onOpenPipeline, onRe
         <div className="ss-dock-foot">
           {run.report
             ? <><button type="button" className="ss-btn ss-btn-primary" onClick={onDownload}><Svg name="download" />Download report</button><small>{run.filename}</small></>
-            : <small>Nothing was extracted - check the log for details.</small>}
+            : <small>Nothing was extracted. Check the log for details.</small>}
           {extraAction}
           {counts.failed > 0 && (
             <button type="button" className="ss-btn ss-push" onClick={() => onRetry(run.pipelines.filter(p => p.state === 'failed').map(p => p.id))}>
@@ -2377,11 +2401,11 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
   const sourceLanes = board?.lanes.source || null;
   const sources = useMemo(() => {
     const marks = { oracle: 'ORA', mariadb: 'MDB', sqlserver: 'MSS', other: 'RUN', cant: 'N/A' };
-    if (!sourceLanes) return [{ id: 'all', label: 'StreamSets', color: '#81766f', mark: 'SS', n: visible.length, always: true }];
+    if (!sourceLanes) return [{ id: 'all', label: 'StreamSets', color: '#70665e', mark: 'SS', n: visible.length, always: true }];
     const ready = !board.readyFor || board.readyFor('source');
     const n = {};
     if (ready) unsourced.forEach(p => { const k = board.laneOf(p, 'source'); n[k] = (n[k] || 0) + 1; });
-    return sourceLanes.map(l => ({ id: l.id, label: l.id === 'mariadb' ? 'MariaDB' : l.id === 'other' ? 'At run time' : l.label, color: l.color, mark: marks[l.id] || 'SRC', n: n[l.id] || 0, always: !ready && l.id !== 'cant' && l.id !== 'other' }));
+    return sourceLanes.map(l => ({ id: l.id, label: l.id === 'mariadb' ? 'MariaDB' : l.id === 'other' ? 'At run time' : l.label, color: l.id === 'cant' || l.id === 'other' ? '#766c65' : l.color, mark: marks[l.id] || 'SRC', n: n[l.id] || 0, always: !ready && l.id !== 'cant' && l.id !== 'other' }));
   }, [sourceLanes, board, unsourced, visible.length]);
   const ring = headline?.bar || [];
   const showSource = useStable((id) => setSrc(srcFilter === id ? null : id));
@@ -2526,7 +2550,7 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
     if (!es) return;
     streamRef.current = null;   // late events from the closed stream are ignored
     es.close();                 // the server stops the extractor when the stream drops
-    logBuffer.current.push('Cancelled - the server stops the extractor when the stream closes');
+    logBuffer.current.push('Cancelled, the server stops the extractor when the stream closes');
     flushLog();
     setRun(r => (r ? {
       ...r, status: 'cancelled', seconds: Math.round((Date.now() - r.startedAt) / 1000),
@@ -2554,7 +2578,7 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
     navigator.clipboard?.writeText(pipelineId).then(() => toast('Pipeline ID copied'), () => toast("Couldn't reach the clipboard", 'warn'));
   });
 
-  // Leaving the page mid-run would silently drop it - ask first, and close the stream when the pane goes away.
+  // Leaving the page mid-run would silently drop it, so ask first, and close the stream when the pane goes away.
   useEffect(() => {
     if (!running) return undefined;
     const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
@@ -2565,7 +2589,7 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
 
   /* ------------------------------- keyboard ------------------------------- */
 
-  // This pane stays mounted behind the other Data Studio tabs - its shortcuts only work while it's on screen.
+  // This pane stays mounted behind the other Data Studio tabs, so its shortcuts only work while it's on screen.
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (e) => {
@@ -2600,10 +2624,10 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
         <div className="ss-state">
           <div className="ss-state-card">
             <div className={`ss-state-ic${unconf ? ' is-frag' : ' is-bad'}`}><Svg name={unconf ? 'plug' : 'cloudoff'} size={32} /></div>
-            <h2>{unconf ? 'StreamSets Extractor isn’t switched on yet' : 'Can’t reach the StreamSets Extractor'}</h2>
+            <h2>{unconf ? "StreamSets Extractor isn't switched on yet" : "Can't reach the StreamSets Extractor"}</h2>
             <p>
               {unconf
-                ? <>Add a <code>streamsets_extractor</code> section to the backend config (dq_config.json) and restart - the page lights up on its own.</>
+                ? <>Add a <code>streamsets_extractor</code> section to the backend config (dq_config.json) and restart. The page lights up on its own.</>
                 : fatal}
             </p>
             {!unconf && <button type="button" className="ss-btn ss-btn-dark" onClick={() => setBootNonce(n => n + 1)}><Svg name="refresh" />Try again</button>}
@@ -2704,7 +2728,7 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
           )}
           {pipelines.length > 0 && visible.length === 0 && (
             <div className="ss-empty">
-              <b>No pipeline matches “{query || label || 'your filter'}”</b>
+              <b>No pipeline matches "{query || label || 'your filter'}"</b>
               <div>Try a table name, a label, or someone who changed it.</div>
               <button type="button" className="ss-btn" onClick={clearFilters}>Clear filters</button>
             </div>
@@ -2769,17 +2793,17 @@ function StreamsetsPane({ logInPage, active = true, studio = null }) {
 const STATUS = { // label, badge class, tile colour
   PASSED: ['Passed', 'is-pass', '#328714'],
   CRITICAL: ['Critical', 'is-crit', '#eb1700'],
-  WARNING: ['Warning', 'is-warn', '#e0a100'],
+  WARNING: ['Warning', 'is-warn', '#e39b00'],
   FAULTY: ['Faulty', 'is-faulty', '#ff6017'],
   ERROR: ['Error', 'is-err', '#8c3bbb'],
-  TIMEOUT: ['Timeout', 'is-nf', '#c9a100'],
-  TABLE_NOT_FOUND: ['Not found', 'is-nf', '#c9a100'],
+  TIMEOUT: ['Timeout', 'is-nf', '#8391a6'],
+  TABLE_NOT_FOUND: ['Not found', 'is-nf', '#8391a6'],
 };
 
 const PANEL_CSS = `
 /* Pipeline Studio panels. Lives inside .ss-root, so it uses the pane's colours (--red, --ink, --line...). */
-.pvs-pad { padding: 18px 28px 140px; max-width: 1240px; }
-.pvs-pad.pvs-layout { padding-top: 16px; padding-bottom: 0; max-width: none; }
+.pvs-pad { padding: 18px 28px 140px; }
+.pvs-pad.pvs-layout { padding-top: 16px; padding-bottom: 0; }
 .pvs-card { border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(160deg, #fff 0%, #fbfaf8 100%); min-width: 0; box-shadow: 0 20px 40px -34px rgba(49, 44, 42, .7); }
 .pvs-card-h { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pvs-card-h b { font-size: 13.5px; }
@@ -2788,9 +2812,10 @@ const PANEL_CSS = `
 .pvs-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 16px; }
 .pvs-grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
 .pvs-hint { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
-.pvs-bad { color: var(--bad); }
-.pvs-ok { color: var(--ok); font-weight: 700; font-size: 11.5px; }
 .pvs-sub { color: var(--ink-3); font-size: 12px; }
+.pvs-bad { color: var(--bad); }
+ul.pvs-bad, ul.pvs-sub { list-style: disc; }
+.pvs-ok { color: var(--ok); font-weight: 700; font-size: 11.5px; }
 .pvs-mono { font-family: var(--mono); font-size: 12px; }
 
 /* journey: the run drawn as a route line with a station per step */
@@ -2833,7 +2858,7 @@ const PANEL_CSS = `
 .pvs-confirmbar { margin: 0 0 16px; }
 .pvs-confirmbar b { display: block; font-size: 14px; margin-bottom: 2px; }
 .pvs-grid2.is-after { opacity: .96; }
-@container ss-pane (max-width: 1180px) { .ss-view:has(> .pvs-layout) { overflow-y: auto; } .pvs-layout { grid-template-columns: 1fr; grid-template-rows: none; height: auto; padding-bottom: 140px; } .pvs-ctl, .pvs-work { overflow: visible; margin: 0; padding: 0; } .pvs-ctl { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); } .pvs-runbar { flex-wrap: wrap; } .pvs-go { flex-basis: 100%; padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
+@container ss-pane (max-width: 1180px) { .ss-view:has(> .pvs-layout) { overflow-y: auto; } .pvs-layout { grid-template-columns: 1fr; grid-template-rows: none; height: auto; padding-bottom: 140px; } .pvs-ctl, .pvs-work { overflow: visible; margin: 0; padding: 0; } .pvs-ctl { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; } .pvs-runbar { flex-wrap: wrap; } .pvs-go { flex-basis: 100%; padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
 
 /* settings */
 .pvs-input { height: 36px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 10px; width: 100%; background: #fff; font: inherit; color: inherit; }
@@ -2859,6 +2884,12 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 .pvs-kv .from { font-size: 10.5px; color: var(--mute); }
 .pvs-secret { display: inline-flex; gap: 6px; align-items: center; background: var(--wash-2); border-radius: 6px; padding: 1px 7px; font: 11.5px var(--mono); }
 .pvs-secret button { font: 700 11px inherit; color: var(--red-d); }
+.pvs-cfg + .pvs-cfg { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.pvs-cfg-h { display: flex; align-items: baseline; gap: 7px; font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+.pvs-cfg-h b { color: var(--ink); }
+.pvs-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--mute); align-self: center; }
+.pvs-dot.is-ok { background: var(--ok); box-shadow: 0 0 0 3px #e7f6ee; }
+.pvs-dot.is-bad { background: var(--warn); box-shadow: 0 0 0 3px #fdf3e2; }
 .pvs-note { border: 1px dashed var(--line-2); border-radius: 9px; padding: 9px 11px; font-size: 12px; color: var(--ink-2); }
 .pvs-confirm { display: inline-flex; align-items: center; gap: 8px; border: 1.5px solid var(--line-2); border-radius: 9px; padding: 6px 10px; font-weight: 700; cursor: pointer; }
 .pvs-confirm.is-on { border-color: var(--ok); }
@@ -2869,7 +2900,7 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 /* review + log */
 .pvs-route { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .pvs-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 9px; border-radius: 7px; font-weight: 700; font-size: 11.5px; }
-.pvs-pill.is-src { background: var(--src-bg); color: var(--src); }
+.pvs-pill.is-src { background: var(--src-bg); color: var(--ok); }
 .pvs-pill.is-dst { background: var(--dst-bg); color: var(--dst); }
 .pvs-pill.is-warn { background: #fdf3e2; color: var(--warn); }
 .pvs-side { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
@@ -2879,7 +2910,11 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 .pvs-banner.is-wait { background: #f3f7fe; border: 1px solid #c9daf8; }
 .pvs-banner.is-ok { background: var(--src-bg); border: 1px solid #cfe5c5; color: #1f5a0b; }
 .pvs-banner.is-bad { background: #fdecec; border: 1px solid #f3c4c4; color: var(--bad); }
+.pvs-banner.is-warn { background: #fdf6e8; border: 1px solid #f1dcb4; color: #7a4a00; font-size: 12px; padding: 8px 11px; }
 .pvs-banner ul { margin: 6px 0 0; padding-left: 18px; }
+.pvs-loghead .ss-seg { order: 3; flex-basis: 100%; justify-content: flex-start; }
+.pvs-loghead .ss-seg button { flex: 1; }
+.pvs-logcount { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .pvs-log { background: var(--wash); color: var(--ink-2); font: 11.5px/1.6 var(--mono); padding: 10px 12px; height: 300px; overflow: auto; border-radius: 0 0 10px 10px; }
 .pvs-log .t { color: var(--mute); margin-right: 8px; }
 .pvs-log .e { color: var(--bad); }
@@ -2889,6 +2924,8 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 .pvs-tbl { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .pvs-tbl th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); text-align: left; font-weight: 700; padding: 8px 10px; border-bottom: 1px solid var(--line-2); background: var(--wash); position: sticky; top: 0; z-index: 1; }
 .pvs-tbl th.r, .pvs-tbl td.r { text-align: right; }
+.pvs-res th { white-space: nowrap; }
+.pvs-res th:not(:first-child), .pvs-res td:not(:first-child) { padding-left: 6px; padding-right: 8px; }
 .pvs-tbl td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .pvs-tbl tr.is-click { cursor: pointer; }
 .pvs-tbl tr.is-click:hover td { background: var(--wash); }
@@ -2903,14 +2940,14 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 .pvs-st.is-faulty { background: #fdefe5; color: #a4430b; }
 .pvs-st.is-warn { background: #fdf4e3; color: #8a5100; }
 .pvs-st.is-err { background: #f2eefd; color: #5b3cc4; }
-.pvs-st.is-nf { background: #fbf5dc; color: #7a5d00; }
+.pvs-st.is-nf { background: #eef1f6; color: #55647a; }
 .pvs-stats { display: flex; gap: 28px; flex-wrap: wrap; }
 .pvs-stats b { display: block; font-size: 24px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .pvs-stats span { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
 .pvs-fbar { display: flex; gap: 6px; margin: 14px 0 10px; flex-wrap: wrap; align-items: center; }
 .pvs-fbar button { height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line-2); font-size: 11.5px; background: #fff; }
 .pvs-fbar button.is-on { background: var(--ink); color: #fff; border-color: var(--ink); }
-.pvs-fbar input { margin-left: auto; width: 220px; height: 28px; }
+.pvs-fbar input { margin-left: auto; flex: 1 1 150px; max-width: 220px; height: 28px; }
 .pvs-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .pvs-metric { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; }
 .pvs-metric span { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
@@ -2920,223 +2957,14 @@ textarea.pvs-input { height: 78px; padding: 8px 10px; font: 11px var(--mono); re
 .pvs-empty p { max-width: 460px; margin: 0 auto; }
 `;
 
-/* ==================== validation state ======================================== */
-
-// Validation state for Pipeline Studio. Lives on the page (not in the Validate tab) so a run keeps going
-// while you look at the flow, other tabs or other pipelines. One pipeline at a time, like the server allows.
-// Backend: /api/pipeline-validation (pipeline_validation.py).
-
-const EMPTY_SRC = { user: '', password: '', connection: '' };
-const EMPTY_TGT = { account: '', user: '', role: '', warehouse: '', private_key: '', private_key_password: '' };
-const MAX_LOG = 3000;
-const failRunning = (r) => Object.fromEntries(['extract', 'review', 'validate', 'write'].map((k) => [k, r[k] === 'running' || r[k] === 'pending' ? 'failed' : r[k]]));
-const guessDb = (name = '') => (/maria|mysql|haq/i.test(name) ? 'haq' : /lift|mssql|sqlsvr|sql_?server/i.test(name) ? 'lift' : /rim/i.test(name) ? 'rimdocs' : 'insight7');
-const DB_FOR_SOURCE = { MariaDB: 'haq', 'SQL Server': 'lift' };
-const errText = (e, fallback) => e?.detail || e?.message || fallback;
-
-function credsProblem(srcMode, src, tgtMode, tgt, cap, auto) {
-  if (srcMode === 'custom' && (!src.user.trim() || !src.password)) return 'Enter the source username and password';
-  if (tgtMode === 'custom') {
-    const miss = ['account', 'user', 'role', 'warehouse'].filter((k) => !tgt[k].trim());
-    if (miss.length) return `Enter the Snowflake ${miss.join(', ')}`;
-    if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(tgt.private_key)) return 'Paste the whole Snowflake private key (PEM, starting with -----BEGIN)';
-  }
-  const fromPipe = [srcMode === 'pipeline' && 'source', tgtMode === 'pipeline' && 'target'].filter(Boolean);
-  if (fromPipe.length) {
-    if (cap.status === 'loading' || cap.status === 'idle') return 'Reading the logins from the pipeline…';
-    if (cap.status === 'error') return cap.error;
-    const bad = fromPipe.find((sd) => !cap.data?.[sd]?.ok);
-    if (bad) return `The pipeline's ${bad === 'source' ? 'source' : 'Snowflake'} login can't be used - choose Config or My own for it`;
-    if (!cap.confirmed && !auto) return "Check the pipeline's logins and tick 'These logins are right'";
-  }
-  return '';
-}
-
-function useValidation({ canValidate, canHistory }) {
-  const [setup, setSetup] = useState(null);
-  const [setupErr, setSetupErr] = useState('');
-  const [support, setSupport] = useState(null);   // {id: {ok, reason, source}}; null while checking
-  const [supportErr, setSupportErr] = useState('');
-  const [latest, setLatest] = useState(null);     // pipeline name -> {status, load_date}; null while loading
-  const [latestErr, setLatestErr] = useState('');
-
-  const [picked, setPicked] = useState(null);     // {id, name}
-  const [db, setDb] = useState('insight7');
-  const [writeOn, setWriteOn] = useState(false);  // "Write to Snowflake" - off unless the user turns it on
-  const [runMode, setRunMode] = useState('manual');   // auto: checks pass -> validates on its own; manual: user confirms
-  const [srcMode, setSrcMode] = useState('config');   // config | pipeline | custom
-  const [src, setSrc] = useState(EMPTY_SRC);
-  const [tgtMode, setTgtMode] = useState('config');
-  const [tgt, setTgt] = useState(EMPTY_TGT);
-  const [targetRole, setTargetRole] = useState('');
-  const [cap, setCap] = useState({ status: 'idle', data: null, error: '', confirmed: false, pipelineId: null });
-  const capSeq = useRef(0);
-  const [run, setRun] = useState(null);   // {extract, review, validate, write, logs, report, plan, result, writeInfo, errors, done, seconds}
-  const es = useRef(null);
-
-  const loadLatest = useCallback(() => {
-    if (!canHistory) return;
-    setLatestErr('');
-    apiJson('/api/pipeline-validation/latest').then((r) => setLatest(r.pipelines || {}))
-      .catch((e) => { setLatest((prev) => prev || {}); setLatestErr(errText(e, "Couldn't load the last results")); });
-  }, [canHistory]);
-
-  const load = useCallback(() => {
-    if (!canValidate) return;
-    setSetupErr('');
-    apiJson('/api/pipeline-validation/setup').then(setSetup).catch((e) => setSetupErr(errText(e, "Couldn't load the validation settings")));
-    // which pipelines can be validated; the list shows right away and the badges land when this does
-    setSupport(null);
-    setSupportErr('');
-    apiJson('/api/pipeline-validation/support').then(setSupport)
-      .catch((e) => { setSupport({}); setSupportErr(errText(e, "Couldn't check which pipelines can be validated")); });
-  }, [canValidate]);
-
-  useEffect(() => { load(); loadLatest(); }, [load, loadLatest]);
-  useEffect(() => () => es.current?.close(), []);
-
-  const running = !!run && !run.done;
-  const dbInfo = setup?.databases?.find((d) => d.id === db);
-  const blocked = !setup ? (setupErr || 'Loading…') : !setup.extractor?.ready ? setup.extractor.reason : dbInfo && !dbInfo.ready ? dbInfo.reason : '';
-  const canWrite = !!dbInfo?.can_write;
-  const wantWrite = writeOn && canWrite;   // switching to a config that can't write turns it off
-  const usesPipeline = srcMode === 'pipeline' || tgtMode === 'pipeline';
-  const canCapture = !!setup?.can_capture;
-  const loginProblem = credsProblem(srcMode, src, tgtMode, tgt, cap, runMode === 'auto');
-
-  // read the pipeline's own logins when asked for; a newer pick or "Read again" wins over an older answer
-  const readLogins = useCallback((pipe) => {
-    const seq = ++capSeq.current;
-    setCap({ status: 'loading', data: null, error: '', confirmed: false, pipelineId: pipe.id });
-    setTargetRole('');
-    apiJson('/api/pipeline-validation/capture', { method: 'POST', body: { pipeline_id: pipe.id } })
-      .then((d) => { if (capSeq.current === seq) setCap({ status: 'ok', data: d, error: '', confirmed: false, pipelineId: pipe.id }); })
-      .catch((e) => { if (capSeq.current === seq) setCap({ status: 'error', data: null, error: errText(e, "Couldn't read the pipeline's logins"), confirmed: false, pipelineId: pipe.id }); });
-  }, []);
-  useEffect(() => {
-    if (picked && usesPipeline && cap.pipelineId !== picked.id) readLogins(picked);
-  }, [picked, usesPipeline]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!canCapture && setup) { if (srcMode === 'pipeline') setSrcMode('config'); if (tgtMode === 'pipeline') setTgtMode('config'); }
-  }, [canCapture, setup]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // the Validate tab opened on a pipeline; results belong to the pipeline they were made for
-  const pick = useCallback((p) => {
-    if (running || !p || picked?.id === p.id) return;
-    es.current?.close();
-    setRun(null);
-    setPicked({ id: p.id, name: p.name });
-    setDb(DB_FOR_SOURCE[support?.[p.id]?.source] || guessDb(p.name));
-  }, [running, picked?.id, support]);
-
-  // POST bodies: logins must never end up in a URL (proxy / server access logs)
-  const buildBody = () => ({ pipeline_id: picked.id, db, write: wantWrite,
-    ...(srcMode === 'custom' ? { source: { user: src.user.trim(), password: src.password, connection: src.connection.trim() } } : {}),
-    ...(tgtMode === 'custom' ? { target: { ...tgt, account: tgt.account.trim(), user: tgt.user.trim(), role: tgt.role.trim(), warehouse: tgt.warehouse.trim() } } : {}),
-    // the server reads these again from the exact pipeline version the user confirmed; no secret comes from here
-    ...(usesPipeline && cap.data ? { captured: { commit_id: cap.data.commit_id, source: srcMode === 'pipeline', target: tgtMode === 'pipeline', target_role: targetRole.trim() } } : {}) });
-  // a review holds for one pipeline + config + logins; "Write to Snowflake" may still change after it
-  const reviewKey = (b) => JSON.stringify({ ...b, write: undefined });
-  const curKey = picked && !loginProblem ? reviewKey(buildBody()) : null;
-
-  const openStream = (path, body) => {
-    es.current?.close();
-    const stream = apiEventSource(path, { method: 'POST', body });
-    es.current = stream;
-    const patch = (fn) => setRun((r) => (r && es.current === stream ? fn(r) : r));
-    // log lines arrive fast; paint them in batches so a chatty run doesn't re-render per line
-    const buf = {};
-    let timer = 0;
-    const flush = () => {
-      clearTimeout(timer); timer = 0;
-      const add = Object.entries(buf).map(([k, v]) => [k, v.splice(0)]).filter(([, v]) => v.length);
-      if (add.length) patch((r) => ({ ...r, logs: { ...r.logs, ...Object.fromEntries(add.map(([k, v]) => [k, [...(r.logs[k] || []), ...v].slice(-MAX_LOG)])) } }));
-    };
-    const finish = (fn) => { flush(); patch(fn); stream.close(); };
-    stream.onmessage = (e) => {
-      let ev;
-      try { ev = JSON.parse(e.data); } catch { return; }
-      if (ev.type === 'log') { (buf[ev.step] = buf[ev.step] || []).push(`${new Date().toLocaleTimeString([], { hour12: false })}\t${ev.message}`); if (!timer) timer = setTimeout(flush, 200); }
-      else if (ev.type === 'step') patch((r) => ({ ...r, [ev.step]: ev.state }));
-      else if (ev.type === 'extract') patch((r) => ({ ...r, report: ev.report }));
-      else if (ev.type === 'plan') patch((r) => ({ ...r, plan: ev.plan, token: ev.token, expiresAt: ev.expires_in ? Date.now() + ev.expires_in * 1000 : null }));
-      else if (ev.type === 'result') patch((r) => ({ ...r, result: ev.result }));
-      else if (ev.type === 'write') { patch((r) => ({ ...r, writeInfo: ev })); if (ev.written) setTimeout(loadLatest, 0); }
-      else if (ev.type === 'error') patch((r) => ({ ...r, errors: [...r.errors, ev.message] }));
-      else if (ev.type === 'done') finish((r) => ({ ...r, done: true, seconds: ev.seconds }));
-    };
-    stream.onerror = (e) => finish((r) => ({ ...r, ...failRunning(r), done: true, errors: [...r.errors, e?.message || `Connection failed${e?.status ? ` (${e.status})` : ''}`] }));
-    stream.onend = () => finish((r) => (r.done ? r : { ...r, ...failRunning(r), done: true, errors: [...r.errors, 'Connection closed before the run finished'] }));
-  };
-
-  // 1) extract the pipeline and show what would be compared
-  const start = () => {
-    if (!picked || running || loginProblem || blocked) return;
-    const body = buildBody();
-    setRun({ pipelineId: picked.id, extract: 'pending', review: 'pending', validate: null, write: null, writeTarget: null, logs: {}, report: null, plan: null,
-      token: null, expiresAt: null, key: reviewKey(body), confirmed: false, auto: runMode === 'auto', result: null, writeInfo: null, errors: [], done: false, startedAt: Date.now() });
-    openStream('/api/pipeline-validation/prepare', { ...body, write: false });
-  };
-  // 2) the user checked it: validate that same extract
-  const confirm = () => {
-    if (!run?.token || running || loginProblem) return;
-    const body = buildBody();
-    if (reviewKey(body) !== run.key) return;
-    const token = run.token;
-    setRun((r) => ({ ...r, token: null, confirmed: true, validate: 'pending', write: wantWrite ? 'pending' : null, writeTarget: wantWrite ? dbInfo : null,
-      result: null, writeInfo: null, errors: [], done: false, seconds: null }));
-    openStream('/api/pipeline-validation/run', { ...body, token });
-  };
-  const stop = () => {
-    if (!es.current || !window.confirm(`Stop validating ${picked?.name || 'this pipeline'}? Nothing more will be compared or written to Snowflake.`)) return;
-    es.current.close();   // the server stops the extract / validation scripts as soon as the stream drops (and audits it)
-    setRun((r) => r && { ...r, ...failRunning(r), done: true, errors: [...r.errors, 'Stopped by you'] });
-  };
-  const cancel = () => setRun(null);
-
-  // a waiting review: still valid? (re-checked every 30s so "expired" shows up on its own)
-  const [now, setNow] = useState(Date.now());
-  const awaiting = !!(run && run.done && run.token && !run.confirmed);
-  useEffect(() => {
-    if (!awaiting) return undefined;
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, [awaiting]);
-  const reviewExpired = awaiting && run.expiresAt && now > run.expiresAt;
-  const reviewStale = awaiting && curKey !== run.key;
-  // Auto: the review checked out -> validate right away (same server-side checks as a manual Confirm)
-  useEffect(() => {
-    if (run?.auto && awaiting && !reviewExpired && !reviewStale && !loginProblem) confirm();
-  }, [run?.auto, awaiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  const confirmBlocked = reviewExpired ? 'This review has expired - extract & review again'
-    : reviewStale ? 'The pipeline, config or logins changed after this review - extract & review again' : loginProblem;
-
-  // Leaving the page mid-run would silently drop it - ask first
-  useEffect(() => {
-    if (!running) return undefined;
-    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [running]);
-
-  const reloadBoard = useCallback(() => { load(); loadLatest(); }, [load, loadLatest]);
-  return {
-    canValidate, canHistory, setup, setupErr, support, supportErr, latest, latestErr, reload: load, reloadBoard,
-    picked, pick, running, run, awaiting, confirmBlocked, blocked, loginProblem,
-    db, setDb, dbInfo, canWrite, wantWrite, setWriteOn, runMode, setRunMode,
-    srcMode, setSrcMode, src, setSrc, tgtMode, setTgtMode, tgt, setTgt, targetRole, setTargetRole,
-    cap, setCap, readLogins, canCapture, start, confirm, stop, cancel,
-  };
-}
-
 /* ==================== Validate tab ============================================ */
 
 // The Validate tab: settings + logins -> extract & review -> confirm -> validate -> (write) -> results.
 // All state comes from useValidation (`v`), so switching tabs or pipelines never drops a run.
 
-const FILTERS = ['ALL', 'PASSED', 'CRITICAL', 'WARNING', 'FAULTY', 'ERROR', 'TABLE_NOT_FOUND'];
+const FILTERS = ['ALL', 'PASSED', 'CRITICAL', 'WARNING', 'FAULTY', 'ERROR', 'TABLE_NOT_FOUND', 'TIMEOUT'];
 const MODES = [['config', 'Config'], ['pipeline', 'From pipeline'], ['custom', 'My own']];
-const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
+const fmt = (n) => (n == null ? '-' : Number(n).toLocaleString('en-US'));
 const uniqJoin = (a) => [...new Set(a)].join(', ') || '?';
 
 function StatusPill({ s }) {
@@ -3328,9 +3156,9 @@ function CaptureCard({ side, data, pipelineId, commitId, targetRole, setTargetRo
   if (!data) return null;
   return (
     <div>
-      <div className="pvs-sub" style={{ marginBottom: 8 }}>
-        <span className={data.ok ? 'pvs-ok' : 'pvs-bad'}>{data.ok ? '●' : '●'}</span>{' '}
-        {data.stage ? <>From stage <b>{data.stage}</b></> : 'From the pipeline'}{side === 'source' && data.kind ? ` · ${data.kind}` : ''}
+      <div className="pvs-cfg-h">
+        <span className={`pvs-dot ${data.ok ? 'is-ok' : 'is-bad'}`} aria-hidden="true" />
+        <span>{data.stage ? <>From stage <b>{data.stage}</b></> : 'From the pipeline'}{side === 'source' && data.kind ? ` · ${data.kind}` : ''}</span>
       </div>
       {!data.ok && data.reason && <div className="pvs-banner is-bad" style={{ marginTop: 0, marginBottom: 8 }}>Can&apos;t use: {data.reason}</div>}
       <dl className="pvs-kv">
@@ -3342,7 +3170,7 @@ function CaptureCard({ side, data, pipelineId, commitId, targetRole, setTargetRo
             <CapRow label="User" f={data.user} />
             <CapRow label="Warehouse" f={data.warehouse} />
             {data.role?.value ? <CapRow label="Role" f={data.role} /> : data.ok && (
-              <CapRow label="Role" f={{ from: "the pipeline names none - blank uses the config's" }}>
+              <CapRow label="Role" f={{ from: "the pipeline names none, blank uses the config's" }}>
                 <input className="pvs-input" value={targetRole} onChange={(e) => setTargetRole(e.target.value)} disabled={disabled} autoComplete="off" aria-label="Snowflake role" />
               </CapRow>
             )}
@@ -3352,6 +3180,47 @@ function CaptureCard({ side, data, pipelineId, commitId, targetRole, setTargetRo
       </dl>
     </div>
   );
+}
+
+const KIND_OF_LABEL = { Oracle: 'oracle', MariaDB: 'mariadb', 'SQL Server': 'sqlserver' };
+
+// "Config": what the validation config signs in with, laid out like the pipeline's own logins. Names only.
+function ConfigCard({ side, login, sourceLabel, onRetry }) {
+  if (!login || login.status === 'loading') return <div className="pvs-note">Reading the validation config…</div>;
+  if (login.status === 'error') {
+    return <div className="pvs-note"><span className="pvs-bad">{login.error}</span> <button type="button" className="ss-link" onClick={onRetry}>Try again</button></div>;
+  }
+  const { file, source, target } = login.data;
+  const kind = KIND_OF_LABEL[sourceLabel];
+  const all = Object.entries(source || {});
+  // the pipeline's source when it's known; otherwise every source the config has (usually just one)
+  const parts = side === 'target' ? (target ? [['snowflake', target]] : [])
+    : kind ? all.filter(([k]) => k === kind) : all;
+  if (!parts.length) {
+    const what = side === 'target' ? 'a snowflake section' : `a ${kind ? `'${kind}'` : 'source'} section`;
+    return <div className="pvs-banner is-bad" style={{ marginTop: 0 }}>{file} has no {what}. Pick another login or fix the config</div>;
+  }
+  return parts.map(([k, p]) => (
+    <div key={k} className="pvs-cfg">
+      <div className="pvs-cfg-h">
+        <span className={`pvs-dot ${p.problem ? 'is-bad' : 'is-ok'}`} aria-hidden="true" />
+        <span>From <b className="pvs-mono">{file}</b>{parts.length > 1 || (side === 'source' && !kind) ? <> · {p.label}</> : null}</span>
+      </div>
+      {p.problem && <div className="pvs-banner is-warn" style={{ marginTop: 0, marginBottom: 8 }}>{p.problem}</div>}
+      <dl className="pvs-kv">
+        {p.rows.map((r) => (
+          <React.Fragment key={r.label}>
+            <dt>{r.label}</dt>
+            <dd>
+              {r.label === 'Password' ? <span className={r.value === 'set' ? 'pvs-ok' : 'pvs-bad'}>{r.value === 'set' ? '•••••••• set' : 'missing'}</span>
+                : <span className="pvs-mono">{r.value}</span>}
+              {r.note && <div className="from">{r.note}</div>}
+            </dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </div>
+  ));
 }
 
 function LoginSide({ v, side, disabled }) {
@@ -3369,7 +3238,7 @@ function LoginSide({ v, side, disabled }) {
         <Segmented options={MODES} value={mode} onChange={setMode} disabled={disabled} label={isSrc ? 'Source login' : 'Snowflake login'}
           offFor={(k) => (k === 'pipeline' && !v.canCapture ? 'Needs the viewStreamsetsSecrets permission' : null)} />
       </div>
-      {mode === 'config' && <div className="pvs-note">Uses the configured service account from the validation config.</div>}
+      {mode === 'config' && <ConfigCard side={side} login={v.cfgLogin} sourceLabel={v.support?.[v.picked?.id]?.source} onRetry={v.reloadCfgLogins} />}
       {mode === 'pipeline' && v.cap.status === 'loading' && <div className="pvs-note">Reading the logins from the pipeline…</div>}
       {mode === 'pipeline' && v.cap.status === 'ok' && (
         <CaptureCard side={side} data={v.cap.data[side]} pipelineId={v.picked.id} commitId={v.cap.data.commit_id}
@@ -3379,7 +3248,7 @@ function LoginSide({ v, side, disabled }) {
         <>
           <LoginField label="Username"><input className="pvs-input" value={v.src.user} onChange={set('user')} disabled={disabled} autoComplete="off" /></LoginField>
           <LoginField label="Password"><input className="pvs-input" type="password" value={v.src.password} onChange={set('password')} disabled={disabled} autoComplete="new-password" /></LoginField>
-          <LoginField label="Connection" hint="optional - blank uses the pipeline's / config's">
+          <LoginField label="Connection" hint="optional, blank uses the pipeline's / config's">
             <input className="pvs-input" value={v.src.connection} onChange={set('connection')} disabled={disabled} autoComplete="off" placeholder="jdbc:sqlserver://host:1433;databaseName=db, jdbc:mariadb://host:3306/db or host:1521/service" />
           </LoginField>
         </>
@@ -3412,12 +3281,12 @@ const JOURNEY_SUB = { done: 'Done', running: 'Working…', waiting: 'Your turn',
 function Journey({ steps }) {
   return (
     <ol className="pvs-journey" aria-label="Progress">
-      {steps.map(([label, st], i) => (
+      {steps.map(([label, st, sub], i) => (
         <li key={label} className={`pvs-js ${st || ''}`} aria-current={st === 'running' || st === 'waiting' ? 'step' : undefined}>
           <span className="pvs-jline" aria-hidden="true"><i /></span>
           <span className="c">{st === 'done' ? <Svg name="check" size={12} strokeWidth={2.6} /> : st === 'failed' ? '!' : i + 1}</span>
           <span className="l">{label}</span>
-          <span className="s">{JOURNEY_SUB[st] || '\u00a0'}</span>
+          <span className="s">{sub || JOURNEY_SUB[st] || '\u00a0'}</span>
         </li>
       ))}
     </ol>
@@ -3426,10 +3295,17 @@ function Journey({ steps }) {
 
 /* ------------------------------ review card ----------------------------- */
 
+// Lift tables found in another database than the pipeline's: "LIFT_INTAKE (2 tables)"
+function alsoReads(tables) {
+  const n = {};
+  (tables || []).forEach((t) => { if (t.database) n[t.database] = (n[t.database] || 0) + 1; });
+  return Object.entries(n).map(([db, c]) => `${db} (${plural(c, 'table', 'tables')})`).join(', ') || null;
+}
+
 function ReviewSide({ title, ok, rows }) {
   return (
     <div className="pvs-side">
-      <div className="pvs-side-h"><b>{title}</b><span className={ok ? 'pvs-ok' : 'pvs-bad'} style={{ fontSize: 11.5, fontWeight: 700 }}>{ok ? '✓ Login works' : '✕ Login failed - see log'}</span></div>
+      <div className="pvs-side-h"><b>{title}</b><span className={ok ? 'pvs-ok' : 'pvs-bad'} style={{ fontSize: 11.5, fontWeight: 700 }}>{ok ? '✓ Login works' : '✕ Login failed, see log'}</span></div>
       <dl className="pvs-kv">
         {rows.filter(([, x]) => x).map(([k, x]) => <React.Fragment key={k}><dt>{k}</dt><dd className="pvs-mono">{x}</dd></React.Fragment>)}
       </dl>
@@ -3453,7 +3329,7 @@ function TableMap({ tables }) {
             {hits.map((t) => (
               <tr key={`${t.source}-${tables.indexOf(t)}`}>
                 <td className="pvs-sub">{tables.indexOf(t) + 1}</td>
-                <td className="pvs-mono">{t.source}</td>
+                <td className="pvs-mono">{t.source}{t.database && <span className="pvs-sub" title="Not in the pipeline's database, read from this one"> in {t.database}</span>}</td>
                 <td className="pvs-mono">{t.target || <span className="pvs-bad">no Snowflake table</span>}</td>
               </tr>
             ))}
@@ -3474,7 +3350,7 @@ function ReviewPlan({ plan, hideProblems }) {
         <div className="pvs-grid2" style={{ marginTop: 0, gap: 10 }}>
           <ReviewSide title={`Source · ${p.source.type}`} ok={p.source.login_ok}
             rows={[...(p.source.type === 'SQL Server' ? sqlRows(p.source.connection) : connRows(p.source.connection)),
-              [p.source.type === 'MariaDB' ? 'Database' : 'Schema', p.source.schema], ['User', p.source.user]]} />
+              [p.source.type === 'MariaDB' ? 'Database' : 'Schema', p.source.schema], ['Also reads', alsoReads(p.tables)], ['User', p.source.user]]} />
           <ReviewSide title="Target · Snowflake" ok={p.target.login_ok}
             rows={[['Account', p.target.account], ['Database.schema', [p.target.database, p.target.schema].filter(Boolean).join('.')],
               ['User', p.target.user], ['Role', p.target.roles ? p.target.roles.join(', ') : p.target.role], ['Warehouse', p.target.warehouse], ['Sign-in', p.target.login]]} />
@@ -3515,7 +3391,8 @@ function Transformations({ steps }) {
 /* -------------------------------- live log ------------------------------- */
 
 const lineTone = (l) => (/\b(error|failed|fail|critical|denied)\b|✗|❌/i.test(l) ? 'e' : /\b(ok|passed|success|done|complete)\b|✓|✅/i.test(l) ? 'o' : '');
-function LiveLog({ run, onStop }) {
+// stopping is the run bar's job; the log only shows and copies
+function LiveLog({ run }) {
   const [tab, setTab] = useState(null);
   const box = useRef(null);
   const stick = useRef(true);
@@ -3531,19 +3408,20 @@ function LiveLog({ run, onStop }) {
   const done = run.result ? total : Math.min(compared, total);
   return (
     <div className="pvs-card">
-      <div className="pvs-card-h">
+      <div className="pvs-card-h pvs-loghead">
         <b>Live log</b>
         <span className="ss-seg" role="group" aria-label="Log step">
           {[['extract', 'Extract'], ['review', 'Review'], ['validate', 'Validate']].map(([k, l]) => (
             <button key={k} type="button" className={active === k ? 'is-on' : ''} onClick={() => setTab(k)}>{l} {(run.logs[k] || []).length || ''}</button>
           ))}
         </span>
-        <span className="ss-push pvs-sub">{run.validate && total ? `${done} / ${total} tables` : `${lines.length} lines`}</span>
-        {!run.done && <button type="button" className="ss-btn ss-btn-sm pvs-stop" onClick={onStop}><span className="pvs-spin" />Stop</button>}
-        {lines.length > 0 && (
-          <button type="button" className="ss-ibtn" title="Copy this log" aria-label="Copy this log"
-            onClick={() => navigator.clipboard?.writeText(lines.map((l) => l.replace('\t', ' ')).join('\n')).catch(() => {})}><Svg name="copy" /></button>
-        )}
+        <span className="ss-push pvs-logcount">
+          <span className="pvs-sub">{run.validate && total ? `${done} / ${total} tables` : plural(lines.length, 'line', 'lines')}</span>
+          {lines.length > 0 && (
+            <button type="button" className="ss-ibtn" title="Copy this log" aria-label="Copy this log"
+              onClick={() => navigator.clipboard?.writeText(lines.map((l) => l.replace('\t', ' ')).join('\n')).catch(() => {})}><Svg name="copy" /></button>
+          )}
+        </span>
       </div>
       {run.validate && <div className="pvs-progress"><i style={{ width: total ? `${(done / total) * 100}%` : '0%' }} /></div>}
       <div ref={box} className="pvs-log" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
@@ -3572,12 +3450,13 @@ function TableRow({ t }) {
     <>
       <tr className={`is-click${open ? ' is-open' : ''}`} onClick={() => setOpen(!open)} tabIndex={0} aria-expanded={open}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
-        <td><b className="pvs-mono">{t.table_name}</b><div className="pvs-sub pvs-mono">{t.snowflake_table || '—'}</div></td>
+        <td><b className="pvs-mono">{t.table_name}</b>{t.source_database && <span className="pvs-sub" title="Not in the pipeline's database, read from this one"> in {t.source_database}</span>}
+          <div className="pvs-sub pvs-mono">{t.snowflake_table || '-'}</div></td>
         <td><StatusPill s={t.status} /></td>
         <td className={`r pvs-mono ${bad(rc.source, rc.snowflake)}`}>{fmt(rc.source)}</td>
         <td className={`r pvs-mono ${bad(rc.source, rc.snowflake)}`}>{fmt(rc.snowflake)}</td>
-        <td className={`r pvs-mono ${d ? 'pvs-bad' : d === 0 ? 'pvs-ok' : ''}`}>{d == null ? '—' : d === 0 ? 'match' : `${d > 0 ? '+' : '−'}${fmt(Math.abs(d))}`}</td>
-        <td className="r pvs-mono">{ca.source_columns != null ? `${fmt(ca.source_columns)} / ${fmt(ca.snowflake_columns)}` : '—'}</td>
+        <td className={`r pvs-mono ${d ? 'pvs-bad' : d === 0 ? 'pvs-ok' : ''}`}>{d == null ? '-' : d === 0 ? 'match' : `${d > 0 ? '+' : '−'}${fmt(Math.abs(d))}`}</td>
+        <td className="r pvs-mono">{ca.source_columns != null ? `${fmt(ca.source_columns)} / ${fmt(ca.snowflake_columns)}` : '-'}</td>
         <td className="r"><b className="pvs-bad">{issues.length || ''}</b></td>
       </tr>
       {open && (
@@ -3593,7 +3472,7 @@ function TableRow({ t }) {
             {issues.length > 0 && <ul className="pvs-bad" style={{ margin: '8px 0 0', paddingLeft: 18 }}>{issues.map((x, k) => <li key={k}>{x}</li>)}</ul>}
             {t.transformation_notes?.map((x) => <p key={x} style={{ margin: '6px 0 0', color: 'var(--warn)' }}>{x}</p>)}
             {t.expected_differences?.length > 0 && (
-              <div style={{ marginTop: 8 }}><span className="pvs-sub">Expected - made by the pipeline:</span>
+              <div style={{ marginTop: 8 }}><span className="pvs-sub">Expected, made by the pipeline:</span>
                 <ul className="pvs-sub" style={{ margin: '4px 0 0', paddingLeft: 18 }}>{t.expected_differences.map((x, k) => <li key={k}>{x}</li>)}</ul></div>
             )}
             {!issues.length && t.status === 'PASSED' && <p className="pvs-ok" style={{ margin: '8px 0 0' }}>{t.expected_differences?.length ? 'Every difference is one the pipeline makes on purpose.' : 'Every check matches.'}</p>}
@@ -3633,7 +3512,7 @@ function Results({ result, seconds, onDownload }) {
               {seconds != null && <div><b>{seconds >= 60 ? `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s` : `${Math.round(seconds)}s`}</b><span>Took</span></div>}
             </div>
             <div className="pvs-fbar">
-              {FILTERS.map((k) => (
+              {FILTERS.filter((k) => k === 'ALL' || counts[k]).map((k) => (
                 <button key={k} type="button" className={filter === k ? 'is-on' : ''} onClick={() => setFilter(k)} aria-pressed={filter === k}>
                   {k === 'ALL' ? 'All' : STATUS[k][0]} {k === 'ALL' ? tables.length : counts[k] || 0}
                 </button>
@@ -3641,7 +3520,7 @@ function Results({ result, seconds, onDownload }) {
               <input className="pvs-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tables…" aria-label="Search tables" />
             </div>
             <div style={{ overflowX: 'auto' }}>
-              <table className="pvs-tbl" style={{ minWidth: 760 }}>
+              <table className="pvs-tbl pvs-res" style={{ minWidth: 680 }}>
                 <thead><tr><th>Table</th><th>Status</th><th className="r">Source rows</th><th className="r">Snowflake rows</th><th className="r">Difference</th><th className="r">Columns</th><th className="r">Issues</th></tr></thead>
                 <tbody>{shown.map((t, i) => <TableRow key={`${t.table_name}-${i}`} t={t} />)}</tbody>
               </table>
@@ -3663,9 +3542,9 @@ const download = (data, name) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);   // revoking at once can cancel the download in some browsers
 };
 
-function ValidatePanel({ v, detail, onOpenPipeline }) {
+function ValidatePanel({ v, detail }) {
   const sv = v.support?.[detail.id];
-  // the tab opened on this pipeline: make it the one the settings and run belong to (unless another is running)
+  // the tab opened on this pipeline, so make it the one the settings and run belong to (and pick up a run going on for it)
   useEffect(() => { if (v.canValidate && sv?.ok !== false) v.pick(detail); }, [detail.id, v.running, sv?.ok]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!v.canValidate) {
@@ -3674,25 +3553,13 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
   if (sv?.ok === false) {
     return <div className="pvs-empty"><div><b>This pipeline can&apos;t be validated</b><p>{sv.reason}. Only Oracle, MariaDB or SQL Server → Snowflake pipelines are supported. You can still view and extract it.</p></div></div>;
   }
-  if (v.running && v.picked && v.picked.id !== detail.id) {
-    return (
-      <div className="pvs-empty"><div>
-        <b>A validation is running for {v.picked.name}</b>
-        <p>One pipeline at a time. Wait for it to finish, open it to follow along, or stop it.</p>
-        <div className="pvs-foot" style={{ justifyContent: 'center', borderTop: 0 }}>
-          <button type="button" className="ss-btn" onClick={() => onOpenPipeline(v.picked.id)}>Open {v.picked.name}</button>
-          <button type="button" className="ss-btn pvs-stop" onClick={v.stop}><span className="pvs-spin" />Stop it</button>
-        </div>
-      </div></div>
-    );
-  }
   if (!v.picked || v.picked.id !== detail.id) return null;
 
   const { run, running, awaiting } = v;
   const safeName = (v.picked.name || 'pipeline').replace(/[^\w-]+/g, '_');
   const autoStop = run?.auto && run.done && !run.confirmed && !run.token
     ? [...new Set([...(run.plan || []).flatMap((p) => p.problems || (p.error ? [p.error] : [])), ...run.errors,
-      ...(run.extract === 'failed' ? ['Extraction from StreamSets failed - see the extract log'] : [])])]
+      ...(run.extract === 'failed' ? ['Extraction from StreamSets failed, see the extract log'] : [])])]
     : null;
   const flow = (k) => (run?.report || []).flatMap((p) => p.pipeline_flow?.[k] || []).map((s) => s.technology).filter(Boolean);
   const js = (s) => (s === 'pending' ? null : s || null);
@@ -3702,7 +3569,8 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
     [(run ? run.auto : v.runMode === 'auto') ? 'Check' : 'Review', awaiting && !run.auto ? 'waiting' : js(run?.review)],
     ['Validate', js(run?.validate)],
     ...(wantWrite ? [['Write', js(run?.write)]] : []),
-    ['Results', run?.result ? (run.result.every((p) => p.status === 'SUCCESS') ? 'done' : 'failed') : null],
+    // the run did finish: "failed" here means a pipeline couldn't be validated, it wasn't stopped
+    ['Results', ...(!run?.result ? [null] : run.result.every((p) => p.status === 'SUCCESS') ? ['done'] : ['failed', 'Has errors'])],
   ];
   const goLabel = v.runMode === 'auto' ? (run ? 'Run again' : 'Run validation') : (run ? 'Extract & review again' : 'Extract & review');
   const reviewBadge = awaiting && !run.auto ? ['Waiting for you', 'is-crit']
@@ -3775,7 +3643,9 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
           <Journey steps={steps} />
           <div className="pvs-go">
             {running ? (
-              <button type="button" className="ss-btn pvs-stop pvs-go-btn" onClick={v.stop}><span className="pvs-spin" />Stop</button>
+              <button type="button" className="ss-btn pvs-stop pvs-go-btn" onClick={v.stop} disabled={!run?.id || run.stopping}>
+                <span className="pvs-spin" />{run?.stopping ? 'Stopping…' : 'Stop'}
+              </button>
             ) : (
               <button type="button" className={`ss-btn pvs-go-btn${run ? '' : ' ss-btn-primary'}`} onClick={v.start} disabled={!!v.blocked || !!v.loginProblem}>
                 <Svg name="shield" />{goLabel}
@@ -3783,22 +3653,37 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
             )}
             <p className={(v.blocked || v.loginProblem) && !running ? 'pvs-bad' : 'pvs-sub'}>
               {!running && (v.blocked || v.loginProblem) ? v.blocked || v.loginProblem
-                : running ? 'Running - other tabs and pipelines stay usable.'
+                : running ? 'Runs on the server. Close the tab or leave the page, it carries on and shows here when you come back.'
                   : v.runMode === 'auto' ? 'Runs to the end unless a check fails.' : 'Nothing is compared until you confirm.'}
             </p>
           </div>
         </div>
+
+        {run?.notice && <div className="pvs-banner is-wait">{run.notice}. Showing that run.</div>}
+        {run && !run.mine && (
+          <div className="pvs-banner is-wait">
+            <span>{run.done ? 'Validated' : 'Being validated'} by <b>{run.startedBy || 'someone else'}</b>, started {whenFull(new Date(run.startedAt).toISOString())}.
+              {!run.done && ' You can watch it here, or stop it.'}</span>
+          </div>
+        )}
+        {run?.reconnecting && <div className="pvs-banner is-wait"><span className="pvs-spin" />Connection dropped, reconnecting. The validation keeps running on the server.</div>}
+        {run?.detached && (
+          <div className="pvs-banner is-bad">
+            <span>Lost the live view of this run. It keeps running on the server.</span>
+            <button type="button" className="ss-link" onClick={v.reconnect}>Reconnect</button>
+          </div>
+        )}
 
         {!run && (
           <div className="pvs-idle">
             <b>Ready when you are</b>
             <p>
               {v.runMode === 'auto' ? 'Run validation' : 'Extract & review'} pulls this pipeline from StreamSets, works out every table it loads, tests both logins
-              and reads what its processors change on the way - so differences it makes on purpose show up as expected, not as problems.
+              and reads what its processors change on the way, so differences it makes on purpose show up as expected, not as problems.
             </p>
             <ol>
               <li><b>Extract</b> the pipeline as it is in StreamSets right now</li>
-              <li><b>{v.runMode === 'auto' ? 'Check' : 'Review'}</b> the tables, logins and transformations{v.runMode === 'auto' ? '' : ' - you confirm'}</li>
+              <li><b>{v.runMode === 'auto' ? 'Check' : 'Review'}</b> the tables, logins and transformations{v.runMode === 'auto' ? '' : ', then you confirm'}</li>
               <li><b>Validate</b> table by table: rows, columns, nulls, duplicates, distinct values</li>
               {v.wantWrite && <li><b>Write</b> the result to IT Checks</li>}
             </ol>
@@ -3808,9 +3693,9 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
         {awaiting && (!run.auto || v.confirmBlocked) && (
           <div className="pvs-banner is-wait pvs-confirmbar">
             <div className="ss-grow">
-              <b>{v.confirmBlocked ? 'This review can’t be confirmed' : 'Check the review below, then confirm'}</b>
+              <b>{v.confirmBlocked ? "This review can't be confirmed" : 'Check the review below, then confirm'}</b>
               <div className={v.confirmBlocked ? 'pvs-bad' : 'pvs-sub'}>
-                {v.confirmBlocked || <>Nothing has been compared yet. {v.wantWrite ? 'Results will be written to Snowflake.' : 'Results won’t be written to Snowflake.'}
+                {v.confirmBlocked || <>Nothing has been compared yet. {v.wantWrite ? 'Results will be written to Snowflake.' : "Results won't be written to Snowflake."}
                   {run.expiresAt && ` Valid until ${new Date(run.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}</>}
               </div>
             </div>
@@ -3826,7 +3711,7 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
               <a className="ss-link" href={`/dqe?check=IT_Checks&run=${encodeURIComponent(run.writeInfo.load_date)}`}>Open in IT Checks ↗</a>
             </div>
           ) : run.writeInfo ? <div className="pvs-banner is-bad">Not written: {run.writeInfo.reason}</div>
-            : <div className="pvs-banner is-wait"><span className="pvs-spin" />After validation, writes to {run.writeTarget?.table}</div>
+            : <div className="pvs-banner is-wait"><span className="pvs-spin" />After validation, writes to {(run.writeTarget || v.setup?.databases?.find((d) => d.id === run.db))?.table || 'IT Checks'}</div>
         )}
         {run?.confirmed && run.errors.length > 0 && <div className="pvs-banner is-bad" style={{ display: 'block' }}>{run.errors.map((m, i) => <div key={i}>{m}</div>)}</div>}
         {resultsReady && <Results result={run.result} seconds={run.seconds} onDownload={() => download(run.result, `${safeName}_validation.json`)} />}
@@ -3848,8 +3733,8 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
                 )}
                 {autoStop && (
                   <div className="pvs-banner is-bad" style={{ marginTop: 0, marginBottom: 12, display: 'block' }}>
-                    <b>Stopped before validating - nothing was compared</b>
-                    <ul>{(autoStop.length ? autoStop : ['The checks didn’t pass - see the log']).map((m) => <li key={m}>{m}</li>)}</ul>
+                    <b>Stopped before validating, nothing was compared</b>
+                    <ul>{(autoStop.length ? autoStop : ["The checks didn't pass, see the log"]).map((m) => <li key={m}>{m}</li>)}</ul>
                     <div className="pvs-sub">Fix the cause (or pick other logins / another config) and run again, or switch to Review first to look through the details.</div>
                   </div>
                 )}
@@ -3857,12 +3742,12 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
                   ? <ReviewPlan plan={run.plan} hideProblems={!!autoStop} />
                   : !run.done && <p className="pvs-sub" style={{ margin: 0 }}>{run.extract === 'done' ? 'Working out what will be compared and testing both logins…' : 'Extracting the pipeline from StreamSets…'}</p>}
                 {!run.confirmed && !autoStop && run.errors.map((m, i) => <p key={i} className="pvs-bad" style={{ margin: '8px 0 0' }}>{m}</p>)}
-                {run.done && !run.confirmed && !run.token && run.plan && !run.auto && (
-                  <p className="pvs-bad" style={{ margin: '10px 0 0' }}>This can&apos;t be validated as it is - fix the problem above (or pick other logins) and extract &amp; review again.</p>
+                {run.done && !run.confirmed && !run.token && run.plan?.some((p) => !p.ok) && !run.auto && (
+                  <p className="pvs-bad" style={{ margin: '10px 0 0' }}>This can&apos;t be validated as it is. Fix the problem above (or pick other logins) and extract &amp; review again.</p>
                 )}
               </div>
             </section>
-            <LiveLog run={run} onStop={v.stop} />
+            <LiveLog run={run} />
           </div>
         )}
       </div>
@@ -3877,7 +3762,7 @@ function ValidatePanel({ v, detail, onOpenPipeline }) {
 
 const whenFull = (s) => {
   const d = new Date(String(s || '').replace(' ', 'T'));
-  return Number.isNaN(d.getTime()) ? s || '—' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? s || '-' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 };
 
 function HistoryPanel({ detail, canHistory, refreshKey }) {
@@ -3913,7 +3798,7 @@ function HistoryPanel({ detail, canHistory, refreshKey }) {
                 <tr key={r.load_date}>
                   <td>{whenFull(r.load_date)}</td>
                   <td>{r.source === 'page' ? 'Pipeline Studio' : 'Scheduled IT run'}</td>
-                  <td>{r.database || '—'}</td>
+                  <td>{r.database || '-'}</td>
                   <td><StatusPill s={r.status} />{r.error && <div className="pvs-sub pvs-bad">{r.error}</div>}</td>
                   <td className="r pvs-mono">{r.passed} / {r.tables}</td>
                   <td className="r"><a className="ss-link" href={`/dqe?check=IT_Checks&run=${encodeURIComponent(r.load_date)}`}>Open in IT Checks ↗</a></td>
@@ -3950,12 +3835,12 @@ const PAGE_CSS = `${PANEL_CSS}
 const SOURCE_BADGE = { Oracle: ['ORA', 'is-ora'], MariaDB: ['MDB', 'is-mdb'], 'SQL Server': ['MSS', 'is-mss'] };
 const SOURCE_LANE = { Oracle: 'oracle', MariaDB: 'mariadb', 'SQL Server': 'sqlserver' };
 const RESULT_LANE = { CRITICAL: 'attention', ERROR: 'attention', FAULTY: 'attention', WARNING: 'warn', TABLE_NOT_FOUND: 'warn', TIMEOUT: 'warn', PASSED: 'pass' };
-const LANE = { crit: '#eb1700', warn: '#e0a100', pass: '#328714', fresh: '#a39992', cant: '#cbc4bc', ora: '#c74634', mdb: '#0f68b2', mss: '#8c3bbb' };
+const LANE = { crit: '#eb1700', warn: '#e39b00', pass: '#328714', fresh: '#a39992', cant: '#cbc4bc', ora: '#b83c2b', mdb: '#0f68b2', mss: '#8c3bbb' };
 
 // The tabs read the validation state from context, so the pane's memoised parts don't re-render on every log line.
-function ValidateTab({ detail, navigate }) {
+function ValidateTab({ detail }) {
   const v = useContext(Validation);
-  return <ValidatePanel v={v} detail={detail} onOpenPipeline={(id) => navigate({ pipeline: id, stage: null })} />;
+  return <ValidatePanel v={v} detail={detail} />;
 }
 function HistoryTab({ detail }) {
   const v = useContext(Validation);
@@ -3968,10 +3853,15 @@ export default function PipelineValidation() {
   const canValidate = hasPermission('runITChecks');
   const canHistory = hasPermission('viewITChecks');
   const v = useValidation({ canValidate, canHistory });
-  const { support, latest, running, supportErr, latestErr, reloadBoard } = v;
-  const pickedId = v.picked?.id;
-  const stopRef = useRef(v.stop);
-  stopRef.current = v.stop;   // header / list are memoised; this always calls the current run's stop
+  const { support, latest, supportErr, latestErr, reloadBoard, liveRuns, stopRun } = v;
+  // validations running now, anyone's. The list says who, the header can stop them (the server owns every run)
+  const live = useMemo(() => {
+    const m = new Map((liveRuns || []).map((r) => [r.pipeline_id, r]));
+    if (v.run && !v.run.done && v.run.id && v.run.pipelineId && !m.has(v.run.pipelineId)) {
+      m.set(v.run.pipelineId, { id: v.run.id, pipeline_id: v.run.pipelineId, pipeline_name: v.run.pipelineName, started_by: v.run.startedBy, mine: v.run.mine });
+    }
+    return m;
+  }, [liveRuns, v.run]);
 
   const latestByName = useMemo(() => new Map(Object.entries(latest || {}).map(([k, x]) => [k.toLowerCase(), x])), [latest]);
 
@@ -3983,7 +3873,7 @@ export default function PipelineValidation() {
       brand: { icon: 'shield', title: 'Pipeline Studio', sub: 'View a StreamSets pipeline, extract it, and validate it against Snowflake' },
       views: [
         { id: 'validate', label: 'Validate', icon: 'shield', locked: canValidate ? null : 'Needs the runITChecks permission',
-          render: (detail, navigate) => <ValidateTab detail={detail} navigate={navigate} /> },
+          render: (detail) => <ValidateTab detail={detail} /> },
         { id: 'history', label: 'History', icon: 'clock', locked: canHistory ? null : 'Needs the viewITChecks permission',
           render: (detail) => <HistoryTab detail={detail} /> },
       ],
@@ -3996,18 +3886,18 @@ export default function PipelineValidation() {
         folded: ['cant'],
         lanes: {
           ...(canHistory ? { result: [
-            { id: 'attention', label: 'Needs attention', color: LANE.crit, hint: 'Critical, error or faulty on the last run', empty: 'Nothing failing - nice.' },
-            { id: 'warn', label: 'Warnings', color: LANE.warn, hint: 'Warnings or tables not found last time', empty: 'No warnings.' },
-            { id: 'pass', label: 'Passed', color: LANE.pass, hint: 'Every table matched last time', empty: 'None passed yet.' },
-            { id: 'fresh', label: 'Not validated', color: LANE.fresh, hint: `No result in the last 90 days`, empty: 'Everything has a recent result.' },
-            ...(canValidate ? [{ id: 'cant', label: 'Not supported', color: LANE.cant, hint: 'Source or target the validator can’t read', empty: 'Every pipeline can be validated.' }] : []),
+            { id: 'attention', label: 'Needs attention', color: LANE.crit, hint: 'Failed last time', empty: 'Nothing failing, nice.' },
+            { id: 'warn', label: 'Warnings', color: LANE.warn, hint: 'Warned last time', empty: 'No warnings.' },
+            { id: 'pass', label: 'Passed', color: LANE.pass, hint: 'All matched', empty: 'None passed yet.' },
+            { id: 'fresh', label: 'Not validated', color: LANE.fresh, hint: 'None in 90 days', empty: 'Everything has a recent result.' },
+            ...(canValidate ? [{ id: 'cant', label: 'Not supported', color: LANE.cant, hint: "Source or target the validator can't read", empty: 'Every pipeline can be validated.' }] : []),
           ] } : {}),
           ...(canValidate ? { source: [
             { id: 'oracle', label: 'Oracle', color: LANE.ora, hint: 'Insight7, RIMDocs', empty: 'No Oracle pipelines.' },
             { id: 'mariadb', label: 'MariaDB / MySQL', color: LANE.mdb, hint: 'HAQ', empty: 'No MariaDB pipelines.' },
             { id: 'sqlserver', label: 'SQL Server', color: LANE.mss, hint: 'LIFT', empty: 'No SQL Server pipelines.' },
-            { id: 'other', label: 'Decided at run', color: LANE.fresh, hint: 'Shared connection - the source shows when it runs', empty: 'None.' },
-            { id: 'cant', label: 'Not supported', color: LANE.cant, hint: 'Source or target the validator can’t read', empty: 'Every pipeline can be validated.' },
+            { id: 'other', label: 'Decided at run', color: LANE.fresh, hint: 'Shared connection, the source shows when it runs', empty: 'None.' },
+            { id: 'cant', label: 'Not supported', color: LANE.cant, hint: "Source or target the validator can't read", empty: 'Every pipeline can be validated.' },
           ] } : {}),
         },
         laneOf: (p, mode) => {
@@ -4039,10 +3929,10 @@ export default function PipelineValidation() {
           const s = verdict(p.id);
           const l = canHistory ? last(p.name) : null;
           const cant = canValidate && s?.ok === false;
-          const [text, cls] = !canValidate ? ['SRC', 'is-any'] : !s ? [supportErr ? '?' : '··', ''] : cant ? ['—', ''] : SOURCE_BADGE[s.source] || ['SRC', 'is-any'];
+          const [text, cls] = !canValidate ? ['SRC', 'is-any'] : !s ? [supportErr ? '?' : '··', ''] : cant ? ['-', ''] : SOURCE_BADGE[s.source] || ['SRC', 'is-any'];
           const title = !canValidate ? 'Source' : !s ? (supportErr ? "Couldn't check the source" : 'Checking…') : cant ? `Can't validate: ${s.reason}`
-            : `Source: ${s.source || 'decided when it runs'}${s.guessed ? ' (going by its name - the run confirms it)' : ''}`;
-          const busy = running && pickedId === p.id;
+            : `Source: ${s.source || 'decided when it runs'}${s.guessed ? ' (going by its name, the run confirms it)' : ''}`;
+          const busy = live.get(p.id);
           return {
             lead: <span className={`pvs-badge ${cls}${s?.guessed ? ' is-guess' : ''}`} title={title}>{text}</span>,
             end: cant && /target/i.test(s.reason || '') ? '?' : 'SF',
@@ -4051,16 +3941,19 @@ export default function PipelineValidation() {
             tail: l ? (mode === 'result'
               ? <span className="pvs-when" style={{ '--c': (STATUS[l.status] || [])[2] }} title={`Validated ${shortDate(l.load_date)}`}><i />{(STATUS[l.status] || [l.status])[0]} · {relativeDay(String(l.load_date).replace(' ', 'T'))}</span>
               : <span title={`Last validated ${shortDate(l.load_date)}`}><StatusPill s={l.status} /></span>) : null,
-            note: busy ? <span className="ss-tag ss-tag-red">● validating</span> : cant ? <span className="pvs-why">{s.reason}</span> : null,
+            note: busy ? <span className="ss-tag ss-tag-red" title={`Started by ${busy.started_by || 'someone'}`}>● validating{busy.mine ? '' : ` · ${busy.started_by || 'someone'}`}</span>
+              : cant ? <span className="pvs-why">{s.reason}</span> : null,
           };
         },
       } : null,
       headerActions: (detail, navigate) => {
         const s = verdict(detail.id);
         const why = !canValidate ? 'Needs the runITChecks permission' : s?.ok === false ? s.reason : null;
-        if (running && pickedId === detail.id) {
+        const now = live.get(detail.id);
+        if (now && canValidate) {
           return (
-            <button type="button" className="ss-btn pvs-stop" title="Stop the validation running for this pipeline" onClick={() => stopRef.current()}>
+            <button type="button" className="ss-btn pvs-stop" title={`Stop the validation ${now.mine ? 'you started' : `${now.started_by || 'someone'} started`}`}
+              onClick={() => stopRun(now.id, detail.name, now.mine ? '' : now.started_by)}>
               <span className="pvs-spin" />Stop validation
             </button>
           );
@@ -4075,14 +3968,14 @@ export default function PipelineValidation() {
       headerNote: (detail) => {
         const s = verdict(detail.id);
         const l = canHistory && last(detail.name);
-        const busy = running && pickedId === detail.id;
+        const busy = live.get(detail.id);
         if (!canValidate && !l) return null;
         return (
           <div className="pvs-hnote">
             {canValidate && !s && <span className="pvs-sub">Checking whether it can be validated…</span>}
             {canValidate && s?.ok === false && <><span className="pvs-pill is-warn">Can&apos;t validate: {s.reason}</span><span className="pvs-sub">You can still view and extract it</span></>}
             {canValidate && s && s.ok !== false && <span className="pvs-pill is-src">{s.source || 'Source'} → Snowflake · can be validated</span>}
-            {busy && <span className="pvs-sub"><span className="pvs-spin" /> Validating now</span>}
+            {busy && <span className="pvs-sub"><span className="pvs-spin" /> Validating now{busy.mine ? '' : ` · started by ${busy.started_by || 'someone'}`}</span>}
             {l && <span>Last validated {shortDate(l.load_date)} <StatusPill s={l.status} /></span>}
           </div>
         );
@@ -4097,7 +3990,7 @@ export default function PipelineValidation() {
         );
       },
     };
-  }, [canValidate, canHistory, support, latest, latestByName, supportErr, latestErr, reloadBoard, running, pickedId]);
+  }, [canValidate, canHistory, support, latest, latestByName, supportErr, latestErr, reloadBoard, live, stopRun]);
 
   return (
     <Validation.Provider value={v}>

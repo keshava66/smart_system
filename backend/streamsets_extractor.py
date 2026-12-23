@@ -99,7 +99,7 @@ def _configured() -> bool:
 def _settings() -> Dict[str, Any]:
     if not _configured():
         raise HTTPException(status_code=503,
-                            detail="StreamSets Extractor is not configured - add a 'streamsets_extractor' section to dq_config.json")
+                            detail="StreamSets Extractor is not configured, add a 'streamsets_extractor' section to dq_config.json")
     cfg = _config
     candidates = [os.path.join(d, "Streamsets", "Simplified_extractor.py")
                   for d in (_scripts.get("it_script_dir"), _scripts.get("script_dir")) if d]
@@ -131,6 +131,8 @@ _commit_cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 _semaphore = threading.BoundedSemaphore(2)
 _resource_cache: Dict[str, Any] = {}   # path -> (time, value, host)
 _sdc_cache: Dict[str, Any] = {}
+_host_served: Dict[str, float] = {}   # Data Collector -> when it last had a resource file
+_host_down: Dict[str, float] = {}     # Data Collector -> when it last couldn't be reached
 
 
 class _NotFound(Exception):
@@ -165,7 +167,7 @@ def _get(path: str, params: Optional[Dict[str, Any]] = None):
             res = requests.get(url, params=params, verify=cfg["verify"], timeout=cfg["timeout"],
                                headers={"X-SS-User-Auth-Token": token, "X-Requested-By": "SCH"})
         except requests.Timeout:
-            raise HTTPException(status_code=504, detail="StreamSets took too long to answer - try again")
+            raise HTTPException(status_code=504, detail="StreamSets took too long to answer, try again")
         except requests.RequestException as e:
             raise HTTPException(status_code=502, detail=f"Couldn't reach StreamSets: {type(e).__name__}")
         if res.status_code in (401, 403) and attempt == 1:
@@ -563,7 +565,7 @@ def pipeline_detail(pipeline_id: str, refresh: bool = Query(False), auth: dict =
     try:
         return _detail(pipeline_id, refresh)
     except _NotFound:
-        raise HTTPException(status_code=404, detail="That pipeline wasn't found in StreamSets - it may have been deleted")
+        raise HTTPException(status_code=404, detail="That pipeline wasn't found in StreamSets, it may have been deleted")
 
 
 # ============================================================================
@@ -619,7 +621,7 @@ def _ssh_client(raw: Dict[str, Any]):
             if pinned.get(hostname) == fp:
                 client.get_host_keys().add(hostname, key.get_name(), key)
                 return
-            logger.warning("StreamSets Data Collector %s has an untrusted host key %s - add it to "
+            logger.warning("StreamSets Data Collector %s has an untrusted host key %s, add it to "
                            "ssh_host_keys in the streamsets config, or to known_hosts", hostname, fp)
             raise paramiko.SSHException(f"untrusted host key {fp}")
 
@@ -649,8 +651,19 @@ def _script_env(cfg: Dict[str, Any], raw: Dict[str, Any], workdir: str) -> Dict[
             "STREAMSETS_SSH_HOST_KEYS": json.dumps(raw.get("ssh_host_keys") or {})}
 
 
+def _resource_hosts() -> List[str]:
+    """Data Collectors to look on, best first: ones that recently had a resource file, then the rest.
+    A host that couldn't be reached in the last RESOURCE_TTL is left out, so one dead box doesn't cost
+    a 10 s timeout on every lookup."""
+    now = time.time()
+    with _cache_lock:
+        served, down = dict(_host_served), {h for h, t in _host_down.items() if now - t < RESOURCE_TTL}
+    hosts = [h for h in _sdc_hosts() if h not in down]
+    return sorted(hosts, key=lambda h: -served.get(h, 0))   # stable sort, so never-served ones keep Control Hub's order
+
+
 def _read_resource(path: str):
-    """Same approach as Final_pipeline_extractor.py: SFTP to each Data Collector until one has the file."""
+    """SFTP to the Data Collectors (best first) until one has the file."""
     try:
         import paramiko
     except ImportError:
@@ -661,19 +674,29 @@ def _read_resource(path: str):
     port = int(raw.get("ssh_port") or 22)
     base = (raw.get("resources_dir") or DEFAULT_RESOURCES_DIR).rstrip("/")
     tried = []
-    for host in _sdc_hosts():
+    for host in _resource_hosts():
         tried.append(host)
         ssh = _ssh_client(raw)
         try:
-            ssh.connect(host, port, user, password, timeout=10, banner_timeout=10, auth_timeout=10,
-                        allow_agent=False, look_for_keys=False)
-            with ssh.open_sftp() as sftp, sftp.open(f"{base}/{path}", "r") as f:
-                data = f.read(MAX_RESOURCE_BYTES + 1)
-        except (OSError, paramiko.SSHException) as e:   # not on this host, or the host can't be reached
-            logger.info("Resource %s not read from %s: %s", path, host, type(e).__name__)
-            continue
+            try:
+                ssh.connect(host, port, user, password, timeout=10, banner_timeout=10, auth_timeout=10,
+                            allow_agent=False, look_for_keys=False)
+            except (OSError, paramiko.SSHException) as e:   # can't reach or sign in, so skip it for a while
+                logger.info("Data Collector %s not reachable for resource %s: %s", host, path, type(e).__name__)
+                with _cache_lock:
+                    _host_down[host] = time.time()
+                continue
+            try:
+                with ssh.open_sftp() as sftp, sftp.open(f"{base}/{path}", "r") as f:
+                    data = f.read(MAX_RESOURCE_BYTES + 1)
+            except (OSError, paramiko.SSHException) as e:   # not on this host
+                logger.info("Resource %s not read from %s: %s", path, host, type(e).__name__)
+                continue
         finally:
             ssh.close()
+        with _cache_lock:
+            _host_served[host] = time.time()
+            _host_down.pop(host, None)
         text = data[:MAX_RESOURCE_BYTES].decode("utf-8", "replace").strip()
         return text + ("\n… (truncated)" if len(data) > MAX_RESOURCE_BYTES else ""), host, tried
     return None, None, tried
@@ -689,7 +712,7 @@ def resource_value(pipeline_id: str = Query(...), path: str = Query(...), auth: 
     try:
         detail = _detail(pipeline_id, False)
     except _NotFound:
-        raise HTTPException(status_code=404, detail="That pipeline wasn't found in StreamSets - it may have been deleted")
+        raise HTTPException(status_code=404, detail="That pipeline wasn't found in StreamSets, it may have been deleted")
     refs = _resource_refs(detail)
     if path not in refs:
         raise HTTPException(status_code=404, detail="This pipeline doesn't load that resource file")
@@ -748,7 +771,7 @@ def secret_value(
         latest = _latest(pipeline_id, False)
         pdef = _definition(_get_commit(latest["commitId"]))
     except _NotFound:
-        raise HTTPException(status_code=404, detail="That pipeline wasn't found in StreamSets - it may have been deleted")
+        raise HTTPException(status_code=404, detail="That pipeline wasn't found in StreamSets, it may have been deleted")
 
     value, host = None, None
     if kind == "param":
@@ -781,7 +804,7 @@ def secret_value(
                           details=f"Viewed {kind} {stage + '/' if stage else ''}{name}")
     except Exception:
         logger.exception("Couldn't audit a StreamSets secret reveal")
-        raise HTTPException(status_code=503, detail="Couldn't record the audit entry, so the value wasn't shown - try again")
+        raise HTTPException(status_code=503, detail="Couldn't record the audit entry, so the value wasn't shown, try again")
     return {"kind": kind, "name": name, "stage": stage, "value": value, "host": host}
 
 
@@ -829,7 +852,7 @@ async def extract(
 
     async def stream():
         if not semaphore.acquire(blocking=False):
-            yield _sse({"type": "error", "message": "The extractor is busy with other runs - try again in a minute"})
+            yield _sse({"type": "error", "message": "The extractor is busy with other runs, try again in a minute"})
             yield _sse({"type": "done", "ok": False, "returncode": -1, "failed": [{"pipeline_id": i, "error": "Not started"} for i in ids]})
             return
         workdir = tempfile.mkdtemp(prefix="ssx_")
@@ -896,7 +919,7 @@ async def extract(
             if os.path.isfile(output):
                 size = os.path.getsize(output)
                 if size > MAX_REPORT_BYTES:
-                    yield _sse({"type": "error", "message": f"The report is too large to send to the browser ({size // (1024 * 1024)} MB) - extract fewer pipelines at a time"})
+                    yield _sse({"type": "error", "message": f"The report is too large to send to the browser ({size // (1024 * 1024)} MB), extract fewer pipelines at a time"})
                 else:
                     try:
                         with open(output, encoding="utf-8") as f:
@@ -911,7 +934,7 @@ async def extract(
                     if states[pid]["state"] != "done":
                         yield _sse({"type": "progress", "pipeline_id": pid, "state": "done", "error": None})
                     continue
-                error = states[pid]["error"] or ("Timed out" if timed_out else "Not extracted - see the log")
+                error = states[pid]["error"] or ("Timed out" if timed_out else "Not extracted, see the log")
                 failed.append({"pipeline_id": pid, "name": names[pid], "error": error})
                 if states[pid]["state"] != "failed":
                     yield _sse({"type": "progress", "pipeline_id": pid, "state": "failed", "error": error})
@@ -920,7 +943,7 @@ async def extract(
                 yield _sse({"type": "report", "filename": _report_name([names[i] for i in ids if i in extracted]),
                             "report": report})
             elif returncode != 0 and not timed_out:
-                yield _sse({"type": "error", "message": f"The extractor exited with code {returncode} - see the log"})
+                yield _sse({"type": "error", "message": f"The extractor exited with code {returncode}, see the log"})
             logger.info("StreamSets extraction by %s finished: %d ok, %d failed (exit %s)",
                         user, len(extracted & set(ids)), len(failed), returncode)
             yield _sse({"type": "done", "ok": not failed and bool(report), "returncode": returncode, "failed": failed,

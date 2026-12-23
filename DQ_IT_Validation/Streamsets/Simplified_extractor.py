@@ -261,7 +261,8 @@ class SDCClient:
         self.sftp_client = None
         self.lock = Lock()  # Thread safety for the connection
 
-    def _extract_hostname(self, sdc_url: str) -> str:
+    @staticmethod
+    def _extract_hostname(sdc_url: str) -> str:
         url = sdc_url.replace('https://', '').replace('http://', '')
         hostname = url.split(':')[0].split('/')[0]
         return hostname
@@ -332,41 +333,46 @@ class SDCClient:
 
 
 class ResourceResolver:
+    """Reads runtime:loadResource() files over SFTP. Nothing is opened up front. A Data Collector is
+    connected the first time a file is looked for on it, the pipeline's own Data Collectors are tried
+    first, and a host that can't be reached isn't tried again. Files found are kept for the run."""
 
     def __init__(self, sdc_list: List[Dict], username: str, password: str):
-        """
-        Initialize ResourceResolver with persistent connections to all SDCs.
-
-        Args:
-            sdc_list: List of SDC dictionaries from the API
-            username: SSH username for all SDCs
-            password: SSH password for all SDCs
-        """
-        self.sdc_clients: List[SDCClient] = []
         self.username = username
         self.password = password
+        self.hosts = []   # every registered Data Collector, in the order Control Hub lists them
+        for sdc_info in sdc_list or []:
+            url = sdc_info.get('httpUrl')
+            host = SDCClient._extract_hostname(url) if url else None
+            if host and host not in self.hosts:
+                self.hosts.append(host)
+        self.sdc_clients: Dict[str, SDCClient] = {}   # host -> connected client
+        self.unreachable: Set[str] = set()
+        self.found: Dict[Tuple[str, str], str] = {}   # (host, path) -> contents
+        self.missing: Set[Tuple[str, str]] = set()
+        self._lock = Lock()
+        self._host_locks: Dict[str, Lock] = {}
 
-        if not sdc_list:
-            print("⚠️  No SDCs provided for connection pool")
-            return
-
-        print(f"\n🔗 Establishing SSH connection pool to {len(sdc_list)} SDC(s)...")
-
-        for sdc_info in sdc_list:
-            sdc_url = sdc_info.get('httpUrl')
-            sdc_id = sdc_info.get('id', sdc_url)
-
-            if not sdc_url:
-                continue
-
-            client = SDCClient(sdc_url, username, password, sdc_id)
-            if client.connect():
-                self.sdc_clients.append(client)
-
-        if self.sdc_clients:
-            print(f"✅ Connection pool established with {len(self.sdc_clients)} SDC(s)")
-        else:
-            print("❌ Failed to connect to any SDCs")
+    def _client(self, host: str) -> Optional[SDCClient]:
+        """Connected client for host, connecting on first use; None when it can't be reached."""
+        with self._lock:
+            if host in self.unreachable:
+                return None
+            if host in self.sdc_clients:
+                return self.sdc_clients[host]
+            host_lock = self._host_locks.setdefault(host, Lock())
+        with host_lock:   # one connect per host, even with several pipelines asking at once
+            with self._lock:
+                if host in self.sdc_clients or host in self.unreachable:
+                    return self.sdc_clients.get(host)
+            client = SDCClient(f"https://{host}", self.username, self.password)
+            ok = client.connect()
+            with self._lock:
+                if ok:
+                    self.sdc_clients[host] = client
+                else:
+                    self.unreachable.add(host)
+            return client if ok else None
 
     def parse_load_resource(self, value: str) -> Optional[str]:
         """Extract resource path from runtime:loadResource() expression."""
@@ -377,108 +383,89 @@ class ResourceResolver:
             return match.group(1)
         return None
 
-    def resolve_resource(self, value: str) -> Tuple[Optional[str], Optional[str], List[str]]:
-        """
-        Try to resolve a resource by attempting all SDCs in the connection pool.
+    def order_hosts(self, data_collectors: Optional[List[Dict]] = None) -> List[str]:
+        """The pipeline's own Data Collectors (where its jobs run) first, then the rest."""
+        own = []
+        for dc in data_collectors or []:
+            url = dc.get('httpUrl') if isinstance(dc, dict) else None
+            host = SDCClient._extract_hostname(url) if url else None
+            if host and host not in own:
+                own.append(host)
+        return own + [h for h in self.hosts if h not in own]
 
-        Args:
-            value: The parameter value containing runtime:loadResource()
-
-        Returns:
-            Tuple of (resolved_content, source_sdc_host, attempted_sdc_hosts)
-        """
+    def resolve_resource(self, value: str, hosts: Optional[List[str]] = None) -> Tuple[Optional[str], Optional[str], List[str]]:
+        """(contents, host it came from, hosts tried) for a runtime:loadResource() value."""
         resource_path = self.parse_load_resource(value)
-
         if not resource_path:
             return None, None, []
-
-        if not self.sdc_clients:
-            return None, None, []
-
-        attempted_sdcs = []
-
-        for client in self.sdc_clients:
-            attempted_sdcs.append(client.host)
-
-            content = client.get_resource(resource_path)
-            if content:
-                # Successfully resolved
-                return content, client.host, attempted_sdcs
-
-        # Failed on all SDCs
-        return None, None, attempted_sdcs
-
-    def resolve_all_parameters(self, param_defs: Dict[str, str]) -> Dict[str, Tuple[str, Optional[str], Optional[str]]]:
-        """
-        Resolve all parameters that contain runtime:loadResource().
-
-        Args:
-            param_defs: Dictionary of parameter name -> parameter value
-
-        Returns:
-            Dictionary of parameter name -> (original_value, resolved_value, source_sdc)
-        """
-        resolved = {}
-
-        if not self.sdc_clients:
-            print("⚠️  No connected SDCs available for resource resolution")
-            return {k: (v, None, None) for k, v in param_defs.items()}
-
-        print("\n🔍 Resolving runtime:loadResource() parameters...")
-        resolved_count = 0
-        failed_count = 0
-
-        for param_name, param_value in param_defs.items():
-            if 'runtime:loadResource' in param_value:
-                resource_path = self.parse_load_resource(param_value)
-
-                if resource_path:
-                    print(f"   📄 Fetching: {resource_path}")
-
-                    resolved_value, source_sdc, attempted_sdcs = self.resolve_resource(param_value)
-
-                    if resolved_value:
-                        resolved_count += 1
-                        display_value = resolved_value if len(resolved_value) <= 100 else resolved_value[:100] + "..."
-                        print(f"      ✅ Resolved from {source_sdc}: {display_value}")
-                        resolved[param_name] = (param_value, resolved_value, source_sdc)
-                    else:
-                        failed_count += 1
-                        attempted_hosts = ", ".join(attempted_sdcs)
-                        print(f"      ❌ Not found. Tried SDCs: {attempted_hosts}")
-                        resolved[param_name] = (param_value, None, None)
+        attempted = []
+        for host in hosts if hosts is not None else self.hosts:
+            key = (host, resource_path)
+            with self._lock:
+                if key in self.found:
+                    return self.found[key], host, attempted + [host]
+                known_missing = key in self.missing or host in self.unreachable
+            if known_missing:
+                continue
+            attempted.append(host)
+            client = self._client(host)
+            content = client.get_resource(resource_path) if client else None
+            with self._lock:
+                if content:
+                    self.found[key] = content
                 else:
-                    # Couldn't parse the resource path
-                    resolved[param_name] = (param_value, None, None)
+                    self.missing.add(key)
+            if content:
+                return content, host, attempted
+        return None, None, attempted
+
+    def resolve_all_parameters(self, param_defs: Dict[str, str],
+                               data_collectors: Optional[List[Dict]] = None) -> Dict[str, Tuple[str, Optional[str], Optional[str]]]:
+        """{name: (definition, resolved value or None, host)}. Only runtime:loadResource() ones get looked up."""
+        resolved = {k: (v, None, None) for k, v in param_defs.items()}
+        wanted = {k: v for k, v in param_defs.items() if 'runtime:loadResource' in v and self.parse_load_resource(v)}
+        if not wanted:
+            return resolved
+        if not self.hosts:
+            print("⚠️  No Data Collectors registered, runtime:loadResource() parameters left unresolved")
+            return resolved
+
+        print(f"\n🔍 Resolving {len(wanted)} runtime:loadResource() parameter(s)...")
+        hosts = self.order_hosts(data_collectors)
+        resolved_count = failed_count = 0
+        for param_name, param_value in wanted.items():
+            resource_path = self.parse_load_resource(param_value)
+            value, source_sdc, attempted = self.resolve_resource(param_value, hosts)
+            if value:
+                resolved_count += 1
+                # never the contents: these files hold passwords too, and the portal keeps this output
+                print(f"   📄 {resource_path}: ✅ read from {source_sdc}")
+                resolved[param_name] = (param_value, value, source_sdc)
             else:
-                # Not a runtime:loadResource parameter
-                resolved[param_name] = (param_value, None, None)
-
-        if resolved_count > 0:
-            print(f"✅ Successfully resolved {resolved_count} parameter(s)")
-        if failed_count > 0:
+                failed_count += 1
+                print(f"   📄 {resource_path}: ❌ not found" + (f" (tried {', '.join(attempted)})" if attempted else ""))
+        if resolved_count:
+            print(f"✅ Resolved {resolved_count} parameter(s)")
+        if failed_count:
             print(f"⚠️  Failed to resolve {failed_count} parameter(s)")
-        if resolved_count == 0 and failed_count == 0:
-            print("ℹ️  No runtime:loadResource parameters found")
-
         return resolved
 
     def close_all_connections(self):
-        """Close all SDC connections in the pool."""
-        if not self.sdc_clients:
-            return
-
-        print(f"\n🔌 Closing {len(self.sdc_clients)} SDC connection(s)...")
-        for client in self.sdc_clients:
-            client.close()
+        """Close the Data Collector connections this run opened."""
+        clients = list(self.sdc_clients.values())
         self.sdc_clients.clear()
-        print("✅ All SDC connections closed")
+        if not clients:
+            return
+        print(f"\n🔌 Closing {len(clients)} Data Collector connection(s)...")
+        for client in clients:
+            client.close()
 
 
 class DataExtractor:
 
-    def __init__(self, api_client: StreamSetsAPIClient):
+    def __init__(self, api_client: StreamSetsAPIClient, all_sdcs: Optional[List[Dict]] = None):
         self.api = api_client
+        self.all_sdcs = all_sdcs or []   # fetched once per run by StreamSetsExtractor
 
     def get_all_pipelines(self) -> List[Dict]:
         """Fetch all pipelines from the pipelinestore."""
@@ -493,13 +480,10 @@ class DataExtractor:
             print("   ⚠️  No pipelines found or error fetching pipelines")
             return []
 
-    def get_pipeline_version_info(self, pipeline_id: str) -> Optional[Dict]:
-        """Get latest pipeline version/commit information"""
+    @staticmethod
+    def get_pipeline_version_info(data: Optional[Dict]) -> Optional[Dict]:
+        """Version/commit details from the pipeline's latest commit."""
         try:
-            print("🔍 Fetching latest pipeline version...")
-            endpoint = f"pipelinestore/rest/v1/pipeline/{pipeline_id}/latest"
-            data = self.api.request("GET", endpoint)
-
             if data:
                 version_info = {
                     'commit_id': data.get('commitId'),
@@ -606,26 +590,28 @@ class DataExtractor:
             traceback.print_exc()
             return None
 
-    def get_pipeline_data(self, identifier: str) -> Dict:
+    def get_pipeline_data(self, identifier: str, pipeline: Optional[Dict] = None) -> Dict:
+        """Everything the report needs about one pipeline. `pipeline` is its entry from the pipeline
+        list when the caller already has it (it's looked up otherwise)."""
         print(f"\n{'=' * 60}")
         print(f"📦 EXTRACTING PIPELINE: {identifier}")
         print(f"{'=' * 60}")
 
-        print("\n📋 Searching for pipeline...")
-        all_pipelines = self.api.request('GET', 'pipelinestore/rest/v1/pipelines')
-
-        pipeline = self._find_match(all_pipelines, identifier, ['pipelineId', 'name', 'title'])
+        if pipeline is None:
+            print("\n📋 Searching for pipeline...")
+            pipeline = self._find_match(self.api.request('GET', 'pipelinestore/rest/v1/pipelines') or [],
+                                        identifier, ['pipelineId', 'name', 'title'])
         if not pipeline:
             print(f"❌ Pipeline not found: {identifier}")
             return {}
 
         pipeline_id = pipeline.get('pipelineId')
 
-        # Fetch pipeline version information
-        version_info = self.get_pipeline_version_info(pipeline_id)
-
         print("📋 Fetching pipeline details...")
         latest_commit = self.api.request('GET', f'pipelinestore/rest/v1/pipeline/{pipeline_id}/latest')
+        version_info = self.get_pipeline_version_info(latest_commit if isinstance(latest_commit, dict) else None)
+        if version_info:
+            print(f"   ✅ Pipeline Version: {version_info.get('version', 'N/A')}")
 
         # no commit/config = empty report; fail the pipeline instead of writing a blank one
         if not isinstance(latest_commit, dict) or not latest_commit.get('commitId'):
@@ -650,13 +636,8 @@ class DataExtractor:
         jobs_with_metrics = []
 
         if jobs:
-            print("🖥️  Fetching data collectors from jobs...")
-            all_sdcs = self.api.request('GET', 'jobrunner/rest/v1/sdcs')
-
-            if not all_sdcs:
-                print("⚠️  Could not fetch SDC list from API")
-            else:
-                print(f"   Found {len(all_sdcs)} total SDCs in system")
+            print("🖥️  Data collectors from jobs...")
+            all_sdcs = self.all_sdcs
 
             for job in jobs:
                 job_name = job.get('name', 'Unknown')
@@ -730,20 +711,11 @@ class DataExtractor:
                             'status': 'SDC not found in available list'
                         })
 
-                # NEW FUNCTIONALITY: Fetch execution metrics for this job
+                # last-run status comes with the job itself; the metrics/time-series endpoints aren't
+                # in the report, so they aren't called
                 if job_id:
-                    print(f"      📊 Fetching execution metrics for job: {job_name}")
-                    job_metrics = self.get_job_execution_metrics(job_id)
-
-                    # Also fetch runtime info from job details and status
-                    job_details_for_runtime = job  # Job object contains details
-                    job_status_for_runtime = job.get('currentJobStatus', {})
-                    runtime_info = self.get_job_runtime_info(job_details_for_runtime, job_status_for_runtime)
-
-                    job_with_metrics = job.copy()
-                    job_with_metrics['execution_metrics'] = job_metrics
-                    job_with_metrics['runtime_info'] = runtime_info
-                    jobs_with_metrics.append(job_with_metrics)
+                    runtime_info = self.get_job_runtime_info(job, job.get('currentJobStatus', {}))
+                    jobs_with_metrics.append({**job, 'runtime_info': runtime_info})
                 else:
                     jobs_with_metrics.append(job)
 
@@ -753,10 +725,8 @@ class DataExtractor:
             print("   - Pipeline has no associated jobs")
             print("   - Jobs are not assigned to any SDC")
             print("   - SDC information not available in job status")
-            print("\n   Attempting to fetch all available SDCs as fallback...")
-
-            all_sdcs = self.api.request('GET', 'jobrunner/rest/v1/sdcs')
-            if all_sdcs and len(all_sdcs) > 0:
+            all_sdcs = self.all_sdcs
+            if all_sdcs:
                 print(f"   Found {len(all_sdcs)} available SDCs in the system")
                 print("   You may need to manually select the correct SDC(s)")
 
@@ -818,62 +788,6 @@ class DataExtractor:
             except (TypeError, KeyError, json.JSONDecodeError):
                 print(f"   ⚠️  Could not load fragment {ui.get('fragmentName', instance_id)} - kept as a single stage")
         return result
-
-    def get_job_execution_metrics(self, job_id: str) -> Dict:
-        """Fetch execution metrics for a job including record counts, throughput, and error logs"""
-        metrics = {
-            'job_metrics': None,
-            'record_counts': None,
-            'record_throughput': None,
-            'status': 'unknown'
-        }
-
-        try:
-            # Get basic job metrics
-            print("         Fetching job metrics...")
-            job_metrics = self.api.request('GET', f'jobrunner/rest/v1/metrics/job/{job_id}')
-            if job_metrics:
-                metrics['job_metrics'] = job_metrics
-                metrics['status'] = 'success'
-
-                # Extract key information
-                if isinstance(job_metrics, dict):
-                    metrics['summary'] = {
-                        'input_records': job_metrics.get('inputRecords', 0),
-                        'output_records': job_metrics.get('outputRecords', 0),
-                        'error_records': job_metrics.get('errorRecords', 0),
-                        'start_time': job_metrics.get('startTime'),
-                        'end_time': job_metrics.get('endTime'),
-                        'status': job_metrics.get('status', 'Unknown')
-                    }
-                print("         ✅ Job metrics retrieved")
-            else:
-                print("         ⚠️  No job metrics available")
-
-            # Get time series record counts
-            print("         Fetching record counts over time...")
-            record_counts = self.api.request('GET', f'timeseries/rest/v1/metrics/job/{job_id}/recordCount')
-            if record_counts:
-                metrics['record_counts'] = record_counts
-                print("         ✅ Record counts retrieved")
-            else:
-                print("         ⚠️  No record count data available")
-
-            # Get time series throughput
-            print("         Fetching record throughput over time...")
-            throughput = self.api.request('GET', f'timeseries/rest/v1/metrics/job/{job_id}/recordThroughput')
-            if throughput:
-                metrics['record_throughput'] = throughput
-                print("         ✅ Record throughput retrieved")
-            else:
-                print("         ⚠️  No throughput data available")
-
-        except Exception as e:
-            print(f"         ⚠️  Error fetching execution metrics: {e}")
-            metrics['status'] = 'error'
-            metrics['error'] = str(e)
-
-        return metrics
 
     @staticmethod
     def _find_match(items: List[Dict], identifier: str, fields: List[str]) -> Dict:
@@ -1544,12 +1458,6 @@ class FileManager:
             if exec_metrics.get('summary'):
                 report['summary']['execution_summary'] = exec_metrics['summary']
 
-        # Add count of jobs with metrics for pipelines
-        if full_data and 'associated_jobs' in full_data:
-            jobs = full_data['associated_jobs']
-            if jobs:
-                report['summary']['jobs_with_metrics'] = len([j for j in jobs if 'execution_metrics' in j])
-
         # Add pipeline flow information
         if pipeline_stages:
             sources = pipeline_stages.get('sources', [])
@@ -2045,40 +1953,18 @@ class StageExtractor:
 
         return stage
 
-    def extract_stages_data(self, pipeline_identifier: str):
-        """Extract detailed stage information with summaries - returns dict to be added to main report"""
+    def extract_stages_data(self, data: Dict):
+        """Detailed stage information with summaries, from what get_pipeline_data already fetched
+        (so the stages always match the commit the rest of the report describes)."""
         try:
             print("\n🔍 Extracting detailed stage information...")
-
-            # Find the pipeline
-            all_pipelines = self.api.request('GET', 'pipelinestore/rest/v1/pipelines')
-            pipeline = None
-            for p in all_pipelines:
-                if (p.get('pipelineId') == pipeline_identifier or
-                        p.get('name') == pipeline_identifier or
-                        p.get('title') == pipeline_identifier):
-                    pipeline = p
-                    break
-
-            if not pipeline:
-                print("   ⚠️  Could not find pipeline for stage extraction")
-                return None
-
+            pipeline = data.get('basic_info') or {}
+            latest_commit = data.get('latest_commit') or {}
+            full_config = data.get('full_configuration') or {}
             pipeline_id = pipeline.get('pipelineId')
             pipeline_name = pipeline.get('name') or pipeline.get('title')
-
-            # Get latest commit
-            latest_commit = self.api.request('GET', f'pipelinestore/rest/v1/pipeline/{pipeline_id}/latest')
-            if not latest_commit:
-                return None
-
             commit_id = latest_commit.get('commitId')
             version = latest_commit.get('version')
-
-            # Get full pipeline configuration
-            full_config = self.api.request('GET', f'pipelinestore/rest/v1/pipelineCommit/{commit_id}')
-            if not full_config:
-                return None
 
             # Parse pipeline definition
             pipeline_def_str = full_config.get('pipelineDefinition')
@@ -2219,13 +2105,13 @@ class StreamSetsExtractor:
 
     def __init__(self):
         self.api_client = StreamSetsAPIClient(Config.BASE_URL, Config.USERNAME, Config.PASSWORD)
-        self.data_extractor = DataExtractor(self.api_client)
+        # one Data Collector list per run. Matching jobs to collectors and finding resource files both use it
+        sdc_list = self.api_client.get_all_sdcs()
+        self.data_extractor = DataExtractor(self.api_client, sdc_list)
         self.param_resolver = ParameterResolver()
         self.file_manager = FileManager()
         self.stage_extractor = StageExtractor(self.api_client)
-
-        # Fetch all SDCs and initialize ResourceResolver with connection pool
-        sdc_list = self.api_client.get_all_sdcs()
+        # connects to a Data Collector only when a resource file has to be read from it
         self.resource_resolver = ResourceResolver(sdc_list, Config.USERNAME, Config.PASSWORD)
 
     def cleanup(self):
@@ -2278,7 +2164,7 @@ class StreamSetsExtractor:
 
             try:
                 print(f"🔄 Processing: {pipeline_name}")
-                data = self.data_extractor.get_pipeline_data(pipeline_id)
+                data = self.data_extractor.get_pipeline_data(pipeline_id, pipeline_info)
 
                 if not data:
                     return None, pipeline_name, "Failed to fetch pipeline data"
@@ -2291,11 +2177,10 @@ class StreamSetsExtractor:
                 pipeline_stages = self.param_resolver.extract_pipeline_stages(data)
                 data_collectors = data.get('data_collectors', None)
 
-                # Resolve resources
-                resolved_params = self.resource_resolver.resolve_all_parameters(param_defs)
+                # resource files, looked for on the pipeline's own Data Collectors first
+                resolved_params = self.resource_resolver.resolve_all_parameters(param_defs, data_collectors)
 
-                # Extract stage data
-                stage_data = self.stage_extractor.extract_stages_data(pipeline_id)
+                stage_data = self.stage_extractor.extract_stages_data(data)
 
                 pipeline_report = self.file_manager.build_report_data(
                     param_keys, resolved_params, pipeline_id,
@@ -2371,7 +2256,7 @@ def main():
     print(f"📁 Output Directory: {Config.OUTPUT_DIR}")
     print(f"⏱️  Request Timeout: {Config.REQUEST_TIMEOUT}s")
     print(f"🔄 Thread Pool Size: {Config.THREAD_POOL_SIZE}")
-    print("📡 Resource Resolution: SSH/SFTP Connection Pool (port 22)")
+    print("📡 Resource files: SFTP (port 22), only to Data Collectors that need reading")
     print("=" * 60)
 
     extractor = StreamSetsExtractor()

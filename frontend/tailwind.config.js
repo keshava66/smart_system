@@ -45,6 +45,10 @@ export default {
         "jj-green-05": "#3b5a0d",
       },
       fontFamily: {
+        // Johnson only: Tailwind's own sans, serif and mono (code, pre, kbd) point at it too
+        sans: ['JohnsonText', 'Arial', 'sans-serif'],
+        serif: ['JohnsonDisplay', 'Arial', 'sans-serif'],
+        mono: ['JohnsonText', 'Arial', 'sans-serif'],
         'johnson-text': ['JohnsonText', 'Arial', 'sans-serif'],
         'johnson-display': ['JohnsonDisplay', 'Arial', 'sans-serif'],
       },

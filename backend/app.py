@@ -932,6 +932,7 @@ app.include_router(
 
 # ── StreamSets Extractor routes (separate file — edit streamsets_extractor.py, not here) ──
 from streamsets_extractor import streamsets_router, set_streamsets_dependencies
+import it_streamsets   # IT Checks: a source's pipelines read live from StreamSets (it_validation.<db>.streamsets)
 
 set_streamsets_dependencies(
     CONFIG.get("streamsets_extractor") if CONFIG else None,
@@ -951,20 +952,31 @@ if _IT_SCRIPT_DIR and _IT_SCRIPT_DIR not in sys.path:
 # ── Pipeline Studio: validation routes (separate file — edit pipeline_validation.py) ──
 # Optional: a deployment without Pipeline Studio (no pipeline_validation.py) still starts; anything
 # else that fails to import (a missing dependency of it) still stops startup, so it gets noticed.
+_pipeline_studio_shutdown = None
+
+
+def _it_report_table():
+    """database.schema.table the IT Checks page reads (dq_config.json 'snowflake'), or None when it isn't set.
+    IT runs and Pipeline Studio write there too, so what they save is what the page shows."""
+    r = (CONFIG or {}).get("snowflake") or {}
+    if all(r.get(k) for k in ("database", "schema", "table_name")):
+        return f"{r['database']}.{r['schema']}.{r['table_name']}"
+    return None
+
+
 try:
     from pipeline_validation import pipeline_validation_router, set_pipeline_validation_dependencies
+    from pipeline_validation import shutdown as _pipeline_studio_shutdown
 except ModuleNotFoundError as e:
     if e.name != "pipeline_validation":
         raise
     logger.info("Pipeline Studio isn't installed here (no pipeline_validation.py): its routes are off")
 else:
-    _it_report = (CONFIG or {}).get("snowflake") or {}
     set_pipeline_validation_dependencies(
         CONFIG.get("it_validation") if CONFIG else None,
         CONFIG.get("scripts") if CONFIG else None,
         report_connect=lambda: create_snowflake_connection(),   # defined further down, so looked up per request
-        report_table=(f"{_it_report['database']}.{_it_report['schema']}.{_it_report['table_name']}"
-                      if all(_it_report.get(k) for k in ("database", "schema", "table_name")) else None),
+        report_table=_it_report_table(),
     )
     app.include_router(pipeline_validation_router)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1402,7 +1414,9 @@ def get_validation_report_dates(auth: dict = Depends(require_permission("viewITC
         with it_report_pool.connection() as conn, conn.cursor() as cur:
             cur.execute(f"""
                 SELECT load_date, run_timestamp, database,
-                       TRY_TO_NUMBER(report_data:overall_summary:total_tables_validated::STRING)
+                       TRY_TO_NUMBER(report_data:overall_summary:total_tables_validated::STRING),
+                       report_data:report_metadata:generated_by::STRING,
+                       report_data:report_metadata:pipeline_source:pipelines[0]:name::STRING
                 FROM {full_table_name}
                 ORDER BY load_date DESC
             """)
@@ -1413,6 +1427,9 @@ def get_validation_report_dates(auth: dict = Depends(require_permission("viewITC
                 "run_timestamp": row[1].strftime('%Y-%m-%d %H:%M:%S.%f')[:23] if row[1] else None,
                 "database": row[2] or None,
                 "tables": int(row[3]) if row[3] is not None else None,  # tables that run validated
+                # a one-pipeline save from Pipeline Studio, filed under its source's name like a full run
+                "studio": row[4] == "pipeline_validation",
+                "pipeline": row[5] if row[4] == "pipeline_validation" else None,
             }
             for row in rows
         ]
@@ -1563,10 +1580,13 @@ def _merge_reports(rows) -> dict:
                 pipelines[pname]['validation_results']['table_validations'].append({
                     **table,
                     '_source_schema': pipeline.get('source_schema', ''),
-                    '_source_database': pipeline.get('source_database', ''),
+                    # a table read from another database than its pipeline's (Lift: LIFT / LIFT_INTAKE) says which
+                    '_source_database': table.get('source_database') or pipeline.get('source_database', ''),
                     '_source_type': pipeline.get('source_type', ''),
                     '_snowflake_database': pipeline.get('snowflake_database', ''),
                     '_snowflake_schema': pipeline.get('snowflake_schema', ''),
+                    '_source_server': pipeline.get('source_server', ''),
+                    '_pipeline_id': pipeline.get('pipeline_id') or '',
                     '_source_db': source_db,
                 })
     return {**(latest or {}), 'pipeline_results': list(pipelines.values())}
@@ -2286,8 +2306,13 @@ def _source_connectors():
         return _SC_CACHE['sc']
 
 
-def _it_source_side(db_key: str, schema: str):
-    """_ConnectorSide (not connected yet) when db_key is a HAQ or Lift database, else None (Oracle)."""
+_SQLSERVER_DB_RE = re.compile(r"^[^\x00-\x1f\[\]'\";]{1,128}$")
+
+
+def _it_source_side(db_key: str, schema: str, database: str = ''):
+    """_ConnectorSide (not connected yet) when db_key is a HAQ or Lift database, else None (Oracle).
+    database: the SQL Server database the run read the table from (Lift tables live in LIFT and LIFT_INTAKE);
+    without one, the config's."""
     sid = next((k for k in _IT_SOURCES if k in (db_key or '').lower()), None)
     if not sid:
         return None
@@ -2308,6 +2333,16 @@ def _it_source_side(db_key: str, schema: str):
         o = sc.sqlserver_settings(m)
         if not o['host']:
             raise HTTPException(status_code=503, detail=f"{label}: set 'jdbc_url' in the config's 'sqlserver' section")
+        if database:
+            known = sc.sqlserver_databases(m, o['database'])
+            # with a list configured, only its databases; without one, whatever the run recorded (a connect
+            # setting, never put in SQL) as long as it looks like a database name
+            if m.get('databases') and database.lower() not in (d.lower() for d in known):
+                raise HTTPException(status_code=400, detail=f"{label}: {database} isn't one of the databases in the "
+                                                            "config's sqlserver section (database / databases)")
+            if not _SQLSERVER_DB_RE.match(database):
+                raise HTTPException(status_code=400, detail=f"{label}: '{database}' isn't a database name")
+            o = {**o, 'database': database}
         cls = type('SQLServerConnector', (base['sqlserver'],), {'opts': o})
         conn = cls(m.get('user') or '', m.get('password') or '', f"{o['host']}:{o['port']}", schema)
     elif kind == 'mariadb':
@@ -2552,9 +2587,11 @@ def validate_single_table(  # sync on purpose: FastAPI runs it in a worker threa
         target_schema:   str = Body(...),
         snowflake_table: str = Body(...),
         source_db:       str = Body(default=''),
+        source_database: str = Body(default=''),
         auth: dict = Depends(require_permission("runITChecks")),
 ):
-    """Validate a single table and return results without saving to Snowflake."""
+    """Validate a single table and return results without saving to Snowflake.
+    source_database: the database the run read the table from; only SQL Server (Lift) uses it, the config's when empty."""
     if not CONFIG:
         raise HTTPException(status_code=500, detail="Config not loaded")
 
@@ -2582,7 +2619,7 @@ def validate_single_table(  # sync on purpose: FastAPI runs it in a worker threa
     # Route to the correct Oracle connection using the DATABASE column value
     # from DQ_IT_VALIDATION_REPORT (source_db), falling back to target_database.
     db_key = source_db or target_database
-    side = _it_source_side(db_key, source_schema)   # HAQ / Lift; None = Oracle
+    side = _it_source_side(db_key, source_schema, source_database)   # HAQ / Lift; None = Oracle
     oracle_config = get_oracle_config(db_key) if side is None else None
     transformations = _pipeline_transformations(pipeline_name)
     vcfg = CONFIG.get('validation', {}) or {}
@@ -5743,7 +5780,141 @@ def _it_command(db_name: str):
     cmd = [python, paths["script"], "--config", paths["config"]]
     if paths["report"]:
         cmd += ["--report", paths["report"]]
+    if _it_report_table():
+        cmd += ["--core-table", _it_report_table()]   # write where the IT Checks page reads
     return cmd, paths
+
+
+def _it_live_spec(db_name: str):
+    """(spec, None) when the source names its pipelines in StreamSets, (None, None) when it uses its report file,
+    (None, message) when the "streamsets" block is wrong."""
+    try:
+        return it_streamsets.spec_for(db_name, (CONFIG.get("it_validation") or {}).get(db_name) or {}), None
+    except it_streamsets.LiveError as e:
+        return None, str(e)
+
+
+def _it_known_pipelines(db_name: str, paths: dict):
+    """What to look for beyond the config: (report file path, [{id, name}] of the pipelines the saved runs of this
+    source validated, Pipeline Studio's included). The list is None when the saved runs couldn't be read."""
+    try:
+        with open(paths["config"], encoding="utf-8-sig") as f:
+            val = json.load(f)["validation"]
+    except (OSError, ValueError, KeyError, TypeError):
+        val = None   # the script says what's wrong with it
+    val = val if isinstance(val, dict) else {}
+    path = paths["report"] or val.get("report_path")
+    table = _it_report_table()
+    if not table or (CONFIG["it_validation"].get(db_name) or {}).get("auto_add") is False:
+        return path, []
+    # what its runs are saved under: the config's name, else the source's; Pipeline Studio's default for HAQ is MariaDB
+    label = _IT_DB_LABEL[db_name]
+    names = list(dict.fromkeys(str(n).upper() for n in (val.get("database_name") or label, label,
+                                                        "MariaDB" if db_name == "haq" else label)))
+    try:
+        with it_report_pool.connection() as conn, conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT DISTINCT p.value:pipeline_id::STRING, p.value:pipeline_name::STRING
+                FROM {table} r, LATERAL FLATTEN(input => r.report_data:pipeline_results) p
+                WHERE UPPER(r.database) IN ({', '.join(['%s'] * len(names))}) AND p.value:status::STRING = 'SUCCESS'
+            """, tuple(names), timeout=60)
+            return path, [{"id": i or None, "name": n} for i, n in cur.fetchall() if n]
+    except Exception as e:   # the run goes on with what the config names
+        logger.warning(f"IT {db_name}: couldn't read the earlier runs' pipelines: {type(e).__name__}: {e}")
+        return path, None
+
+
+class _ReviewSteps:
+    """What a review is doing right now, for the page: {"type": "step", "step", "state", ...} events through `send`.
+    Steps: runs, streamsets, source, snowflake, tables. States: now, done, warn, bad. The last three come from what
+    the validation script prints. Pipelines are reviewed in parallel, so the first one to connect settles a side."""
+    REVIEWING = re.compile(r"🔎 Reviewing (\d+) pipeline")
+    CONNECTED = re.compile(r"✅ Connected to (.+)$")
+    FAILED = re.compile(r"❌ Failed to connect to (.+)$")
+    LISTED = re.compile(r"📋 (\d+) table\(s\):")
+
+    def __init__(self, send):
+        self.send, self.state = send, {}
+        self.tables = self.listed = self.of = 0
+
+    def step(self, step, state, **info):
+        self.state[step] = state
+        self.send({"type": "step", "step": step, "state": state, **info})
+
+    def line(self, text: str):
+        if m := self.REVIEWING.search(text):
+            self.of = int(m[1])
+        elif m := self.CONNECTED.search(text):
+            side = "snowflake" if m[1].strip() == "Snowflake" else "source"
+            if self.state.get(side) != "done":
+                self.step(side, "done")
+                if side == "source":
+                    self.step("snowflake", "now")
+                else:
+                    self.step("tables", "now", tables=0, done=0, of=self.of)
+        elif m := self.FAILED.search(text):
+            side = "snowflake" if m[1].strip() == "Snowflake" else "source"
+            if self.state.get(side) != "done":
+                self.step(side, "bad")
+        elif m := self.LISTED.search(text):
+            self.tables, self.listed = self.tables + int(m[1]), self.listed + 1
+            self.step("tables", "now", tables=self.tables, done=self.listed, of=self.of)
+
+
+def _it_review_source(spec, db_name: str, paths: dict, workdir: str, left: threading.Event, proc: dict, cmd: list,
+                      steps: _ReviewSteps):
+    """Review side: what a run would validate. Reads the source's pipelines from StreamSets, and any that earlier
+    runs validated but the config leaves out. Returns (command, origin for the page); the script lists the ones of a
+    "streamsets" block that couldn't be extracted as errors. Raises ValueError with the reason."""
+    looks = (CONFIG["it_validation"].get(db_name) or {}).get("auto_add") is not False
+    if looks:
+        steps.step("runs", "now")
+    path, known = _it_known_pipelines(db_name, paths)
+    if looks:
+        steps.step("runs", "warn" if known is None else "done", pipelines=len({k["name"] for k in known or []}))
+    steps.step("streamsets", "now")
+
+    def answer(command, pick, failures=()):
+        origin = it_streamsets.origin_of(spec, pick, failures, path)
+        return command, ({**origin, "unchecked": True} if known is None else origin)
+    pick = None
+    try:
+        pick = it_streamsets.choose(spec, None if spec else it_streamsets.read_report(path), known or [])
+        if not pick.chosen:   # none could be found in StreamSets, or the script has to say what's wrong with the file
+            steps.step("streamsets", "warn")
+            return answer(cmd, pick)
+        chosen = pick.chosen
+        steps.step("streamsets", "now", of=len(chosen))
+        ex = it_streamsets.Extraction(chosen, workdir, it_streamsets.extractor(), pick.base, pick.old)
+        slot = it_streamsets.Slot()
+        if not slot.acquire(left.is_set):
+            raise ValueError("Review cancelled.")
+        outputs = []
+        try:
+            for i in range(len(ex.batches)):
+                _, text = it_streamsets.run_blocking(ex.command(i), ex.env, ex.cwd, ex.timeout, left,
+                                                     started=lambda p: proc.__setitem__("p", p))
+                outputs.append(text)
+        finally:
+            slot.release()
+        report, failures = ex.finish("\n".join(outputs))
+    except it_streamsets.LiveError as e:
+        if spec or left.is_set():
+            raise ValueError(str(e))
+        steps.step("streamsets", "warn")
+        return answer(cmd, it_streamsets.from_file(pick, str(e)))
+    if not report:
+        logger.error("IT review: nothing extracted from StreamSets. Extractor output:\n%s", "\n".join(outputs)[-20000:])
+        raise ValueError(f"Couldn't extract any of the {len(chosen)} pipelines from StreamSets: "
+                         f"{failures[0]['reason'] if failures else 'see the server log'}")
+    if failures:
+        logger.warning("IT review: %d of %d pipelines not extracted: %s", len(failures), len(chosen),
+                       "; ".join(f"{f['name']}: {f['reason']}" for f in failures))
+    steps.step("streamsets", "warn" if failures else "done", pipelines=len(chosen) - len(failures), of=len(chosen))
+    pick, failures = it_streamsets.split_failures(pick, failures)
+    # the script lists the pipelines that couldn't be extracted as errors (--pipeline-source)
+    return answer(it_streamsets.with_report(cmd, report, it_streamsets.source_file(workdir, spec, pick, failures, path)),
+                  pick, failures)
 
 
 def _it_error_stream(msg):
@@ -5762,6 +5933,8 @@ class _ItLog:
         self.lock = threading.Lock()
 
     def add(self, kind, message=""):
+        # Postgres refuses NUL and lone surrogates, and one bad line would block every later write
+        message = message.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
         with self.lock:
             self.seq += 1
             self.pending.append((self.run_id, self.seq, datetime.now(EASTERN), kind, message))
@@ -5783,17 +5956,22 @@ class _ItLog:
         return row["stop_requested_by"] if row else None
 
 
-async def _it_run_task(run_id: str, db_name: str, cmd: list, log: _ItLog):
+async def _it_run_task(run_id: str, db_name: str, cmd: list, log: _ItLog, paths: dict, live=None):
     """Runs the script to completion no matter who is watching, on the server that started it.
+    It first extracts the source's pipelines from StreamSets and validates that extract, so the run covers what's
+    there now. `live` (it_validation.<db>.streamsets) names them, else the source's report file does, whose saved
+    copies are used, with a warning, when StreamSets can't be read. Pipelines that earlier runs validated and the
+    config leaves out are added, with a warning too.
     subprocess.Popen + a dedicated reader thread: asyncio subprocesses raise NotImplementedError on
     Windows' SelectorEventLoop (uvicorn --reload), and asyncio.to_thread(readline) would hold one of
     the shared executor threads for the whole run, slowing every other request."""
     import os
+    import shutil
+    import tempfile
     import threading
     label = _IT_DB_LABEL[db_name]
     loop = asyncio.get_running_loop()
     process, stopped_by, rc = None, None, -1
-    exited = loop.create_future()
     stop_wake = _it_wake(_IT_STOP_WAKE, run_id)
 
     async def flush():
@@ -5803,11 +5981,13 @@ async def _it_run_task(run_id: str, db_name: str, cmd: list, log: _ItLog):
         except Exception as e:
             logger.warning(f"IT run {run_id}: couldn't write log to Postgres, will retry: {e}")
             return
-        if asked and not stopped_by and process and process.poll() is None:
+        if asked and not stopped_by:
             stopped_by = asked
             logger.info(f"IT validation {run_id} ({db_name}) stopped by {asked}")
-            process.terminate()
-            loop.call_later(10, lambda: process.poll() is None and process.kill())
+            if process and process.poll() is None:
+                p = process
+                p.terminate()
+                loop.call_later(10, lambda: p.poll() is None and p.kill())
 
     async def ticker():
         last = 0.0
@@ -5825,41 +6005,138 @@ async def _it_run_task(run_id: str, db_name: str, cmd: list, log: _ItLog):
 
     unpublished = False  # the script saved to STG only (some pipeline failed), so the page won't show it
 
-    def read_output():
-        nonlocal unpublished
-        try:
-            for line in iter(process.stdout.readline, b""):
-                decoded = line.decode("utf-8", errors="replace").rstrip()
-                if decoded:
-                    log.add("output", decoded)
-                    if "CORE not updated" in decoded:
-                        unpublished = True
-            code = process.wait()
-        except Exception as e:  # pragma: no cover - pipe errors
-            code = process.wait()
-            log.add("error", f"Lost the script's output: {type(e).__name__}: {e}")
-        loop.call_soon_threadsafe(lambda: exited.done() or exited.set_result(code))
+    async def run_proc(argv: list, env: dict, cwd=None, capture: list = None, timeout: float = None) -> int:
+        """One process, its output into the run log (and `capture`). Returns its exit code; -1 if it was too slow."""
+        nonlocal process
+        exited = loop.create_future()
+        p = process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        _IT_ACTIVE[run_id] = (p, log)
+        if stopped_by:   # asked to stop while it was starting
+            p.terminate()
 
+        def read_output():
+            nonlocal unpublished
+            try:
+                for line in iter(p.stdout.readline, b""):
+                    decoded = line.decode("utf-8", errors="replace").rstrip()
+                    if decoded:
+                        log.add("output", decoded)
+                        if capture is not None:
+                            capture.append(decoded)
+                        if "CORE not updated" in decoded:
+                            unpublished = True
+                code = p.wait()
+            except Exception as e:  # pragma: no cover - pipe errors
+                code = p.wait()
+                log.add("error", f"Lost the script's output: {type(e).__name__}: {e}")
+            loop.call_soon_threadsafe(lambda: exited.done() or exited.set_result(code))
+
+        threading.Thread(target=read_output, name=f"it-run-{db_name}", daemon=True).start()
+        try:
+            return await asyncio.wait_for(asyncio.shield(exited), timeout) if timeout else await exited
+        except asyncio.TimeoutError:
+            p.kill()
+            await exited
+            return -1
+
+    where = "the config" if live else "the report file"
+
+    def warn(pick):
+        for names, why in it_streamsets.grouped(pick.stale):
+            log.add("output", f"⚠️ Not read from StreamSets, using the report file's saved copy, which can be old: {names} ({why})")
+        for names, why in it_streamsets.grouped(pick.skipped):
+            log.add("output", f"⚠️ Validated in an earlier run but not in {where}, and couldn't be added: {names} ({why})")
+
+    async def prepare():
+        """The command that validates the source: its pipelines from StreamSets or its report file, plus the ones only
+        earlier runs know about. None when there's nothing to validate."""
+        path, known = await asyncio.to_thread(_it_known_pipelines, db_name, paths)
+        if known is None:
+            log.add("output", f"⚠️ Couldn't read the earlier runs, so pipelines missing from {where} aren't added")
+        log.add("status", "Reading the pipelines from StreamSets")
+        pick = None
+
+        def alone(e):   # StreamSets didn't work out: a "streamsets" block needs it, a report file has its own copies
+            if live:
+                log.add("error", str(e))
+                return None
+            warn(it_streamsets.from_file(pick, str(e)))
+            return cmd
+        try:
+            base = None if live else await asyncio.to_thread(it_streamsets.read_report, path)
+            pick = await asyncio.to_thread(it_streamsets.choose, live, base, known or [])
+            if not pick.chosen:   # none could be found in StreamSets, or the script has to say what's wrong with the file
+                warn(pick)
+                return cmd
+            ex = it_streamsets.Extraction(pick.chosen, workdir, it_streamsets.extractor(), pick.base, pick.old)
+        except it_streamsets.LiveError as e:
+            return alone(e)
+        extra = {p["id"] for p in pick.added}
+        own = [p for p in pick.chosen if p["id"] not in extra]
+        log.add("info", f"{len(own)} pipeline{'s' if len(own) != 1 else ''} "
+                        + (f"match {it_streamsets.describe(live)}:" if live else "from the report file:"))
+        for p in own:
+            log.add("info", f"  {p['name']}")
+        for p in pick.added:
+            log.add("output", f"⚠️ {p['name']} isn't in {where}, but an earlier run validated it. Adding it from StreamSets")
+        slot = it_streamsets.Slot()
+        try:
+            if not await asyncio.to_thread(slot.acquire, lambda: bool(stopped_by)):
+                return None
+        except it_streamsets.LiveError as e:
+            return alone(e)
+        captured: list = []
+        try:
+            for i in range(len(ex.batches)):
+                if stopped_by:
+                    return None
+                code = await run_proc(ex.command(i), ex.env, ex.cwd, captured, ex.timeout)
+                if code == -1 and not stopped_by:
+                    log.add("error" if live else "output", ("" if live else "⚠️ ") + f"Extracting from StreamSets took longer than {ex.timeout}s "
+                                     f"(streamsets_extractor.run_timeout_seconds)")
+        finally:
+            slot.release()
+        if stopped_by:
+            return None
+        report, failures = await asyncio.to_thread(ex.finish, "\n".join(captured))
+        pick, failures = it_streamsets.split_failures(pick, failures)
+        log.add("separator")
+        warn(pick)
+        for f in failures:
+            log.add("error", f"{f['name']} not validated, couldn't read it from StreamSets: {f['reason']}")
+        if not report:
+            log.add("error", f"None of the {len(ex.chosen)} pipelines could be extracted from StreamSets, so nothing was validated.")
+            return None
+        missing[:] = failures
+        total = len(pick.chosen) + len(pick.base)
+        log.add("info", f"Validating {len(pick.chosen) - len(failures)} of {total} pipeline{'s' if total != 1 else ''} as they are in StreamSets now")
+        log.add("separator")
+        return it_streamsets.with_report(cmd, report, it_streamsets.source_file(workdir, live, pick, failures, path))
+
+    missing: list = []
+    workdir = tempfile.mkdtemp(prefix="it-run-")
     tick = asyncio.ensure_future(ticker())
     try:
-        process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"},
-        )
-        _IT_ACTIVE[run_id] = (process, log)
-        threading.Thread(target=read_output, name=f"it-run-{db_name}", daemon=True).start()
-        rc = await exited
+        run_cmd = await prepare()
+        if run_cmd and not stopped_by:
+            rc = await run_proc(run_cmd, {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
+        elif not stopped_by:
+            rc = 1
         log.add("separator")
         if stopped_by:
             log.add("error", f"{label} validation stopped by {stopped_by}.")
+        elif rc == 0 and missing:
+            rc = 1   # the run didn't cover the whole source; the script saved them with the run as failed pipelines
+            log.add("error", f"{label} validation finished, but {len(missing)} pipeline{'s' if len(missing) != 1 else ''} "
+                             "couldn't be read from StreamSets and weren't validated (listed above)"
+                             + (", so the results were saved to staging only and are not shown on IT Checks."
+                                if unpublished else "."))
         elif rc == 0 and unpublished:
             log.add("error", f"{label} validation finished, but some pipelines failed, so the results were "
                              "saved to staging only and are not shown on IT Checks. See the errors above.")
         elif rc == 0:
             log.add("success", f"{label} validation completed. Results saved to Snowflake.")
-        else:
+        elif run_cmd:
             log.add("error", f"{label} validation failed with exit code {rc}")
     except FileNotFoundError:
         log.add("error", "Script or Python executable not found. Check it_validation config paths.")
@@ -5872,6 +6149,7 @@ async def _it_run_task(run_id: str, db_name: str, cmd: list, log: _ItLog):
         tick.cancel()
         _IT_ACTIVE.pop(run_id, None)
         _IT_STOP_WAKE.pop(run_id, None)
+        await asyncio.to_thread(shutil.rmtree, workdir, True)
         status = "stopped" if stopped_by else "success" if rc == 0 else "failed"
 
         def close(conn):
@@ -5913,9 +6191,8 @@ async def _it_watch(run_id: str, after: int = 0):
                     await _it_db(_it_reap)
                     continue
             except Exception as e:
-                yield _sse({"type": "error", "message": f"Lost connection to the run log: {e}", "timestamp": datetime.now(EASTERN).isoformat()})
-                yield _sse({"type": "done", "returncode": -1, "timestamp": datetime.now(EASTERN).isoformat()})
-                return
+                logger.warning(f"IT run {run_id}: watcher lost the database: {e}")
+                return   # no done event: the run may well be going on, so the page reconnects and resumes
             if run is None:
                 yield _sse({"type": "error", "message": "Run not found.", "timestamp": datetime.now(EASTERN).isoformat()})
                 yield _sse({"type": "done", "returncode": -1, "timestamp": datetime.now(EASTERN).isoformat()})
@@ -5968,7 +6245,9 @@ async def run_it_validation(
         }
       }
     report_path is optional in each db block; falls back to whatever the
-    validation config itself specifies.
+    validation config itself specifies. A db block with "streamsets": {"include": [...], "exclude": [...]}
+    validates its pipelines as they are in StreamSets when the run starts instead (see it_streamsets.py).
+    Pipelines earlier runs validated but the config leaves out are added, unless the block has "auto_add": false.
     """
     import socket
     import uuid
@@ -5977,6 +6256,9 @@ async def run_it_validation(
     cmd, paths = _it_command(db_name)
     if cmd is None:
         return _it_error_stream(paths)
+    live, live_err = _it_live_spec(db_name)
+    if live_err:
+        return _it_error_stream(live_err)
 
     run_id = uuid.uuid4().hex
     started_by = _it_user(auth)
@@ -6007,10 +6289,12 @@ async def run_it_validation(
     log.add("status", f"Starting IT validation — {_IT_DB_LABEL[db_name]} (by {started_by})")
     log.add("info", f"Script:  {paths['script']}")
     log.add("info", f"Config:  {paths['config']}")
-    if paths["report"]:
+    if live:
+        log.add("info", f"Pipelines from StreamSets: {it_streamsets.describe(live)}")
+    elif paths["report"]:
         log.add("info", f"Report:  {paths['report']}")
     log.add("separator")
-    task = asyncio.ensure_future(_it_run_task(run_id, db_name, cmd, log))
+    task = asyncio.ensure_future(_it_run_task(run_id, db_name, cmd, log, paths, live))
     _IT_TASKS.add(task)
     task.add_done_callback(_IT_TASKS.discard)
     return _it_sse(_it_watch(run_id))
@@ -6029,6 +6313,7 @@ def _it_plan_failure(output: str) -> str:
 @app.post("/api/it-validation-plan")
 async def it_validation_plan(
     db_name: str = Body(..., alias="db", embed=True, description="'insight7' | 'rimdocs' | 'haq' | 'lift'"),
+    with_steps: bool = Body(False, alias="steps", embed=True, description="also stream what it's doing (step events)"),
     auth: dict = Depends(require_permission("runITChecks")),
 ):
     """
@@ -6038,11 +6323,16 @@ async def it_validation_plan(
 
     Answers as a stream (SSE), because listing every table can take minutes: comment pings keep
     proxies from closing it, then one event, {"type": "plan", "db", "label", "source_type", "pipelines"}
-    or {"type": "error", "message"}. Leaving stops the review. Timeout: it_validation.plan_timeout_seconds (300).
+    or {"type": "error", "message"}. With "steps": true, step events come before it (_ReviewSteps); a page that was
+    open before they existed takes the first event for the answer, so they're only sent when asked for. Leaving stops
+    the review. Timeout: it_validation.plan_timeout_seconds (300).
     """
     cmd, paths = _it_command(db_name)
     if cmd is None:
         raise HTTPException(status_code=400 if db_name not in _IT_DB_LABEL else 503, detail=paths)
+    live, live_err = _it_live_spec(db_name)
+    if live_err:
+        raise HTTPException(status_code=503, detail=live_err)
     label = _IT_DB_LABEL[db_name]
     try:
         timeout = max(10.0, float(CONFIG["it_validation"].get("plan_timeout_seconds") or 300))
@@ -6050,6 +6340,8 @@ async def it_validation_plan(
         timeout = 300.0
     left = threading.Event()   # the person left: don't start the script, or stop it
     proc = {}
+    loop, news = asyncio.get_running_loop(), asyncio.Queue()
+    steps = _ReviewSteps((lambda ev: loop.call_soon_threadsafe(news.put_nowait, ev)) if with_steps else (lambda ev: None))
 
     def review():
         import tempfile
@@ -6065,26 +6357,40 @@ async def it_validation_plan(
                 raise ValueError("Review cancelled.")
             with tempfile.TemporaryDirectory(prefix="it-plan-") as tmp:
                 out = os.path.join(tmp, "plan.json")
+                plan_cmd, origin = _it_review_source(live, db_name, paths, tmp, left, proc, cmd, steps)
+                if left.is_set():
+                    raise ValueError("Review cancelled.")
+                steps.step("source", "now")
                 try:
-                    p = proc["p"] = subprocess.Popen(cmd + ["--plan", out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                                     env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                    p = proc["p"] = subprocess.Popen(plan_cmd + ["--plan", out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                     env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
                 except FileNotFoundError:
                     raise ValueError("Script or Python executable not found. Check it_validation config paths.")
+                said = []
+
+                def read_output():
+                    for raw in iter(p.stdout.readline, b""):
+                        said.append(raw.decode("utf-8", errors="replace"))
+                        steps.line(said[-1].rstrip())
+                reader = threading.Thread(target=read_output, name=f"it-review-{db_name}", daemon=True)
+                reader.start()
                 if left.is_set():   # left while it was starting
                     p.kill()
                 try:
-                    raw, _ = p.communicate(timeout=timeout)
+                    p.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
                     p.kill()
-                    p.communicate()
+                    p.wait()
                     raise ValueError(f"Reviewing {label} took longer than {int(timeout)}s. Start the run without "
                                      f"a review, or raise it_validation.plan_timeout_seconds.")
-                output = raw.decode("utf-8", errors="replace")
+                reader.join(timeout=10)
+                output = "".join(said)
                 if p.returncode != 0 or not os.path.exists(out):
                     logger.error(f"IT review of {db_name} failed (exit {p.returncode}):\n{output}")
                     raise ValueError(f"Couldn't review {label}: {_it_plan_failure(output)}")
                 with open(out, encoding="utf-8") as f:
                     plan = json.load(f)
+                plan["origin"] = origin
                 if any(p.get("status") != "READY" for p in plan.get("pipelines") or []):
                     logger.warning(f"IT review of {db_name}: some pipelines can't run. Script output:\n{output}")
                 return plan
@@ -6094,11 +6400,17 @@ async def it_validation_plan(
     async def stream():
         task = asyncio.ensure_future(asyncio.to_thread(review))
         try:
-            while True:
-                done, _ = await asyncio.wait({task}, timeout=_IT_PING)
-                if done:
-                    break
-                yield ": ping\n\n"
+            while not task.done():
+                step = asyncio.ensure_future(news.get())
+                await asyncio.wait({task, step}, timeout=_IT_PING, return_when=asyncio.FIRST_COMPLETED)
+                if step.done():
+                    yield _sse(step.result())
+                else:
+                    step.cancel()
+                    if not task.done():
+                        yield ": ping\n\n"
+            while not news.empty():
+                yield _sse(news.get_nowait())
             try:
                 plan = task.result()
             except ValueError as e:
@@ -6246,6 +6558,8 @@ def _start_background_warmers():
 def shutdown_event():
     """Close all connections on shutdown"""
     _it_shutdown()
+    if _pipeline_studio_shutdown:
+        _pipeline_studio_shutdown()   # stop and close the Pipeline Studio runs this server owns, don't leave them to the reaper
     shutdown_ingestion()
     if bdc_connection_manager and bdc_connection_manager.available:
         logger.info("Closing BDC Snowflake connections...")

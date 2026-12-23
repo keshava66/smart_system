@@ -82,7 +82,7 @@ const textWidth = (s, font = FONT) => {
 // First guess at a column width from its header and the first rows, so names
 // and values are readable without dragging every column open.
 function fitWidth(name, type, rows, colIndex, cap = 380, pad = 28) {
-  let w = Math.max(textWidth(name, `600 ${FONT}`) + 62, textWidth(type || '', '10.5px monospace') + 72);
+  let w = Math.max(textWidth(name, `600 ${FONT}`) + 62, textWidth(type || '', '10.5px JohnsonText, Arial, sans-serif') + 72);
   const sample = Math.min(rows.length, 60);
   for (let r = 0; r < sample; r += 1) {
     const v = rows[r]?.[colIndex];

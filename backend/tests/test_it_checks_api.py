@@ -217,7 +217,9 @@ def test_lift_revalidate_uses_the_lift_configs_snowflake_login(client, monkeypat
     which showed up as 'does not exist in Snowflake'. HAQ / Lift use their config's login."""
     sf_section = {"user": "SA-PRD-RDH-PROD", "role": ["ITS_APP_PROD_RDDW_RID_DEVELOPERS"]}
     conn = type("C", (), {"dsn": "liftdb:1433", "connect": lambda self: True, "disconnect": lambda self: None})()
-    monkeypatch.setattr(A, "_it_source_side", lambda key, schema: A._ConnectorSide(conn, "SQL Server", sf_section))
+    asked = []
+    monkeypatch.setattr(A, "_it_source_side", lambda key, schema, database='': asked.append(database)
+                        or A._ConnectorSide(conn, "SQL Server", sf_section))
     monkeypatch.setattr(A, "_pipeline_transformations", lambda name: {})
     opened, closed, used = [], [], []
 
@@ -236,6 +238,7 @@ def test_lift_revalidate_uses_the_lift_configs_snowflake_login(client, monkeypat
         "target_schema": "LIFT_CORE", "snowflake_table": "INTAKE_DATE_TRACKING", "source_db": "Lift_PROD"})
     assert r.status_code == 200, r.text
     assert opened == [sf_section] and isinstance(used[0], Sf) and closed == [1]
+    assert asked == [""]   # no database recorded for the table: the config's
 
 
 def test_merged_report_tags_each_table_with_its_source_database():
@@ -244,3 +247,52 @@ def test_merged_report_tags_each_table_with_its_source_database():
     merged = A._merge_reports([(json.dumps(run), None, None, "LIFT_PROD")])
     t = merged["pipeline_results"][0]["validation_results"]["table_validations"][0]
     assert t["_source_database"] == "LIFT_INTAKE" and t["_source_schema"] == "dbo"
+
+
+def test_merged_report_keeps_a_tables_own_database():
+    run = {"pipeline_results": [{"pipeline_name": "p", "source_schema": "dbo", "source_database": "LIFT",
+                                 "validation_results": {"table_validations": [
+                                     {"table_name": "T"}, {"table_name": "U", "source_database": "LIFT_INTAKE"}]}}]}
+    merged = A._merge_reports([(json.dumps(run), None, None, "LIFT_PROD")])
+    tv = merged["pipeline_results"][0]["validation_results"]["table_validations"]
+    assert [t["_source_database"] for t in tv] == ["LIFT", "LIFT_INTAKE"]
+
+
+def test_lift_revalidate_opens_the_database_the_run_read_the_table_from(monkeypatch, tmp_path):
+    sql = {"user": "svc", "password": "p", "jdbc_url": "jdbc:sqlserver://liftdb:1433;databaseName=LIFT"}
+    it_config(monkeypatch, tmp_path, lift={"sqlserver": {**sql, "databases": ["LIFT", "LIFT_INTAKE"]}})
+    assert A._it_source_side("LIFT_PROD", "dbo", "lift_intake").c.opts["database"] == "lift_intake"
+    assert A._it_source_side("LIFT_PROD", "dbo").c.opts["database"] == "LIFT"
+    with pytest.raises(A.HTTPException) as e:
+        A._it_source_side("LIFT_PROD", "dbo", "MASTER")   # not one of the config's databases
+    assert e.value.status_code == 400 and "MASTER" in e.value.detail
+    it_config(monkeypatch, tmp_path, lift={"sqlserver": sql})   # no list: whatever the run recorded
+    assert A._it_source_side("LIFT_PROD", "dbo", "LIFT_INTAKE").c.opts["database"] == "LIFT_INTAKE"
+
+
+def test_a_database_name_that_isnt_one_is_refused(monkeypatch, tmp_path):
+    it_config(monkeypatch, tmp_path, lift={"sqlserver": {"user": "svc", "password": "p",
+                                                         "jdbc_url": "jdbc:sqlserver://liftdb:1433;databaseName=LIFT"}})
+    with pytest.raises(A.HTTPException) as e:
+        A._it_source_side("LIFT_PROD", "dbo", "LIFT]; DROP")
+    assert e.value.status_code == 400
+
+
+def test_oracle_revalidate_ignores_the_service_name_it_is_sent(client, monkeypatch):
+    """Oracle tables carry their service name (orcl.its.jnj.com) as source_database; only SQL Server uses it."""
+    seen = []
+    monkeypatch.setattr(A, "get_oracle_config", lambda key: seen.append(key) or {"dsn": "orahost:1521/orcl.its.jnj.com"})
+    monkeypatch.setattr(A, "create_oracle_connection", lambda cfg: (_ for _ in ()).throw(ConnectionError("no db here")))
+    r = client.post("/dq/validate_single_table", json={
+        "pipeline_name": "p", "table_name": "T", "source_schema": "MGR", "target_database": "D",
+        "target_schema": "S", "snowflake_table": "T", "source_db": "INSIGHT7", "source_database": "orcl.its.jnj.com"})
+    assert seen == ["INSIGHT7"] and r.status_code == 502, r.text   # past the name checks, on to the Oracle connection
+
+
+def test_run_list_marks_pipeline_studio_saves(client, monkeypatch):
+    from datetime import datetime
+    when = datetime(2026, 12, 21, 16, 0)
+    pool_answering(monkeypatch, [(when, when, "LIFT", 3, "pipeline_validation", "RND_RID_Lift_Views"),
+                                 (when, when, "LIFT", 240, None, None)])
+    runs = client.get("/dq/validation_report_dates").json()["runs"]
+    assert [(r["studio"], r["pipeline"], r["tables"]) for r in runs] == [(True, "RND_RID_Lift_Views", 3), (False, None, 240)]

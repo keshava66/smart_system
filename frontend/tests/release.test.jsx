@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import tailwind from '../tailwind.config.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const repo = resolve(process.cwd(), '..'); // vitest runs from frontend/
@@ -455,6 +456,20 @@ describe('Reduce motion setting', () => {
       });
     expect(hits).toEqual([]);
     expect(read('frontend/src/main.jsx')).toContain("import './utils/motion'");
+  });
+});
+
+// ------------------------------------------------------------------ fonts
+
+describe('fonts', () => {
+  it('uses JohnsonText and JohnsonDisplay only (Arial is there for when they fail to load)', () => {
+    const other = /ui-monospace|SFMono|Menlo|Consolas|Cascadia|Courier|JetBrains|(?<![\w-])monospace|Segoe UI|system-ui|Georgia|Roboto|['"]Inter['"]|Times New Roman|Verdana|Tahoma|["']Johnson (?:Text|Display)["']|(?<!sans-)(?<![\w-])serif(?=[;'"`}])|fonts\.googleapis|(?:px|font-family:|fontFamily:)\s*['"]?Arial/;
+    const hits = ['frontend/src', 'frontend/public'].flatMap((dir) => readdirSync(resolve(repo, dir), { recursive: true })
+      .filter((f) => /\.(jsx?|css|svg|html)$/.test(f))
+      .filter((f) => { const text = readFileSync(resolve(repo, dir, f), 'utf8'); return other.test(text) || (f.endsWith('.svg') && text.includes('<text')); }));
+    expect(hits).toEqual([]);
+    const { fontFamily } = tailwind.theme.extend;
+    expect([fontFamily.sans, fontFamily.serif, fontFamily.mono].map((x) => x[0])).toEqual(['JohnsonText', 'JohnsonDisplay', 'JohnsonText']);
   });
 });
 

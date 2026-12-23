@@ -316,6 +316,7 @@ function DataQualityEngine() {
         target_schema:   table.target_schema,
         snowflake_table: table.snowflake_table,
         source_db:       table.source_db || '',
+        source_database: table.source_database || '', // the database the run read it from (Lift: LIFT / LIFT_INTAKE)
       },
     });
     if (!data?.success || !data.validation_result) throw new Error(data?.message || data?.detail || 'Validation failed');

@@ -163,9 +163,12 @@ def normalize_origin(pipeline: dict) -> dict:
                   "exclusions": [e.get("tableExclusionPattern") for e in ents if e.get("tableExclusionPattern")]}
     elif fam == "oracle_cdc":
         ents = [e for e in _json_list(_cfg(cfg, "Schematableconfigs", "Tables")) if isinstance(e, dict)]
-        if ents:
-            tc = {"schema": ents[0].get("schema") or "", "tablePatterns": [e.get("table") or "%" for e in ents],
-                  "exclusions": [e.get("excludePattern") for e in ents if e.get("excludePattern")]}
+        if ents:   # one schema per pipeline: the first one's rules only, so they never match another schema's tables
+            schema = ents[0].get("schema") or ""
+            own = [e for e in ents if (e.get("schema") or "").upper() == schema.upper()]
+            tc = {"schema": schema, "tablePatterns": [e.get("table") or "%" for e in own],
+                  "exclusions": [e.get("excludePattern") for e in own if e.get("excludePattern")],
+                  "otherSchemas": sorted({e["schema"] for e in ents if e not in own and e.get("schema")})}
     elif fam == "mysql_binlog":
         inc = [x.strip() for x in str(_cfg(cfg, "Includetables", "Include Tables") or "").split(",") if x.strip()]
         ign = [x.strip() for x in str(_cfg(cfg, "Ignoretables", "Ignore Tables") or "").split(",") if x.strip()]
@@ -176,6 +179,7 @@ def normalize_origin(pipeline: dict) -> dict:
     if tc is not None:
         tc.update({"_discover": fam, "isTablePatternListProvided": False, "tablePatternList": []})
         cfg["Tableconfigs"] = json.dumps([tc])
+        s["technology"] = "JDBC/Database"   # the script only looks for tables in stages of this kind
     return p
 
 
@@ -242,7 +246,9 @@ def parse_sqlserver_url(url: str) -> dict:
 
 
 def sqlserver_settings(cfg: dict, url: str = "") -> dict:
-    """Where and how to connect: the validation config's 'sqlserver' section first, then the pipeline's own URL."""
+    """Where and how to connect: the validation config's 'sqlserver' section first, then the pipeline's own URL.
+    The database is the exception. A pipeline that names its database reads that one (two Lift pipelines can read LIFT and
+    LIFT_INTAKE on the same server), and the config's database is the default for pipelines that don't."""
     s = cfg or {}
     own = parse_sqlserver_url(s.get("jdbc_url") or "")
     pipe = parse_sqlserver_url(url)
@@ -255,7 +261,7 @@ def sqlserver_settings(cfg: dict, url: str = "") -> dict:
         "host": s.get("host") or pick("host"),
         "port": int(s.get("port") or pick("port") or 1433),
         "instance": s.get("instance") or pick("instance"),
-        "database": s.get("database") or pick("database"),
+        "database": pipe.get("database") or s.get("database") or own.get("database"),
         # Windows (NTLM) login: domain from the config or the URL's domain=...
         "domain": s.get("domain") or (props.get("domain") if (integrated or ntlm) else None),
         "trusted": bool(s.get("trusted")),   # sign in as the account the portal runs under (Windows only)
@@ -264,6 +270,22 @@ def sqlserver_settings(cfg: dict, url: str = "") -> dict:
         "driver_jar": s.get("driver_jar"),
         "jdbc_url": s.get("jdbc_url") or url,
     }
+
+
+def sqlserver_databases(cfg: dict, first: str = None) -> list:
+    """The databases a pipeline's tables are looked for in, in order: its own database (`first`), then the
+    config's 'databases' list (sqlserver.databases, e.g. ["LIFT", "LIFT_INTAKE"]). Case-insensitive, no repeats."""
+    out = []
+    for d in [first, *((cfg or {}).get("databases") or [])]:
+        d = (d or "").strip() if isinstance(d, str) else ""
+        if d and d.lower() not in (x.lower() for x in out):
+            out.append(d)
+    return out
+
+
+def _bracket(name: str) -> str:
+    """[name] for T-SQL, with ] doubled."""
+    return "[" + name.replace("]", "]]") + "]"
 
 
 _LOB = {"text": "CLOB", "ntext": "CLOB", "xml": "CLOB", "image": "BLOB", "geography": "BLOB",
@@ -342,7 +364,34 @@ def sqlserver_connector(v):
     Connection settings live on the class (`opts`, from sqlserver_settings) - one pipeline per run."""
 
     class SQLServerConnector(v.OracleConnector):
-        opts: dict = {}
+        opts: dict = {}   # sqlserver_settings(); "table_db": {TABLE: database} for tables read from another database
+
+        @classmethod
+        def database_name(cls, dsn, schema):
+            """The SQL Server database this pipeline's connection opens (the report's source database)."""
+            return cls.opts.get("database") or ""
+
+        @classmethod
+        def table_database(cls, table):
+            """The database a table is read from: its own when it lives in another one, else the pipeline's."""
+            return (cls.opts.get("table_db") or {}).get((table or "").upper()) or cls.opts.get("database") or ""
+
+        def _other_db(self, table):
+            """The database `table` lives in when that's not the connection's own, else None."""
+            return (self.opts.get("table_db") or {}).get((table or "").upper())
+
+        def table_ref(self, table):
+            """How the validation queries name the table: "schema"."table", or "database"."schema"."table"."""
+            db = self._other_db(table)
+            return f'"{db}"."{self.schema}"."{table}"' if db else f'"{self.schema}"."{table}"'
+
+        @classmethod
+        def server_name(cls, dsn):
+            """host[\\instance]:port, for the report."""
+            o = cls.opts
+            if not o.get("host"):
+                return dsn or ""
+            return f"{o['host']}{chr(92) + o['instance'] if o.get('instance') else ''}:{o.get('port') or 1433}"
 
         def connect(self):
             o = self.opts
@@ -429,11 +478,12 @@ def sqlserver_connector(v):
                 self.last_activity = time.time()
 
         def get_columns(self, table_name):
-            rows = self._rows("""SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
-                                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION""",
+            db = self._other_db(table_name)
+            rows = self._rows(f"""SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM {_bracket(db) + '.' if db else ''}INFORMATION_SCHEMA.COLUMNS
+                                  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION""",
                               (self.schema, table_name))
             if not rows:
-                raise Exception(f"Table {table_name} not found in schema {self.schema}")
+                raise Exception(f"Table {table_name} not found in schema {self.schema}" + (f" of database {db}" if db else ""))
             return [{"name": r[0], "type": _ss_type(r[1]), "nullable": r[2] == "YES"} for r in rows]
 
         def get_columns_from_query(self, query):
@@ -481,41 +531,47 @@ def sqlserver_connector(v):
         def get_constraints(self, table_name):
             out = {"primary_keys": [], "unique_constraints": [], "check_constraints": [],
                    "not_null_columns": [], "foreign_keys": []}
-            obj = "OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?))"
-            p = (self.schema, table_name)
+            db = self._other_db(table_name)
+            # a table in another database has its catalog views and object id there
+            obj = ("OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?) + '.' + QUOTENAME(?))" if db
+                   else "OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?))")
+            p = (db, self.schema, table_name) if db else (self.schema, table_name)
+            sys_ = f"{_bracket(db)}.sys" if db else "sys"
+            ref_name = f"OBJECT_NAME(fk.referenced_object_id, DB_ID('{db.replace(chr(39), chr(39) * 2)}'))" if db \
+                else "OBJECT_NAME(fk.referenced_object_id)"
             try:
                 # names upper-cased like Oracle's, so they compare with Snowflake's
                 out["primary_keys"] = [r[0].upper() for r in self._rows(f"""
-                    SELECT c.name FROM sys.indexes i
-                    JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-                    JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                    SELECT c.name FROM {sys_}.indexes i
+                    JOIN {sys_}.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                    JOIN {sys_}.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
                     WHERE i.object_id = {obj} AND i.is_primary_key = 1 AND ic.is_included_column = 0
                     ORDER BY ic.key_ordinal""", p)]
                 uniq = {}
                 for name, col in self._rows(f"""
-                        SELECT i.name, c.name FROM sys.indexes i
-                        JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-                        JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                        SELECT i.name, c.name FROM {sys_}.indexes i
+                        JOIN {sys_}.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                        JOIN {sys_}.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
                         WHERE i.object_id = {obj} AND i.is_unique = 1 AND i.is_primary_key = 0 AND ic.is_included_column = 0
                         ORDER BY i.name, ic.key_ordinal""", p):
                     uniq.setdefault(name, []).append(col.upper())
                 out["unique_constraints"] = [{"name": n, "columns": c} for n, c in uniq.items()]
                 out["not_null_columns"] = [r[0].upper() for r in self._rows(
-                    f"SELECT name FROM sys.columns WHERE object_id = {obj} AND is_nullable = 0 ORDER BY column_id", p)]
+                    f"SELECT name FROM {sys_}.columns WHERE object_id = {obj} AND is_nullable = 0 ORDER BY column_id", p)]
                 fks = {}
                 for name, col, rt, rc in self._rows(f"""
-                        SELECT fk.name, pc.name, OBJECT_NAME(fk.referenced_object_id), rc.name
-                        FROM sys.foreign_keys fk
-                        JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
-                        JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
-                        JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+                        SELECT fk.name, pc.name, {ref_name}, rc.name
+                        FROM {sys_}.foreign_keys fk
+                        JOIN {sys_}.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
+                        JOIN {sys_}.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+                        JOIN {sys_}.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
                         WHERE fk.parent_object_id = {obj} ORDER BY fk.name, fkc.constraint_column_id""", p):
                     fk = fks.setdefault(name, {"columns": [], "referenced_table": rt, "referenced_columns": []})
                     fk["columns"].append(col.upper())
                     fk["referenced_columns"].append(rc.upper())
                 out["foreign_keys"] = [{"name": n, **f} for n, f in fks.items()]
                 out["check_constraints"] = [{"name": n, "condition": c} for n, c in self._rows(
-                    f"SELECT name, definition FROM sys.check_constraints WHERE parent_object_id = {obj}", p)]
+                    f"SELECT name, definition FROM {sys_}.check_constraints WHERE parent_object_id = {obj}", p)]
             except Exception as e:
                 v.log_detailed_error(f"SQL Server - Failed to get constraints for table {table_name}", e,
                                      {"Table": table_name, "Schema": self.schema})
@@ -592,6 +648,15 @@ def _mariadb_connector(v):
 
     class MariaDBConnector(v.OracleConnector):
         use_ssl = False   # set per pipeline from the JDBC URL (useSSL=true) or config 'ssl'
+
+        @classmethod
+        def database_name(cls, dsn, schema):
+            """In MariaDB the database is the schema."""
+            return schema or ""
+
+        @classmethod
+        def server_name(cls, dsn):
+            return dsn or ""   # host:port
         def __init__(self, user, password, dsn, schema):
             super().__init__(user, password, dsn, schema)
             host, _, port = dsn.rpartition(":")
@@ -834,6 +899,7 @@ def _discover(p, src, tcs, connector_cls, creds):
     for n in notes:
         say(f"ℹ️  {n}")
     schema, tables, others = pick_schema(pairs, tc.get("schema") or "")
+    others = sorted({*others, *(tc.get("otherSchemas") or [])})
     if others:   # the script validates one schema per pipeline
         say(f"   ⚠️  The pipeline also reads schema(s) {', '.join(others)} - only {schema} is validated in this run")
     say(f"ℹ️  {FAMILY_LABEL.get(tc['_discover'])}: validating {len(tables)} table(s) in {schema or '?'}")
@@ -860,6 +926,7 @@ def _discover(p, src, tcs, connector_cls, creds):
         say(f"   Snowflake names: {'prefix + ' if '${' in names and names.split('${')[0].strip() else ''}table name"
               f"{' (upper case)' if upper else ''}")
         break
+    p["_other_schemas"] = others
     p["_table_map"] = mapping   # exact names; the script's suffix matching could pick the wrong table
     tc.update(schema=schema, tablePatternList=tables, isTablePatternListProvided=True)
     cfg["Tableconfigs"] = json.dumps(tcs)
@@ -905,15 +972,103 @@ def prepare_sqlserver(pipeline: dict, config: dict, url: str, report_user, base,
         return {"error": "SQL Server host unknown - set 'jdbc_url' (jdbc:sqlserver://host:1433;databaseName=DB) "
                          "in the config's 'sqlserver' section" + hint}
     user = m.get("user") or report_user
-    cls = type(base.__name__, (base,), {"opts": o})   # own subclass: parallel pipelines never share settings
+    dbs = sqlserver_databases(m, o["database"])
+    if dbs and not o["database"]:
+        o = {**o, "database": dbs[0]}   # no database named anywhere, so the first in the config's list
+
+    def make(db, table_db=None):   # own subclass, so parallel pipelines never share settings
+        return type(base.__name__, (base,), {"opts": {**o, "database": db, "table_db": dict(table_db or {})}})
     say(f"  🗄️  SQL Server source: {o['host']}{chr(92) + o['instance'] if o['instance'] else ''}:{o['port']} "
         f"database {o['database'] or '(login default)'} via {o['driver']}"
-        f"{', Windows login ' + o['domain'] + chr(92) + str(user) if o['domain'] else ''}{', encrypted' if o['encrypt'] else ''}")
+        f"{', Windows login ' + o['domain'] + chr(92) + str(user) if o['domain'] else ''}{', encrypted' if o['encrypt'] else ''}"
+        + (f"; also looks in {', '.join(dbs[1:])}" if len(dbs) > 1 else ""))
     # trusted login sends no user/password; the script still wants both filled in
     cfg = {**config, "oracle": {"username": user or "(trusted)", "password": m.get("password") or "(trusted)",
                                 "dsn": f"{o['host']}:{o['port']}"}}
-    p = _prepare(_follow_table_switch(_prepare(pipeline, "dbo", "(SQL Server default)"), cls, cfg["oracle"]), None)
+    first = _prepare(pipeline, "dbo", "(SQL Server default)")
+    cls = make(o["database"])
+    p = _prepare(_follow_table_switch(_prepare(first, None), cls, cfg["oracle"]), None)   # the switch edits in place
+    if len(dbs) > 1:
+        p, cls = _place_tables(first, p, cls, dbs, make, cfg["oracle"])
     return {"p": p, "cfg": cfg, "cls": cls}
+
+
+def _table_config(p):
+    """(source stage configuration, its table configs) or (None, None) for a query-based pipeline."""
+    src = next((x for x in (p.get("pipeline_flow") or {}).get("sources") or [] if (x.get("configuration") or {}).get("Tableconfigs")), None)
+    return (src["configuration"], json.loads(src["configuration"]["Tableconfigs"])) if src else (None, None)
+
+
+def _tables_in(connector_cls, creds, schema):
+    """Upper-cased table and view names in `schema` of the connector's database, or None if it can't be reached."""
+    conn = connector_cls(creds["username"], creds["password"], creds["dsn"], schema)
+    if not conn.connect():
+        return None
+    try:
+        return {t.upper() for t in conn.get_all_tables()}
+    except Exception as e:   # e.g. the login can't open that database
+        say(f"   ⚠️  Couldn't list tables in {connector_cls.opts.get('database')}: {type(e).__name__}: {e}")
+        return None
+    finally:
+        conn.disconnect()
+
+
+def _place_tables(first, p, cls, dbs, make, creds):
+    """Lift's tables live in more than one database on the same server (LIFT, LIFT_INTAKE). Find each pipeline
+    table in the databases listed in sqlserver.databases, in order, when it isn't in the pipeline's own.
+    - a pipeline that reads its tables from the source (table pattern, CDC) and finds none in its database moves
+      to the first database where it finds some;
+    - otherwise each table missing from the pipeline's database is read from the first other database that has it
+      (all of them in one other database: the pipeline moves there).
+    Tables that are in none of them stay in the list, so the run reports them as not found."""
+    _, tcs = _table_config(first)
+    if not tcs:
+        return p, cls   # query-based, the query says where to read
+    reads_source = tcs[0].get("isTablePatternListProvided") is False
+    schema = tcs[0].get("schema") or "dbo"
+    _, now = _table_config(p)
+    tables = (now[0].get("tablePatternList") if now else None) or []
+    if reads_source:   # the tables came from the database itself
+        if tables:
+            return p, cls
+        for db in dbs[1:]:
+            moved = make(db)
+            q = _prepare(_follow_table_switch(_prepare(first, None), moved, creds), None)
+            _, qt = _table_config(q)
+            if qt and qt[0].get("tablePatternList"):
+                say(f"ℹ️  No matching tables in {dbs[0]}. This pipeline's tables are in {db}, reading them there")
+                return q, moved
+        return p, cls
+    if not tables:
+        return p, cls
+    here = _tables_in(cls, creds, schema) or set()   # can't open it, same as none of the tables being there
+    missing = [t for t in tables if t.upper() not in here]
+    if not missing:
+        return p, cls
+    placed = {}
+    for db in dbs[1:]:
+        if not missing:
+            break
+        there = _tables_in(make(db), creds, schema)
+        for t in list(missing) if there else []:
+            if t.upper() in there:
+                placed[t.upper()] = db
+                missing.remove(t)
+    if not placed:
+        say(f"   ⚠️  {len(missing)} table(s) aren't in {schema} of {', '.join(dbs)}: {', '.join(missing[:10])}"
+            + (" ..." if len(missing) > 10 else ""))
+        return p, cls
+    homes = set(placed.values())
+    if len(placed) == len(tables) and len(homes) == 1:
+        (db,) = homes
+        say(f"ℹ️  None of this pipeline's tables are in {dbs[0]}. All {len(tables)} are in {db}, reading them there")
+        return p, make(db)
+    say(f"ℹ️  {len(placed)} of this pipeline's tables aren't in {dbs[0]}, reading them from "
+        + ", ".join(f"{db} ({sum(1 for v in placed.values() if v == db)})" for db in sorted(homes)))
+    if missing:
+        say(f"   ⚠️  {len(missing)} table(s) are in none of {', '.join(dbs)}: {', '.join(missing[:10])}"
+            + (" ..." if len(missing) > 10 else ""))
+    return p, make(dbs[0], placed)
 
 
 def prepare_mariadb(pipeline: dict, config: dict, url: str, report_user, base, hint: str = "") -> dict:
@@ -933,14 +1088,21 @@ def prepare_mariadb(pipeline: dict, config: dict, url: str, report_user, base, h
     return {"p": p, "cfg": cfg, "cls": cls}
 
 
+def prepare_oracle(pipeline: dict, config: dict, base) -> dict:
+    """Same for Oracle. The script reads the login itself, so only the tables need settling."""
+    p = _prepare(_follow_table_switch(_prepare(pipeline, None), base, config.get("oracle")), None)
+    return {"p": p, "cfg": config, "cls": base}
+
+
 class Source:
-    """The IT run's non-Oracle source. prepare() runs once per pipeline, from parallel threads."""
+    """The IT run's source. prepare() runs once per pipeline, from parallel threads."""
 
     def __init__(self, v, kind):
         global say
         say = v.print_safe   # keeps parallel pipelines' lines whole
         self.kind, self.label = kind, LABELS[kind]
-        self.base = sqlserver_connector(v) if kind == "sqlserver" else _mariadb_connector(v)
+        self.base = (v.OracleConnector if kind == "oracle" else
+                     sqlserver_connector(v) if kind == "sqlserver" else _mariadb_connector(v))
 
     def prepare(self, pipeline: dict, config: dict) -> dict:
         """{"p": pipeline, "cfg": config, "cls": connector class} ready for the script, or {"error": message}."""
@@ -950,5 +1112,7 @@ class Source:
             return {"error": f"Pipeline reads {LABELS[kind]} but this validation config is for {self.label}"}
         if kind not in SUPPORTED:
             url = ""   # files / S3 / unknown origin: nothing to take from it, the config decides
+        if self.kind == "oracle":
+            return prepare_oracle(pipeline, config, self.base)
         prepare = prepare_sqlserver if self.kind == "sqlserver" else prepare_mariadb
         return prepare(pipeline, config, url, report_user, self.base)

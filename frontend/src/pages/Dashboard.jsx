@@ -603,7 +603,7 @@ const ResultList = ({ groups, flat, query, active, setActive, onPick }) => {
           >
             <span className="shd-tile"><Ico src={e.tool.icon} /></span>
             <span className="shd-tt"><b><Highlight text={e.label} query={query} /></b><small>{e.sub}</small></span>
-            <span className="shd-ent">↵</span>
+            <span className="shd-ent">Enter</span>
           </button>
         );
       })}
@@ -707,7 +707,7 @@ const CommandPalette = ({ entries, onClose, onLaunch }) => {
         </div>
         <div className="shd-pal-foot">
           <span><span className="shd-kbd">↑↓</span>navigate</span>
-          <span><span className="shd-kbd">↵</span>open</span>
+          <span><span className="shd-kbd">Enter</span>open</span>
           <span><span className="shd-kbd">esc</span>close</span>
         </div>
       </div>
@@ -939,7 +939,7 @@ const ShortcutsPanel = () => (
     <div className="shd-keys">
       <div className="shd-keyrow">Search every tool and section<span className="shd-kbd">{isMac ? '⌘ K' : 'Ctrl K'}</span></div>
       <div className="shd-keyrow">Move through results<span className="shd-kbd">↑ ↓</span></div>
-      <div className="shd-keyrow">Open the highlighted result<span className="shd-kbd">↵ Enter</span></div>
+      <div className="shd-keyrow">Open the highlighted result<span className="shd-kbd">Enter</span></div>
       <div className="shd-keyrow">Close any dialog<span className="shd-kbd">Esc</span></div>
     </div>
     <div className="shd-gov">

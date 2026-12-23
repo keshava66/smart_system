@@ -16,12 +16,13 @@
     "ssl": false
   },
 
-  "_comment_sqlserver": "LIFT. Windows login: give the domain (or keep domain=NA in jdbc_url) and the user without it. jdbc_url optional - blank uses the pipeline's own URL (CDC pipelines keep theirs in a resource file, so set it or capture it on the page). host / port / database / instance override parts of the URL. driver: pymssql (pip install pymssql) or jdbc (needs Java, pip install jaydebeapi JPype1, and driver_jar = path to the mssql-jdbc .jar). trusted: true signs in as the account the portal runs under (Windows) instead of user/password. encrypt: true forces TLS (needs pymssql 2.3+).",
+  "_comment_sqlserver": "LIFT. Windows login: give the domain (or keep domain=NA in jdbc_url) and the user without it. jdbc_url is optional, blank uses the pipeline's own URL (CDC pipelines keep theirs in a resource file, so set it or capture it on the page). host / port / instance override parts of the URL; database is the default for pipelines that don't name theirs (a pipeline's own database wins). databases: other databases on the same server to look for a table in when it isn't in the pipeline's own, in order. driver: pymssql (pip install pymssql) or jdbc (needs Java, pip install jaydebeapi JPype1, and driver_jar = path to the mssql-jdbc .jar). trusted: true signs in as the account the portal runs under (Windows) instead of user/password. encrypt: true forces TLS (needs pymssql 2.3+).",
   "sqlserver": {
     "user": "SA--SA-PRD-LIFT-INTA",
     "password": "",
     "domain": "NA",
     "jdbc_url": "jdbc:sqlserver://OPCITSNAW01EP:1433;databaseName=LIFT;encrypt=true;trustServerCertificate=true",
+    "databases": ["LIFT", "LIFT_INTAKE"],
     "driver": "pymssql",
     "driver_jar": "",
     "trusted": false,

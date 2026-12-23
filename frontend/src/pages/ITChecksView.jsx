@@ -5,6 +5,7 @@ import './ITChecks.css';
 import Arrow from '../components/Arrow';
 import { BreadcrumbSlot } from '../components/Breadcrumbs';
 import { reducedMotion } from '../utils/motion';
+import { clusterSize, createField, dotColor, DOT_ORDER, dotStatuses, tablesPerDot } from './dqe/crystalField';
 
 // Icon sprite. Paths are the J&J icon set (same art as /public/icons) inlined so they
 // can take currentColor. Rendered once at the top of the page.
@@ -103,7 +104,7 @@ function HoverTips() {
     const show = (e) => {
       const el = find(e);
       const text = el?.getAttribute('data-tip');
-      setTip(text ? { text, rect: el.getBoundingClientRect() } : null);
+      setTip(text ? { text, rect: el.getBoundingClientRect(), el } : null);
     };
     const out = (e) => { const el = find(e); if (el && !el.contains(e.relatedTarget)) setTip(null); };
     const hide = () => setTip(null);
@@ -124,6 +125,19 @@ function HoverTips() {
       window.removeEventListener('resize', hide);
     };
   }, []);
+  // the element under the pointer can change its tip (a button that becomes ready) or go away
+  useEffect(() => {
+    const el = tip?.el;
+    if (!el || typeof MutationObserver === 'undefined') return undefined;
+    const sync = () => {
+      const text = el.isConnected ? el.getAttribute('data-tip') : null;
+      setTip((t) => (t?.el !== el ? t : text ? (text === t.text ? t : { ...t, text }) : null));
+    };
+    const mo = new MutationObserver(sync);
+    mo.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
+    if (el.parentNode) mo.observe(el.parentNode, { childList: true });
+    return () => mo.disconnect();
+  }, [tip?.el]);
   useFloating(boxRef, tip?.rect, 6);
   return <div ref={boxRef} className={`hovertip${tip ? ' show' : ''}`} role="tooltip">{tip?.text}</div>;
 }
@@ -179,7 +193,7 @@ function toTime(s) {
   return Number.isNaN(t) ? 0 : t;
 }
 function ago(ts) {
-  if (!ts) return '—';
+  if (!ts) return '-';
   const m = Math.round((Date.now() - ts) / 60e3);
   if (m < 1) return 'just now';
   if (m < 60) return `${m}m ago`;
@@ -219,14 +233,19 @@ const abbr = (src) => (src === 'Insight7' ? 'I7' : src === 'RIMDocs' ? 'RD' : sr
 
 // ─── review before a run ─────────────────────────────────────────────────────
 // One source's review (POST /api/it-validation-plan, answered as a stream because listing tables can
-// take minutes). Resolves with { label, source_type, pipelines: [{ status, source_*, snowflake_*, tables }] }.
-function fetchReview(db) {
+// take minutes). onStep gets what the server is doing meanwhile: { step, state, ... } (RX_READ_STEPS). Resolves with { label, source_type, origin, pipelines: [{ status, source_*, snowflake_*, tables }] }.
+// origin: { kind: 'streamsets', selection, matched, extracted } when the pipelines were read from StreamSets just now,
+// { kind: 'file', path, matched, extracted, stale } when the report file says which ones: they're read from StreamSets too,
+// but for the `stale` [{ name, reason }], validated from the file's saved copy. Either can have `added` [{ id, name }], pipelines
+// only earlier runs knew about, `not_added` [{ name, reason }], and `unchecked` when the earlier runs couldn't be read.
+function fetchReview(db, onStep) {
   let es;
   const promise = new Promise((resolve, reject) => {
-    es = apiEventSource('/api/it-validation-plan', { method: 'POST', body: { db } });
+    es = apiEventSource('/api/it-validation-plan', { method: 'POST', body: { db, steps: true } });
     es.onmessage = (e) => {
       let d;
       try { d = JSON.parse(e.data); } catch { return; }
+      if (d.type === 'step') { onStep(d); return; }
       es.close();
       if (d.type === 'plan') resolve(d); else reject(new Error(d.message || 'The review failed'));
     };
@@ -239,71 +258,546 @@ function fetchReview(db) {
 const dotted = (...parts) => parts.filter(Boolean).join('.');
 // A source can start once its review answered and at least one pipeline is ready.
 const reviewReady = (r) => r?.status === 'ready' && r.plan.pipelines.some((p) => p.status === 'READY');
-const REVIEW_SHOWN = 8; // tables listed per pipeline before "Show all"
+const REVIEW_SHOWN = 300; // tables listed per pipeline before "Show all"
+const RX_STEPS = ['Sources', 'Review', 'Run'];
+const rxN = (n, one) => `${fmt(n)} ${one}${n === 1 ? '' : 's'}`;
+// not found on one side (or both). A table read from another database was found, so it only gets a tag
+const rxMissing = (t) => t.in_source === false || t.in_snowflake === false;
+const rxTone = (v) => (v == null ? 'none' : v >= 0.95 ? 'ok' : v >= 0.7 ? 'warn' : 'bad');
 
-function ReviewPipeline({ p, engine }) {
-  const [all, setAll] = useState(false);
-  const tables = p.tables || [];
-  const shown = all ? tables : tables.slice(0, REVIEW_SHOWN);
-  if (p.status !== 'READY') {
-    return (
-      <div className="rv-p bad">
-        <small data-tip={p.pipeline_name}>{p.pipeline_name}</small>
-        <p><Ico n="alert" />{p.error || "This pipeline can't be validated"}</p>
-      </div>
-    );
-  }
+// go[i]: what a click on step i does, or null when it can't be opened from here (tip[i] says why)
+function RxSteps({ at, go, tip }) {
   return (
-    <div className="rv-p">
-      <small data-tip={p.pipeline_name}>{p.pipeline_name}</small>
-      <div className="rv-where">
-        <span><em>{engine}</em><b className="mono">{dotted(...new Set([p.source_database, p.source_schema]))}</b></span>
-        <Ico n="arrow" />
-        <span><em>Snowflake</em><b className="mono">{dotted(p.snowflake_database, p.snowflake_schema)}</b></span>
+    <ol className="rx-steps" aria-label="Steps">
+      {RX_STEPS.map((s, i) => (
+        <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>
+          {i === at ? s : <button type="button" disabled={!go[i]} onClick={go[i] || undefined} data-tip={tip[i]}>{s}</button>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// middle and radius of `el` inside `root`, from layout only (a dialog still scaling in doesn't skew it)
+function placeIn(el, root) {
+  let x = 0, y = 0;
+  for (let e = el; e && e !== root; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+  return { x: x + el.offsetWidth / 2, y: y + el.offsetHeight / 2, r: el.offsetWidth / 2 };
+}
+
+/**
+ * Runs the crystal picture behind a stage while `active`. The stage marks where things go with empty
+ * elements: [data-disc="<source>"] for each cluster and [data-core] for the crystal, so the layout
+ * stays in CSS and the drawing follows it at any size.
+ */
+function useCrystal(stageRef, { active, sources, picked }) {
+  const field = useRef(null);
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!active || !stage || typeof ResizeObserver === 'undefined') return undefined;
+    const f = createField(stage.querySelector('canvas'), { sources });
+    if (!f) return undefined;
+    field.current = f;
+    if (pickedRef.current?.length) f.setPicked(pickedRef.current, { instant: true });
+    const measure = () => {
+      const core = stage.querySelector('[data-core]');
+      if (!core?.offsetWidth) return;
+      f.measure({ w: stage.clientWidth, h: stage.clientHeight, core: placeIn(core, stage),
+        src: Object.fromEntries([...stage.querySelectorAll('[data-disc]')].map((el) => [el.dataset.disc, placeIn(el, stage)])) });
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(stage);
+    stage.querySelectorAll('[data-disc], [data-core]').forEach((el) => ro.observe(el));
+    measure();
+    return () => { ro.disconnect(); f.destroy(); field.current = null; };
+  }, [stageRef, active, sources]);
+  const key = picked?.join('|');
+  useEffect(() => { field.current?.setPicked(pickedRef.current || []); }, [key]);
+  return field;
+}
+
+// a figure that counts up or down to its new value
+function RxCount({ value }) {
+  const ref = useRef(null);
+  const shown = useRef(value);
+  useLayoutEffect(() => {
+    const from = shown.current, el = ref.current;
+    if (from === value || reducedMotion()) { shown.current = value; return undefined; }
+    let raf = 0;
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, now - t0) / 1300);
+      shown.current = Math.round(from + (value - from) * (1 - (1 - t) ** 3));
+      el.textContent = fmt(shown.current);
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    el.textContent = fmt(from);
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span className="big" ref={ref}>{fmt(value)}</span>;
+}
+
+// Step 1. Every table is a dot. Pick a source and its tables fly to Snowflake and grow the crystal.
+// A run also takes the pipelines earlier runs validated, so a last run that covered fewer doesn't lower the count.
+function RxStage({ active, sel, onToggle, last, health, counts, statuses }) {
+  const stageRef = useRef(null);
+  const tables = useMemo(() => Object.fromEntries(RUN_DBS.map((d) => [d.id, Math.max(last[d.label]?.tables || 0, counts[d.label] || 0)])), [last, counts]);
+  const per = tablesPerDot(Object.values(tables));
+  const sources = useMemo(() => RUN_DBS.map((d) => ({ id: d.id, dots: dotStatuses(tables[d.id], statuses[d.label], per) })), [tables, statuses, per]);
+  const biggest = Math.max(...Object.values(tables));
+  // the color key: only results these sources have, those that share a gray under one name
+  const key = useMemo(() => {
+    const seen = new Set(sources.flatMap((x) => x.dots));
+    const by = new Map();
+    [...DOT_ORDER, 'UNKNOWN'].filter((k) => seen.has(k)).forEach((k) => {
+      const name = k === 'UNKNOWN' ? 'No result yet' : LABEL[k];
+      by.set(dotColor(k), by.has(dotColor(k)) ? `${by.get(dotColor(k))} / ${name.toLowerCase()}` : name);
+    });
+    return [...by];
+  }, [sources]);
+  const picked = RUN_DBS.filter((d) => sel[d.id]);
+  const field = useCrystal(stageRef, { active, sources, picked: picked.map((d) => d.id) });
+  const inbound = picked.reduce((t, d) => t + tables[d.id], 0);
+  const unknown = picked.filter((d) => !tables[d.id]).map((d) => d.label);
+  const look = (e) => {
+    const b = stageRef.current.getBoundingClientRect();
+    field.current?.look(((e.clientX - b.left) / b.width) * 2 - 1, ((e.clientY - b.top) / b.height) * 2 - 1);
+  };
+  return (
+    <div className="rx-stage" ref={stageRef} onPointerMove={look} onPointerLeave={() => field.current?.look(0, 0)}>
+      <canvas aria-hidden="true" />
+      <div className="rx-nodes" role="group" aria-label="Sources">
+        {RUN_DBS.map((d, i) => {
+          const on = !!sel[d.id];
+          const lr = last[d.label];
+          const v = counts[d.label] ? health[d.label] : null;
+          const point = (id) => () => field.current?.setHover(id);
+          return (
+            <button type="button" key={d.id} className={`rx-node-s ${i < RUN_DBS.length / 2 ? 'l' : 'r'}${on ? ' on' : ''}`} aria-pressed={on}
+              onClick={() => onToggle(d.id)} onPointerEnter={point(d.id)} onPointerLeave={point(null)} onFocus={point(d.id)} onBlur={point(null)}>
+              <span className={`rx-disc${tables[d.id] ? '' : ' empty'}`} data-disc={d.id} style={{ '--k': clusterSize(tables[d.id], biggest) }}><Tick on={on} /></span>
+              <span className="rx-lab">
+                <SrcIco src={d.label} />
+                <span className="tx"><b>{d.label}</b><span>{engineOf(d.label)}</span></span>
+                <span className="fig">
+                  <b className={rxTone(v)}>{v == null ? '-' : `${Math.round(v * 100)}%`}</b>
+                  <span>{v == null ? 'no results yet' : 'in sync'}</span>
+                </span>
+                <span className="when" data-tip={lr?.tables != null ? `${rxN(lr.tables, 'table')} in its last full run` : undefined}>
+                  {lr ? `Last run ${ago(lr.at)}` : 'Never run from here'}
+                </span>
+              </span>
+            </button>
+          );
+        })}
       </div>
-      <ul className="rv-list" aria-label={`Tables in ${p.pipeline_name}`}>
-        {shown.map((t) => (
-          <li key={`${t.source}|${t.snowflake}`}>
-            <span className="mono" data-tip={t.source}>{t.source}</span>
-            <Ico n="arrow" />
-            <span className="mono" data-tip={t.snowflake}>{t.snowflake}</span>
-            <span className="rv-tags">
-              {t.in_source === false && <i className="rv-tag warn">not in {engine}</i>}
-              {t.in_snowflake === false && <i className="rv-tag bad">not in Snowflake</i>}
+      <div className={`rx-target${picked.length ? ' on' : ''}`}>
+        <span className="rx-core" data-core="" aria-hidden="true" />
+        {picked.length ? (
+          <>
+            {inbound > 0 && <RxCount value={inbound} />}
+            <span className="cap">
+              {inbound > 0 && <>{inbound === 1 ? 'table' : 'tables'} to check against <b>Snowflake</b></>}
+              {unknown.length > 0 && <>{inbound > 0 ? ', plus ' : ''}{unknown.join(' and ')}{inbound > 0 ? ', not counted until its first run' : ' has no run yet, so its tables are counted when it starts'}</>}
             </span>
-          </li>
-        ))}
-      </ul>
-      {tables.length > REVIEW_SHOWN && (
-        <button type="button" className="btn sm ghost" onClick={() => setAll((v) => !v)}>
-          {all ? 'Show fewer' : `Show all ${fmt(tables.length)} tables`}
-        </button>
-      )}
+          </>
+        ) : <><b className="ask">Pick your sources</b><span className="cap">Their tables gather here to be checked against <b>Snowflake</b></span></>}
+      </div>
+      <p className="rx-key">{per === 1 ? 'Each dot is a table' : `Each dot is up to ${per} tables`}{key.map(([color, name]) => <span key={name}><i style={{ background: color }} />{name}</span>)}</p>
     </div>
   );
 }
 
-function ReviewSource({ label, r }) {
-  const engine = engineOf(label);
-  const head = (sub, cls = '') => (
-    <div className="rv-h"><SrcIco src={label} /><div className="tx"><b>{label}</b><span className={cls}>{sub}</span></div></div>
-  );
-  if (r.status === 'loading') return <div className="rv">{head(<><Ico n="refresh" className="spin" />Connecting to {engine} and Snowflake, listing tables…</>)}</div>;
-  if (r.status === 'error') return <div className="rv bad">{head(<>{r.error} This source won't run.</>, 'bad-t')}</div>;
-  const ready = r.plan.pipelines.filter((p) => p.status === 'READY');
-  const tables = ready.flatMap((p) => p.tables || []);
-  const noSf = tables.filter((t) => t.in_snowflake === false).length;
-  const noSrc = tables.filter((t) => t.in_source === false).length;
-  const failed = r.plan.pipelines.length - ready.length;
-  const sub = [
-    `${fmt(tables.length)} table${tables.length === 1 ? '' : 's'} in ${fmt(ready.length)} pipeline${ready.length === 1 ? '' : 's'}`,
-    noSf && `${fmt(noSf)} not in Snowflake`, noSrc && `${fmt(noSrc)} not in ${engine}`,
-    failed && `${fmt(failed)} pipeline${failed === 1 ? '' : 's'} can't run`,
-  ].filter(Boolean).join(' · ');
+// What the server does before the review is ready, in order. Each gives [text, note] for its state
+// (undefined = not there yet). StreamSets only shows when something is read from it.
+const RX_READ_STEPS = [
+  ['runs', (s) => (s?.state === 'done' ? ['Checked earlier runs', s.pipelines ? `${rxN(s.pipelines, 'pipeline')} known` : 'nothing saved yet']
+    : s?.state === 'warn' ? ["Couldn't read earlier runs", 'going on without them'] : ['Checking earlier runs'])],
+  ['streamsets', (s) => (s?.state === 'done' ? ['Read from StreamSets', rxN(s.pipelines, 'pipeline')]
+    : s?.state === 'warn' ? (s.of ? ['Read from StreamSets', `${s.pipelines} of ${rxN(s.of, 'pipeline')}`] : ["Couldn't read from StreamSets", 'using the report file'])
+      : ['Reading from StreamSets', s?.of ? rxN(s.of, 'pipeline') : undefined])],
+  ['source', (s, engine) => [`${{ now: 'Connecting', done: 'Connected', bad: "Couldn't connect" }[s?.state] || 'Connect'} to ${engine}`]],
+  ['snowflake', (s) => [`${{ now: 'Connecting', done: 'Connected', bad: "Couldn't connect" }[s?.state] || 'Connect'} to Snowflake`]],
+  ['tables', (s) => (s ? ['Listing the tables', s.done ? `${fmt(s.tables)} so far${s.of > 1 ? `, ${s.done} of ${s.of} pipelines` : ''}` : undefined] : ['List the tables'])],
+];
+
+// While a source is being read. The picture follows the real steps: a side calls out while it's connecting, its line
+// fills in once it has, and with both connected the tables come in from both ends.
+function RxReading({ label, engine, since, steps }) {
+  // a source's "auto_add": false skips the look at earlier runs
+  const shown = RX_READ_STEPS.filter(([id]) => steps?.[id] || (id !== 'streamsets' && (id !== 'runs' || !steps)));
+  const src = steps ? steps.source?.state || 'wait' : 'now', sf = steps ? steps.snowflake?.state || 'wait' : 'now';
+  const end = (state) => (state === 'done' || state === 'bad') && <i className={`mark ${state}`}><Ico n={state === 'done' ? 'check' : 'x'} /></i>;
   return (
-    <div className={`rv${ready.length ? '' : ' bad'}`}>
-      {head(ready.length ? sub : `Nothing to validate: ${sub}`, ready.length ? '' : 'bad-t')}
-      {r.plan.pipelines.map((p) => <ReviewPipeline key={`${p.pipeline_number}|${p.pipeline_name}`} p={p} engine={engine} />)}
+    <div className="rx-scan" role="status">
+      <div className={`rx-link${steps?.tables ? ' both' : ''}`} aria-hidden="true">
+        <span className={`end src ${src}`}><span className="rx-pod"><SrcIco src={label} />{end(src)}</span>{engine}</span>
+        <span className={`wire ${src}`} />
+        <span className="hub"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1-1" /></svg></span>
+        <span className={`wire sf ${sf}`} />
+        <span className={`end sf ${sf}`}><span className="rx-pod"><svg><use href="#itc-sf" /></svg>{end(sf)}</span>Snowflake</span>
+      </div>
+      <b>Reading {label} <RxClock since={since} /></b>
+      {steps ? (
+        <ol className="rx-todo">
+          {shown.map(([id, say]) => {
+            const s = steps[id];
+            const [text, note] = say(s, engine);
+            return (
+              <li key={id} className={s?.state || 'wait'}>
+                <i aria-hidden="true">{s?.state === 'done' ? <Ico n="check" /> : s?.state === 'warn' ? <Ico n="alert" /> : s?.state === 'bad' ? <Ico n="x" /> : null}</i>
+                {text}{note && <span>{note}</span>}
+              </li>
+            );
+          })}
+        </ol>
+      ) : <p>Connecting to {engine} and Snowflake, reading the pipelines and listing every table on both sides. Nothing is compared yet.</p>}
+    </div>
+  );
+}
+
+// seconds since the review of a source started
+function RxClock({ since }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const s = Math.max(0, Math.round((Date.now() - since) / 1000));
+  return <span className="rx-clock" aria-hidden="true">{s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}</span>;
+}
+
+// what a set of pipelines holds
+function rxCount(pipelines) {
+  const ready = pipelines.filter((p) => p.status === 'READY');
+  const tables = ready.flatMap((p) => p.tables || []);
+  return {
+    ready: ready.length, failed: pipelines.length - ready.length, tables: tables.length,
+    noSf: tables.filter((t) => t.in_snowflake === false).length,
+    noSrc: tables.filter((t) => t.in_source === false).length,
+    other: tables.filter((t) => t.source_database).length,
+    missing: tables.filter(rxMissing).length,   // each table once: one can be missing on both sides
+  };
+}
+const rxSummary = (r) => (r?.status === 'ready' ? rxCount(r.plan.pipelines) : null);
+
+const rxPipeKey = (p) => `${p.pipeline_number}|${p.pipeline_name}`;
+// StreamSets names are long and have no spaces: let them wrap after an underscore
+const wrapName = (name) => String(name).split(/(?<=_)/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+
+// Left side of the review: the sources, and under the open one its pipelines
+function RxSide({ review, active, onPick, pipe, onPipe, skip, onSkip }) {
+  const many = Object.keys(review).length > 1;
+  const ref = useRef(null);
+  // on small screens this is one row to swipe: the picked source, with its pipelines after it, comes to the front
+  useEffect(() => { ref.current.querySelector('.rx-src.on')?.scrollIntoView?.({ block: 'nearest', inline: 'start' }); }, [active]);
+  return (
+    <nav className="rx-side" aria-label="Sources and pipelines" ref={ref}>
+      {Object.keys(review).map((d) => {
+        const r = review[d];
+        const label = RUN_DBS.find((x) => x.id === d)?.label || d;
+        const s = rxSummary(r);
+        const ok = reviewReady(r);
+        const on = active === d;
+        const state = r.status === 'loading' ? 'scan' : ok ? 'ok' : 'bad';
+        const origin = r.plan?.origin;
+        const pipelines = r.plan?.pipelines || [];
+        return (
+          <section key={d} className={`rx-src ${state}${on ? ' on' : ''}${skip.has(d) ? ' off' : ''}`}>
+            <div className="rx-src-h">
+              <button type="button" className="rx-src-b" onClick={() => { onPick(d); onPipe(null); }} aria-current={on ? 'true' : undefined}>
+                <SrcIco src={label} />
+                <span className="tx">
+                  <b>{label}</b>
+                  <span>{r.status === 'loading' ? <>Reading <RxClock since={r.since} /></>
+                    : r.status === 'error' ? "Can't run" : ok ? `${rxN(s.tables, 'table')}, ${rxN(s.ready, 'pipeline')}` : 'Nothing to validate'}</span>
+                </span>
+              </button>
+              {ok && <RxAdded label={label} origin={origin} />}
+              {ok && many && (
+                <label className="rx-sw" data-tip={skip.has(d) ? 'Not in this run' : 'In this run'}>
+                  <input type="checkbox" checked={!skip.has(d)} onChange={() => onSkip(d)} aria-label={`Include ${label} in the run`} />
+                  <i />
+                </label>
+              )}
+            </div>
+            {on && origin && (
+              <p className="rx-origin">{origin.extracted > 0 || origin.kind === 'streamsets'
+                ? <><i />{origin.extracted === origin.matched ? 'Read live from StreamSets' : `${fmt(origin.extracted)} of ${fmt(origin.matched)} read live from StreamSets`}</>
+                : 'From the saved report file'}</p>
+            )}
+            {on && pipelines.length > 0 && (
+              <ul className="rx-plist">
+                {pipelines.length > 1 && (
+                  <li><button type="button" className={`rx-p${pipe === null ? ' on' : ''}`} aria-pressed={pipe === null} onClick={() => onPipe(null)}>
+                    <b>All pipelines</b><span className="n">{fmt(s.tables)}</span>
+                  </button></li>
+                )}
+                {pipelines.map((p) => {
+                  const c = rxCount([p]);
+                  const key = rxPipeKey(p);
+                  const one = pipelines.length === 1 || pipe === key;
+                  return (
+                    <li key={key}><button type="button" className={`rx-p${one ? ' on' : ''}`} aria-pressed={one} onClick={() => onPipe(key)}>
+                      <b>{wrapName(p.pipeline_name)}</b>
+                      {p.status === 'READY' && <span className="n">{fmt(c.tables)}</span>}
+                      {p.status !== 'READY' ? <em className="bad">Can&apos;t run</em> : c.missing > 0 && <em>{fmt(c.missing)} not found</em>}
+                    </button></li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </nav>
+  );
+}
+
+const rxCell = (t) => (t.in_snowflake === false ? 'bad' : t.in_source === false ? 'warn' : t.source_database ? 'info' : '');
+const rxKey = (p, t) => `${p.pipeline_number}|${t.source}|${t.snowflake}`;
+
+// A honeycomb with one cell per table in view, in the order of the list. The ones a filter or search leaves out fade, and
+// a click goes to the table's row. Mouse only, the list has the same tables for keyboards and screen readers.
+function RxMap({ pipelines, engine, picks, onJump }) {
+  const ref = useRef(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const cells = pipelines.flatMap((p) => (p.tables || []).map((t) => ({ p, t })));
+  // every other row sits half a cell in, and the cells stretch a little so the widest row fills the width
+  const size = (cells.length > 600 ? 12 : cells.length > 120 ? 20 : 26) * (width < 500 ? 0.62 : 1);
+  const cols = Math.max(1, Math.floor(width / size - 0.5));
+  const w = width / (cols + 0.5);
+  const rows = Math.ceil(cells.length / cols);
+  return (
+    <div className="rx-map" aria-hidden="true" ref={ref}>
+      <div style={{ '--w': `${w}px`, height: w * (rows * 0.866 + 0.289) }}>
+        {cells.map(({ p, t }, i) => {
+          const row = Math.floor(i / cols);
+          return (
+            <i key={`${rxKey(p, t)}|${i}`} className={`${rxCell(t)}${picks(t) ? '' : ' dim'}`} data-tip={`${t.source}: ${rxWhy(t, engine) || 'found on both sides'}`}
+              style={{ left: w * ((i % cols) + (row % 2) / 2), top: w * row * 0.866 }} onClick={() => onJump(rxKey(p, t))} />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+// for buttons that go away when pressed: keeps the keyboard in the dialog
+const rxKeepFocus = (e) => e.currentTarget.closest('.rx-pane')?.focus();
+const rxWhy = (t, engine) => [t.in_snowflake === false && 'not in Snowflake', t.in_source === false && `not in ${engine}`,
+  t.source_database && `read from ${t.source_database}`].filter(Boolean).join(', ');
+
+// the same for one pipeline, next to its name
+function rxNote(p, label, origin) {
+  const where = rxOriginNote(p, label, origin);
+  if (!p.other_schemas?.length) return where;
+  return <>{where}<p><b>Only {p.source_schema} is validated.</b> This pipeline also reads {p.other_schemas.join(', ')}.</p></>;
+}
+function rxOriginNote(p, label, origin) {
+  const where = origin?.kind === 'streamsets' ? 'config' : 'report file';
+  const old = origin?.stale?.find((x) => x.name === p.pipeline_name);
+  if (old) return <p><b>Not read from StreamSets.</b> The copy saved in the {label} report file is used, which can be old. Reason: {old.reason}</p>;
+  return origin?.added?.some((x) => x.name === p.pipeline_name)
+    ? <p><b>Added for you.</b> It isn&apos;t in the {label} {where}, but earlier runs validated it.</p> : null;
+}
+
+// where a pipeline reads and writes
+function RxRoute({ p, engine }) {
+  return (
+    <span className="rx-route">
+      <span data-tip={p.source_server ? `Server ${p.source_server}` : undefined}>{engine} <b>{dotted(...new Set([p.source_database, p.source_schema]))}</b></span>
+      <Ico n="arrow" />
+      <span>Snowflake <b>{dotted(p.snowflake_database, p.snowflake_schema)}</b></span>
+    </span>
+  );
+}
+
+// One pipeline's tables. `titled`: several are listed, so each says its name and databases above its tables.
+function RxGroup({ p, engine, tables, titled, jump, note }) {
+  const [all, setAll] = useState(false);
+  const listRef = useRef(null);
+  // a cell of the map was clicked: show as far as its row, then go there
+  const jumpAt = jump ? tables.findIndex((t) => rxKey(p, t) === jump.key) : -1;
+  useEffect(() => {
+    if (jumpAt < 0) return undefined;
+    if (jumpAt >= REVIEW_SHOWN) setAll(true);
+    const t = setTimeout(() => listRef.current?.querySelector('.hit')?.scrollIntoView?.({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }), 30);
+    return () => clearTimeout(t);
+  }, [jumpAt, jump]);
+  const shown = all ? tables : tables.slice(0, REVIEW_SHOWN);
+  return (
+    <section className="rx-grp">
+      {titled && (
+        <header><b data-tip={p.pipeline_name}>{p.pipeline_name}</b>{note && <RxWarn label={`About ${p.pipeline_name}`}>{note}</RxWarn>}{p.status === 'READY' && <RxRoute p={p} engine={engine} />}</header>
+      )}
+      {p.status !== 'READY' ? <p className="rx-cant"><Ico n="alert" />{p.error || "This pipeline can't be validated"}</p> : (
+        <ol ref={listRef} aria-label={`Tables in ${p.pipeline_name}`}>
+          {shown.map((t, i) => (
+            <li key={`${t.source}|${t.snowflake}`} className={`rx-row${rxMissing(t) ? ' miss' : ''}${jumpAt === i ? ' hit' : ''}`}>
+              <span className="ix">{i + 1}</span>
+              <span className={`nm${t.in_source === false ? ' gone' : ''}`} data-tip={t.source}>{t.source}</span>
+              <Ico n="arrow" />
+              <span className={`nm${t.in_snowflake === false ? ' gone' : ''}`} data-tip={t.snowflake}>{t.snowflake}</span>
+              <span className="st">
+                {t.in_snowflake === false && <i className="bad">Not in Snowflake</i>}
+                {t.in_source === false && <i className="warn">Not in {engine}</i>}
+                {t.source_database && <i className="info" data-tip="Not in the pipeline's own database, read from this one">From {t.source_database}</i>}
+                {!rxCell(t) && <i className="ok"><Ico n="check" />Found</i>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {tables.length > shown.length && <button type="button" className="rx-more" onClick={(e) => { rxKeepFocus(e); setAll(true); }}>Show all {fmt(tables.length)} tables</button>}
+    </section>
+  );
+}
+
+// A warning icon that opens its message: on hover or focus, and a click keeps it open (Esc or a click elsewhere closes it).
+function RxWarn({ label, children }) {
+  const [rect, setRect] = useState(null);
+  const [pinned, setPinned] = useState(false);
+  const ref = useRef(null);
+  const boxRef = useRef(null);
+  useFloating(boxRef, rect, 6);
+  const show = () => setRect(ref.current.firstChild.getBoundingClientRect());
+  const close = () => { setRect(null); setPinned(false); };
+  const shown = !!rect;
+  useEffect(() => {
+    if (!shown) return undefined;
+    const away = (e) => { if (!ref.current?.contains(e.target)) close(); };
+    document.addEventListener('pointerdown', away);
+    window.addEventListener('scroll', away, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      window.removeEventListener('scroll', away, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [shown]);
+  return (
+    <span className="rx-warn" ref={ref} onMouseEnter={show} onMouseLeave={() => !pinned && close()} onFocus={show}
+      onBlur={(e) => { if (!ref.current.contains(e.relatedTarget)) close(); }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && shown) { e.stopPropagation(); close(); } }}>
+      <button type="button" aria-label={label} aria-expanded={shown} onClick={() => { if (pinned) close(); else { show(); setPinned(true); } }}><Ico n="alert" /></button>
+      <span className={`rx-warn-box${shown ? ' show' : ''}`} ref={boxRef} role="status">{shown && children}</span>
+    </span>
+  );
+}
+
+// Everything to know about where the pipelines came from, next to the source: ones read from an old saved copy, and ones the config leaves
+// out but earlier runs validated (added to this run, or why they couldn't be).
+function RxAdded({ label, origin }) {
+  const { added = [], not_added: lost = [], stale = [], unchecked } = origin || {};
+  if (!added.length && !lost.length && !stale.length && !unchecked) return null;
+  const where = origin.kind === 'streamsets' ? 'config' : 'report file';
+  return (
+    <RxWarn label={`About the pipelines of ${label}`}>
+        {stale.length > 0 && (
+          <>
+            <p><b>{rxN(stale.length, 'pipeline')} not read from StreamSets.</b> The copy saved in the {label} report file is used, which can be old.</p>
+            <ul>{stale.slice(0, 5).map((p) => <li key={p.name}>{p.name}: {p.reason}</li>)}{stale.length > 5 && <li>and {stale.length - 5} more</li>}</ul>
+          </>
+        )}
+        {added.length > 0 && (
+          <>
+            <p><b>{rxN(added.length, 'pipeline')} added for you.</b> {added.length === 1 ? 'It isn\'t' : 'They aren\'t'} in the {label} {where}, but earlier runs validated {added.length === 1 ? 'it' : 'them'}.</p>
+            <ul>{added.map((p) => <li key={p.id}>{p.name}</li>)}</ul>
+          </>
+        )}
+        {lost.length > 0 && (
+          <>
+            <p><b>{rxN(lost.length, 'pipeline')} from earlier runs left out.</b></p>
+            <ul>{lost.map((p) => <li key={p.name}>{p.name}: {p.reason}</li>)}</ul>
+          </>
+        )}
+        {unchecked && <p><b>Couldn't check earlier runs.</b> Pipelines missing from the {label} {where} aren't added.</p>}
+    </RxWarn>
+  );
+}
+
+function RxPane({ label, r, pipe, onRetry }) {
+  const engine = engineOf(label);
+  const [q, setQ] = useState('');
+  const [only, setOnly] = useState('all');   // which tables: all, or one of the kinds below
+  const [jump, setJump] = useState(null);
+  const listRef = useRef(null);
+  const jumpTo = useCallback((key) => { setQ(''); setOnly('all'); setJump({ key }); }, []);
+  // another pipeline or filter starts at its top
+  useEffect(() => { if (listRef.current) listRef.current.scrollTop = 0; }, [pipe, only]);
+  if (r.status === 'loading') return <div className="rx-pane" tabIndex={-1}><RxReading label={label} engine={engine} since={r.since} steps={r.steps} /></div>;
+  if (r.status === 'error') {
+    return (
+      <div className="rx-pane" tabIndex={-1}>
+        <div className="rx-fail" role="alert">
+          <Ico n="alert" />
+          <b>{label} can't run</b>
+          <p>{r.error}</p>
+          <button type="button" className="btn sm" onClick={(e) => { rxKeepFocus(e); onRetry(); }}><Ico n="refresh" />Review again</button>
+        </div>
+      </div>
+    );
+  }
+  const { origin } = r.plan;
+  const inView = pipe === null ? r.plan.pipelines : r.plan.pipelines.filter((p) => rxPipeKey(p) === pipe);
+  const single = inView.length === 1 ? inView[0] : null;
+  const s = rxCount(inView);
+  const kinds = [
+    ['all', 'All', s.tables, () => true], ['bad', 'Not in Snowflake', s.noSf, (t) => t.in_snowflake === false],
+    ['warn', `Not in ${engine}`, s.noSrc, (t) => t.in_source === false], ['info', 'From another database', s.other, (t) => !!t.source_database],
+  ].filter(([k, , n]) => k === 'all' || n);
+  const kind = kinds.find(([k]) => k === only) || kinds[0];   // the picked kind can be missing in another pipeline
+  const ql = q.trim().toLowerCase();
+  const narrowed = kind[0] !== 'all' || !!ql;
+  const picks = (t) => kind[3](t) && (!ql || `${t.source} ${t.snowflake}`.toLowerCase().includes(ql));
+  const groups = inView.map((p) => ({ p, tables: (p.status === 'READY' && p.tables ? p.tables : []).filter(picks) }))
+    .filter((g) => g.tables.length || !narrowed);
+  const note = single && rxNote(single, label, origin);
+  return (
+    <div className="rx-pane" tabIndex={-1}>
+      <header className="rx-top">
+        <div className="rx-top-t">
+          <h4>{single ? wrapName(single.pipeline_name) : 'All pipelines'}{note && <RxWarn label={`About ${single.pipeline_name}`}>{note}</RxWarn>}</h4>
+          {single?.status === 'READY' ? <RxRoute p={single} engine={engine} /> : <span className="rx-route">{single ? "Can't run" : `${engine} to Snowflake, ${rxN(s.ready, 'pipeline')}${s.failed ? ` and ${fmt(s.failed)} that can't run` : ''}`}</span>}
+        </div>
+        {s.tables > 0 && (
+          <label className="rx-q">
+            <Ico n="search" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tables" aria-label="Search tables" autoComplete="off" spellCheck={false} />
+            {q && <button type="button" className="clr" onClick={(e) => { rxKeepFocus(e); setQ(''); }} aria-label="Clear search"><Ico n="x" /></button>}
+          </label>
+        )}
+      </header>
+      {s.tables > 0 && (
+        <div className="rx-tabs" role="group" aria-label="Show">
+          {kinds.map(([k, text, n]) => (
+            <button type="button" key={k} className={`${k}${kind[0] === k ? ' on' : ''}`} aria-pressed={kind[0] === k} onClick={() => setOnly(k)}>
+              {k !== 'all' && <i />}{text}<b>{fmt(n)}</b>
+            </button>
+          ))}
+          {!s.missing && <span className="rx-fine"><Ico n="check" />Every table is on both sides</span>}
+        </div>
+      )}
+      {s.tables > 0 && <RxMap pipelines={inView.filter((p) => p.status === 'READY')} engine={engine} picks={picks} onJump={jumpTo} />}
+      <div className="rx-list" ref={listRef}>
+        {s.tables > 0 && <div className="rx-cols" aria-hidden="true"><span>#</span><span>{engine} table</span><span /><span>Snowflake table</span><span>Status</span></div>}
+        {groups.map(({ p, tables }) => (
+          <RxGroup key={rxPipeKey(p)} p={p} engine={engine} tables={tables} titled={!single} jump={jump} note={rxNote(p, label, origin)} />
+        ))}
+        {!groups.length && (
+          <div className="rx-none">No table matches{ql ? ` "${q.trim()}"` : ''}{kind[0] !== 'all' ? ` in "${kind[1]}"` : ''}.
+            <button type="button" className="btn sm" onClick={(e) => { rxKeepFocus(e); setQ(''); setOnly('all'); }}>Show all tables</button></div>
+        )}
+      </div>
     </div>
   );
 }
@@ -346,45 +840,57 @@ function csvCell(v) {
 }
 
 // ─── filters ─────────────────────────────────────────────────────────────────
-const EMPTY_F = { srcSchema: [], srcTable: [], srcCol: [], tgtDb: [], tgtSchema: [], tgtTable: [], tgtCol: [] };
+// Cascading filters. Every list offers only values that still have tables under all the other picks (source and
+// Snowflake narrow each other), with how many tables each would show. Within one filter, picks are OR; across
+// filters, AND. Column lists wait for a table pick on their side, since every table can have hundreds of columns.
+const EMPTY_F = { srcPipe: [], srcDb: [], srcSchema: [], srcTable: [], srcCol: [], tgtDb: [], tgtSchema: [], tgtTable: [], tgtCol: [] };
 const F_ORDER = Object.keys(EMPTY_F);
+const colsOf = (t) => (t.column_statistics || []).map((c) => c.column_name);
 const F_DEFS = {
-  srcSchema: { label: 'Schema' },
-  srcTable: { label: 'Table', needs: 'srcSchema' },
-  srcCol: { label: 'Columns', needs: 'srcTable' },
-  tgtDb: { label: 'Database' },
-  tgtSchema: { label: 'Schema', needs: 'tgtDb' },
-  tgtTable: { label: 'Table', needs: 'tgtSchema' },
-  tgtCol: { label: 'Columns', needs: 'tgtTable' },
+  srcPipe: { label: 'Pipeline', chip: 'Pipeline', of: (t) => [t.pipeline_name] },
+  srcDb: { label: 'Database', chip: 'Source database', of: (t) => [t.source_database] },
+  srcSchema: { label: 'Schema', chip: 'Source schema', of: (t) => [t.source_schema] },
+  srcTable: { label: 'Table', chip: 'Source table', of: (t) => [t.table_name] },
+  srcCol: { label: 'Columns', chip: 'Source column', of: colsOf, needs: 'srcTable' },
+  tgtDb: { label: 'Database', chip: 'Snowflake database', of: (t) => [t.target_database] },
+  tgtSchema: { label: 'Schema', chip: 'Snowflake schema', of: (t) => [t.target_schema] },
+  tgtTable: { label: 'Table', chip: 'Snowflake table', of: (t) => [t.snowflake_table] },
+  tgtCol: { label: 'Columns', chip: 'Snowflake column', of: colsOf, needs: 'tgtTable' },
 };
-const colNames = (list) => uniq(list.flatMap((t) => (t.column_statistics || []).map((c) => c.column_name)));
+const F_SIDES = [['src', ['srcPipe', 'srcDb', 'srcSchema', 'srcTable', 'srcCol']], ['tgt', ['tgtDb', 'tgtSchema', 'tgtTable', 'tgtCol']]];
+const realValue = (v) => v != null && v !== '' && v !== 'Unknown';
 
-// Options for one dropdown, given the rest of the filter state. Each level only
-// offers values that exist under the parent selection (same cascade as before).
-function optionsFor(key, f, tables, db) {
-  const inDb = db === 'all' ? tables : tables.filter((t) => t._src === db);
-  const bySrc = inDb.filter((t) =>
-    (!f.srcSchema.length || f.srcSchema.includes(t.source_schema)) &&
-    (!f.srcTable.length || f.srcTable.includes(t.table_name)));
-  switch (key) {
-    case 'srcSchema': return uniq(inDb.map((t) => t.source_schema));
-    case 'srcTable': return f.srcSchema.length ? uniq(inDb.filter((t) => f.srcSchema.includes(t.source_schema)).map((t) => t.table_name)) : [];
-    case 'srcCol': return f.srcTable.length ? colNames(inDb.filter((t) => f.srcTable.includes(t.table_name))) : [];
-    case 'tgtDb': return uniq(bySrc.map((t) => t.target_database));
-    case 'tgtSchema': return f.tgtDb.length ? uniq(bySrc.filter((t) => f.tgtDb.includes(t.target_database)).map((t) => t.target_schema)) : [];
-    case 'tgtTable': return f.tgtSchema.length ? uniq(bySrc.filter((t) => f.tgtDb.includes(t.target_database) && f.tgtSchema.includes(t.target_schema)).map((t) => t.snowflake_table)) : [];
-    case 'tgtCol': return f.tgtTable.length ? colNames(bySrc.filter((t) => f.tgtTable.includes(t.snowflake_table))) : [];
-    default: return [];
-  }
+// does table t pass every filter (but `skip`)?
+function passes(t, f, skip) {
+  return F_ORDER.every((k) => k === skip || !f[k].length || F_DEFS[k].of(t).some((v) => f[k].includes(v)));
 }
-// drop any selection that's no longer reachable from its parents
-function prune(f, tables, db) {
-  const next = { ...f };
-  F_ORDER.forEach((k) => {
-    if (!next[k].length) return;
-    const ok = new Set(optionsFor(k, next, tables, db));
-    next[k] = next[k].filter((v) => ok.has(v));
+// One filter's choices under every other pick and the source picked above the table: [[value, tables], ...]
+function optionsFor(key, f, tables, db) {
+  const need = F_DEFS[key].needs;
+  if (need && !f[need].length) return [];
+  const n = new Map();
+  tables.forEach((t) => {
+    if ((db !== 'all' && t._src !== db) || !passes(t, f, key)) return;
+    new Set(F_DEFS[key].of(t)).forEach((v) => { if (realValue(v)) n.set(v, (n.get(v) || 0) + 1); });
   });
+  return [...n].sort((x, y) => x[0].localeCompare(y[0]));
+}
+// Drop picks nothing matches any more (after other picks, a source change or new results). Repeated until
+// stable: dropping one pick can free or rule out values in another filter.
+function prune(f, tables, db) {
+  let next = { ...f };
+  for (let round = 0; round < F_ORDER.length; round += 1) {
+    let changed = false;
+    const fixed = { ...next };
+    F_ORDER.forEach((k) => {
+      if (!fixed[k].length) return;
+      const ok = new Set(optionsFor(k, fixed, tables, db).map(([v]) => v));
+      const kept = fixed[k].filter((v) => ok.has(v));
+      if (kept.length !== fixed[k].length) { fixed[k] = kept; changed = true; }
+    });
+    next = fixed;
+    if (!changed) break;
+  }
   return next;
 }
 
@@ -715,7 +1221,7 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
       <canvas ref={canvasRef} />
       {sources.map((src, i) => {
         const p = health[src] ?? 1;
-        const tone = p >= 0.9 ? ['var(--green)', 'var(--green-soft)'] : p >= 0.8 ? ['var(--orange)', 'var(--orange-soft)'] : ['var(--red)', 'var(--red-soft)'];
+        const tone = p >= 0.9 ? ['var(--green-ink)', 'var(--green-soft)'] : p >= 0.8 ? ['var(--orange-ink)', 'var(--orange-soft)'] : ['var(--red-ink)', 'var(--red-soft)'];
         const top = n === 1 ? 50 : 18 + (64 * i) / (n - 1);
         return (
           <button key={src} type="button" ref={(el) => { nodeRefs.current[src] = el; }}
@@ -726,7 +1232,7 @@ function FlowZone({ sources, health, srcCounts, activeDb, onPickDb, sfSub, child
             data-tip={activeDb === src ? 'Showing only this source. Click to show all' : `Show only ${src}`}>
             <SrcIco src={src} />
             <div><b>{src}</b><small>{engineOf(src)} · {fmt(srcCounts[src] || 0)} table{srcCounts[src] === 1 ? '' : 's'}</small></div>
-            <span className="npct" style={{ color: tone[0], background: tone[1] }}>{srcCounts[src] ? `${Math.round(p * 100)}%` : '–'}</span>
+            <span className="npct" style={{ color: tone[0], background: tone[1] }}>{srcCounts[src] ? `${Math.round(p * 100)}%` : '-'}</span>
             {activeDb === src && <span className="npick" aria-hidden="true"><Ico n="check" /></span>}
           </button>
         );
@@ -760,14 +1266,16 @@ function Tile({ def, n, total, active, onClick, loading, failed }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // Filter dropdown
 // ═══════════════════════════════════════════════════════════════════════════════
+// options: [[value, tables], ...], each value with how many tables it would show
 function MultiSelect({ id, label, options, selected, onChange, disabled, blockedText, open, setOpen }) {
   const [q, setQ] = useState('');
   const inputRef = useRef(null);
   useEffect(() => {
     if (open) { setQ(''); setTimeout(() => inputRef.current?.focus(), 20); }
   }, [open]);
-  const shown = q ? options.filter((o) => o.toLowerCase().includes(q.toLowerCase())) : options;
-  const all = options.length > 0 && selected.length === options.length;
+  const values = options.map(([o]) => o);
+  const shown = q ? options.filter(([o]) => o.toLowerCase().includes(q.toLowerCase())) : options;
+  const all = values.length > 0 && values.every((o) => selected.includes(o));
   return (
     <div className={`ms${open ? ' open' : ''}`}>
       <label>{label}</label>
@@ -783,18 +1291,18 @@ function MultiSelect({ id, label, options, selected, onChange, disabled, blocked
         <div className="ms-pop">
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${label.toLowerCase()}…`} autoComplete="off" spellCheck={false} />
           {options.length > 1 && (
-            <button type="button" className="ms-all" onClick={() => onChange(all ? [] : options)}>{all ? '− Deselect all' : '+ Select all'}</button>
+            <button type="button" className="ms-all" onClick={() => onChange(all ? [] : values)}>{all ? '− Deselect all' : '+ Select all'}</button>
           )}
           <div className="ms-list">
-            {shown.length ? shown.map((o) => {
+            {shown.length ? shown.map(([o, n]) => {
               const on = selected.includes(o);
               return (
                 <button type="button" key={o} className={`ms-opt${on ? ' on' : ''}`} aria-pressed={on}
                   onClick={() => onChange(on ? selected.filter((x) => x !== o) : [...selected, o])}>
-                  <Tick on={on} />{o}
+                  <Tick on={on} /><span className="ms-v">{o}</span><span className="ms-n" data-tip={`${n} table${n === 1 ? '' : 's'}`}>{fmt(n)}</span>
                 </button>
               );
-            }) : <div className="ms-empty">Nothing matches</div>}
+            }) : <div className="ms-empty">{options.length ? 'Nothing matches' : 'Nothing left under the other picks'}</div>}
           </div>
         </div>
       )}
@@ -847,8 +1355,8 @@ function ColumnDetails({ tables, columns }) {
               {stats.map((s) => (
                 <tr key={s.column_name}>
                   <td><b>{s.column_name}</b></td>
-                  <td className="t">{[...s.src].join(', ') || '—'}</td>
-                  <td className="t">{[...s.tgt].join(', ') || '—'}</td>
+                  <td className="t">{[...s.src].join(', ') || '-'}</td>
+                  <td className="t">{[...s.tgt].join(', ') || '-'}</td>
                   <td className={`r mono${s.od !== s.sd ? ' bad-t' : ''}`}><Num v={s.od} /></td>
                   <td className={`r mono${s.od !== s.sd ? ' bad-t' : ''}`}><Num v={s.sd} /></td>
                   <td className={`r mono${s.on !== s.sn ? ' bad-t' : ''}`}><Num v={s.on} /></td>
@@ -933,12 +1441,12 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
     pane = (
       <>
         <div className="kpis">
-          <div className="card kpi"><div className="k">Source rows</div><div className="v">{t._hasRows ? <Num v={t._rs} /> : '—'}</div><div className="d muted">{t._engine} · {t._src}</div></div>
-          <div className="card kpi"><div className="k">Snowflake rows</div><div className="v">{t._hasRows ? <Num v={t._rt} /> : '—'}</div>
+          <div className="card kpi"><div className="k">Source rows</div><div className="v">{t._hasRows ? <Num v={t._rs} /> : '-'}</div><div className="d muted">{t._engine} · {t._src}</div></div>
+          <div className="card kpi"><div className="k">Snowflake rows</div><div className="v">{t._hasRows ? <Num v={t._rt} /> : '-'}</div>
             {t._hasRows
               ? <div className={`d ${t._match ? 'ok-t' : 'bad-t'}`}>{t._match ? '✓ exact match' : <>{t._rs > t._rt ? '−' : '+'}<Num v={Math.abs(t._rs - t._rt)} /> rows</>}</div>
               : <div className="d muted">not measured</div>}</div>
-          <div className="card kpi"><div className="k">Columns in common</div><div className="v">{an.common_columns ?? '—'}</div>
+          <div className="card kpi"><div className="k">Columns in common</div><div className="v">{an.common_columns ?? '-'}</div>
             <div className={`d ${colBad ? 'bad-t' : 'muted'}`}>{colBad ? `${colBad} column${colBad > 1 ? 's' : ''} drifting` : `${stats.length} profiled`}</div></div>
         </div>
         <div className="gap" />
@@ -984,7 +1492,7 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
                   return (
                     <tr key={`${c.column_name}-${i}`}>
                       <td><b>{c.column_name}</b></td>
-                      <td className="t">{c.source_type || '—'} → {c.snowflake_type || '—'}</td>
+                      <td className="t">{c.source_type || '-'} → {c.snowflake_type || '-'}</td>
                       <td className={`r mono${dOk ? '' : ' bad-t'}`}><Num v={v.od} />{!dOk && <> → <Num v={v.sd} /></>}</td>
                       <td className={`r mono${nOk ? '' : ' bad-t'}`}><Num v={v.on} />{!nOk && <> → <Num v={v.sn} /></>}</td>
                       <td className="r">{dOk && nOk ? <span className="ok-t"><Ico n="check" style={{ width: 14, height: 14 }} /></span>
@@ -1081,7 +1589,7 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
     );
   } else {
     // a row-count difference (or a failed check) is critical; anything else is a warning
-    // differences the pipeline makes on purpose (columns it adds, values it rewrites...) - Pipeline Studio runs list them
+    // differences the pipeline makes on purpose (columns it adds, values it rewrites...). Pipeline Studio runs list them
     const expected = t.expected_differences || [];
     const notes = t.transformation_notes || [];
     pane = (
@@ -1096,7 +1604,7 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
         )}
         {notes.map((n) => <div className="issue warn" key={n}><Ico n="alert" /><div><p>{n}</p></div></div>)}
         {expected.length > 0 && (
-          <><div className="gap" /><div className="card blk"><h4><span className="ok-t"><Ico n="check" /></span>Expected - made by the pipeline ({expected.length})</h4>
+          <><div className="gap" /><div className="card blk"><h4><span className="ok-t"><Ico n="check" /></span>Expected, made by the pipeline ({expected.length})</h4>
             {expected.map((x) => <p key={x} className="muted" style={{ margin: '6px 0 0' }}>{x}</p>)}</div></>
         )}
       </>
@@ -1109,7 +1617,10 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
         <div className="dr-top">
           <div className="dr-path">
             <div className="dr-end"><div className="k"><i style={{ background: 'var(--blue)' }} />{t._engine} · {t._src}</div>
-              <div className="v" data-tip={t.table_name}>{t.table_name}</div><div className="s">{srcWhere(t)}</div></div>
+              <div className="v" data-tip={t.table_name}>{t.table_name}</div>
+              <div className="s" data-tip={t.source_server ? `${t._engine} server ${t.source_server}` : undefined}>
+                {srcWhere(t)}{t.source_server && <> · <span className="mono">{t.source_server}</span></>}
+              </div></div>
             <div className="dr-flow"><Ico n="arrow" /></div>
             <div className="dr-end"><div className="k"><i style={{ background: 'var(--red)' }} />Snowflake</div>
               <div className="v" data-tip={t.snowflake_table}>{t.snowflake_table}</div><div className="s">{t.target_database}.{t.target_schema}</div></div>
@@ -1118,6 +1629,11 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
         </div>
         <div className="dr-sub">
           <Status s={busy ? 'RUNNING' : t.status} />
+          {t.pipeline_name !== 'Unknown' && (
+            <span className="dr-pipe" data-tip={t.pipeline_id ? `StreamSets pipeline ${t.pipeline_id}` : 'StreamSets pipeline'}>
+              <Ico n="grid" /><b>{t.pipeline_name}</b>
+            </span>
+          )}
           {t._t > 0 && <span><Ico n="clock" />{ago(t._t)} · {stamp(t._t)}</span>}
           {t.validation_time > 0 && <span data-tip="How long this check took">took {dur(Math.max(1, Math.round(t.validation_time)))}</span>}
           {toTime(t.Snowflake_Last_Updated) > 0 && (
@@ -1149,7 +1665,7 @@ function Drawer({ t, tab, setTab, busy, canRefresh, onClose, onRevalidate, onCop
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Run dock — one streaming job per database
+// Run dock, one streaming job per database
 // ═══════════════════════════════════════════════════════════════════════════════
 // What the validation script prints:
 //   "✅ [12/40] MY_TABLE - PASSED"            first result for a table (idx is submit order, not progress)
@@ -1368,7 +1884,7 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
     // If the connection drops mid-run (VPN blip, proxy timeout, server restart) we reconnect and resume
     // from the last line we got, so the panel doesn't flip to "Failed" while the run is still going.
     let es = null, finished = false, published = true, total = null;
-    let id = runId, lastSeq = 0, tries = 0, retryTimer = null;
+    let id = runId, lastSeq = 0, tries = 0, retryTimer = null, openedAt = 0;
     // lines arrive in bursts (a replay can be thousands); render once per frame, not once per line
     let pend = [], pass = 0, warn = 0, fail = 0, raf = 0;
     const paint = () => {
@@ -1395,8 +1911,8 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
     const onMessage = (event) => {
       let data;
       try { data = JSON.parse(event.data); } catch { return; }
+      if (data.type === 'run') { id = data.run_id; return; }   // sent before the log is read, so it proves nothing yet
       tries = 0;
-      if (data.type === 'run') { id = data.run_id; return; }
       if (data.seq) { if (data.seq <= lastSeq) return; lastSeq = data.seq; }
       if (data.type !== 'done') queue(data);
       const msg = (data.message || '').trim();
@@ -1424,6 +1940,7 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
     const lost = (why) => {
       if (finished) return;
       es?.close();
+      if (Date.now() - openedAt > 30000) tries = 0;   // it held for a while: a quiet run behind a proxy that cuts long streams
       // 4xx won't fix itself, and without a run id there is nothing to resume
       if (!id || (why.status >= 400 && why.status < 500) || tries >= 20) {
         queue({ type: 'error', message: why.text, timestamp: new Date().toISOString() });
@@ -1431,10 +1948,11 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
         return;
       }
       tries++;
-      if (tries === 1) queue({ type: 'info', message: 'Connection dropped — reconnecting…', timestamp: new Date().toISOString() });
+      if (tries === 1) queue({ type: 'info', message: 'Connection dropped, reconnecting…', timestamp: new Date().toISOString() });
       retryTimer = setTimeout(connect, Math.min(1000 * 2 ** (tries - 1), 10000));
     };
     const connect = () => {
+      openedAt = Date.now();
       es = apiEventSource(id
         ? `/api/it-validation-stream?run_id=${encodeURIComponent(id)}&after=${lastSeq}`
         : `/api/run-it-validation?db=${encodeURIComponent(db)}`);
@@ -1460,7 +1978,7 @@ function RunJob({ db, runId, watch, onDone, openLog = false }) {
       <div className="job-top">
         <SrcIco src={label} />{label}
         <span className="sp" />
-        <span className="pc">{!running ? (stopped ? 'Stopped' : code === 0 ? 'Complete' : 'Failed') : hasPct ? `${pct}%` : 'Starting…'}</span>
+        <span className={`pc${running && hasPct ? ' big' : ''}`}>{!running ? (stopped ? 'Stopped' : code === 0 ? 'Complete' : 'Failed') : hasPct ? <>{pct}<small>%</small></> : 'Starting…'}</span>
       </div>
       <div className={`prog${running && !hasPct ? ' indet' : ''}`}><i style={{ width: `${pct}%` }} /></div>
       <div className="job-stats">
@@ -1498,6 +2016,8 @@ export default function ITChecksView({
           // per-table annotation from multi-run merge wins over the pipeline value
           source_schema: table._source_schema || pipeline.source_schema || 'Unknown',
           source_database: table._source_database || pipeline.source_database || '', // runs before it was saved have none
+          source_server: table._source_server || pipeline.source_server || '',       // host:port; older runs have none
+          pipeline_id: table._pipeline_id || pipeline.pipeline_id || '',             // StreamSets pipeline id; older runs have none
           target_database: table._snowflake_database || pipeline.snowflake_database || 'Unknown',
           target_schema: table._snowflake_schema || pipeline.snowflake_schema || 'Unknown',
           table_name: table.table_name || 'Unknown',
@@ -1692,16 +2212,7 @@ export default function ITChecksView({
   const baseAnySource = useMemo(() => {
     const s = q.toLowerCase();
     return allTables.filter((t) => {
-      if (f.srcSchema.length && !f.srcSchema.includes(t.source_schema)) return false;
-      if (f.srcTable.length && !f.srcTable.includes(t.table_name)) return false;
-      if (f.tgtDb.length && !f.tgtDb.includes(t.target_database)) return false;
-      if (f.tgtSchema.length && !f.tgtSchema.includes(t.target_schema)) return false;
-      if (f.tgtTable.length && !f.tgtTable.includes(t.snowflake_table)) return false;
-      if (f.srcCol.length || f.tgtCol.length) {
-        const cols = (t.column_statistics || []).map((c) => c.column_name);
-        if (f.srcCol.length && !f.srcCol.some((c) => cols.includes(c))) return false;
-        if (f.tgtCol.length && !f.tgtCol.some((c) => cols.includes(c))) return false;
-      }
+      if (!passes(t, f)) return false;
       if (s && !t.table_name.toLowerCase().includes(s) && !t.snowflake_table.toLowerCase().includes(s) && !srcWhere(t).toLowerCase().includes(s)) return false;
       return true;
     });
@@ -1789,14 +2300,20 @@ export default function ITChecksView({
     baseAnySource.forEach((t) => { c[t._src] = (c[t._src] || 0) + 1; });
     return c;
   }, [baseAnySource]);
-  // Tables in the newest run of each database started from this page (Pipeline Studio runs,
-  // PIPE_*, are a different job). availableRuns is newest first.
-  const lastRunTables = useMemo(() => {
+  const srcStatuses = useMemo(() => {
+    const c = {};
+    baseAnySource.forEach((t) => { const s = (c[t._src] ||= {}); s[t.status] = (s[t.status] || 0) + 1; });
+    return c;
+  }, [baseAnySource]);
+  // Tables in the newest full run of each database started from this page. Pipeline Studio saves
+  // one pipeline (studio, or the older PIPE_* names), so it isn't a run of the whole source.
+  // availableRuns is newest first.
+  const lastRun = useMemo(() => {
     const c = {};
     availableRuns.forEach((r) => {
-      if (!r.database || /^PIPE_/i.test(r.database) || r.tables == null) return;
+      if (!r.database || r.studio || /^PIPE_/i.test(r.database)) return;
       const src = sourceOf(r.database);
-      if (!(src in c)) c[src] = r.tables;
+      if (!(src in c)) c[src] = { tables: r.tables, at: toTime(r.load_date) };
     });
     return c;
   }, [availableRuns]);
@@ -1807,6 +2324,8 @@ export default function ITChecksView({
     .sort((a, b) => Math.abs(b._rs - b._rt) - Math.abs(a._rs - a._rt)), [base]);
   const filterOptions = useMemo(() => Object.fromEntries(F_ORDER.map((k) => [k, optionsFor(k, f, allTables, db)])), [f, allTables, db]);
   const activeFilterCount = F_ORDER.reduce((a, k) => a + f[k].length, 0);
+  // "Oracle · SQL Server", the source engines in these results, for the filter panel's heading
+  const sourceEngines = useMemo(() => uniq(allTables.map((t) => t._engine)).join(' · '), [allTables]);
   const runActive = !!run && run.dbs.some((d) => run.codes[d] === null);
 
   // ── re-validation ──
@@ -1860,9 +2379,9 @@ export default function ITChecksView({
   // ── export ──
   const exportCsv = (list) => {
     if (!list.length) { toast('info', 'Nothing to export', 'No tables in the current view.'); return; }
-    const head = ['source_db', 'source_database', 'source_schema', 'table_name', 'target_database', 'target_schema', 'snowflake_table', 'status', 'source_rows', 'snowflake_rows', 'rows_match', 'last_checked', 'issues'];
+    const head = ['source_db', 'pipeline_name', 'pipeline_id', 'source_server', 'source_database', 'source_schema', 'table_name', 'target_database', 'target_schema', 'snowflake_table', 'status', 'source_rows', 'snowflake_rows', 'rows_match', 'last_checked', 'issues'];
     const lines = [head.join(',')].concat(list.map((t) => [
-      t._src, t.source_database, t.source_schema, t.table_name, t.target_database, t.target_schema, t.snowflake_table, t.status,
+      t._src, t.pipeline_name, t.pipeline_id, t.source_server, t.source_database, t.source_schema, t.table_name, t.target_database, t.target_schema, t.snowflake_table, t.status,
       t._hasRows ? t._rs : '', t._hasRows ? t._rt : '', t._hasRows ? t._match : '', t.Last_Checked, issuesOf(t).join(' | '),
     ].map(csvCell).join(',')));
     const a = document.createElement('a');
@@ -1894,34 +2413,101 @@ export default function ITChecksView({
   const applyRuns = () => { setPickerOpen(false); setAppliedRuns(pendingRuns); }; // the runs effect does the load
   const runLabel = (r) => (r?.load_date ? new Date(toTime(r.load_date)).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Run');
   const pickerLabel = !appliedRuns.length ? `All runs combined (${availableRuns.length})`
-    : appliedRuns.length === 1 ? (() => { const r = availableRuns.find((x) => x.load_date === appliedRuns[0]); return r ? `${runLabel(r)}${r.database ? ` · ${r.database}` : ''}` : '1 run'; })()
+    : appliedRuns.length === 1 ? (() => { const r = availableRuns.find((x) => x.load_date === appliedRuns[0]); return r ? `${runLabel(r)}${r.database ? ` · ${r.database}` : ''}${r.studio ? ' (Pipeline Studio)' : ''}` : '1 run'; })()
       : `${appliedRuns.length} runs combined`;
 
   const picked = RUN_DBS.filter((d) => runSel[d.id]).map((d) => d.id);
   const selCount = picked.length;
   const allSel = selCount === RUN_DBS.length;
-  // Review step: null while picking sources, else { db: { status: loading | ready | error, plan, error } }
+  // Review step: null while picking sources, else { db: { status: loading | ready | error, plan, error, since } }
   const [review, setReview] = useState(null);
-  const reviewClosers = useRef([]);
-  const stopReviews = useCallback(() => { reviewClosers.current.forEach((close) => close()); reviewClosers.current = []; }, []);
+  const [reviewOn, setReviewOn] = useState(null);        // the source shown in the review pane
+  const [reviewPipe, setReviewPipe] = useState(null);    // and its pipeline, null = all of them
+  const [reviewSkip, setReviewSkip] = useState(() => new Set()); // reviewed sources left out of the run
+  const reviewClosers = useRef({});
+  const stopReviews = useCallback(() => { Object.values(reviewClosers.current).forEach((close) => close()); reviewClosers.current = {}; }, []);
   useEffect(() => stopReviews, [stopReviews]);
-  const openRunModal = () => { stopReviews(); setReview(null); setRunModal(true); };
-  const closeRunModal = useCallback(() => { stopReviews(); setReview(null); setRunModal(false); }, [stopReviews]);
-  const backToSources = () => { stopReviews(); setReview(null); };
+  const resetReview = () => { stopReviews(); setReview(null); setReviewOn(null); setReviewPipe(null); setReviewSkip(new Set()); };
+  const openRunModal = () => { resetReview(); setRunModal(true); };
+  const closeRunModal = useCallback(() => {
+    stopReviews(); setReview(null); setReviewOn(null); setReviewPipe(null); setReviewSkip(new Set()); setRunModal(false);
+  }, [stopReviews]);
+  const backToSources = () => resetReview();
+  const reviewOne = (d) => {
+    if (d === reviewOn) setReviewPipe(null);
+    reviewClosers.current[d]?.();
+    const { promise, close } = fetchReview(d, (s) => setReview((r) => (r?.[d]?.status === 'loading'
+      ? { ...r, [d]: { ...r[d], steps: { ...r[d].steps, [s.step]: s } } } : r)));
+    reviewClosers.current[d] = close;
+    setReview((r) => ({ ...(r || {}), [d]: { status: 'loading', since: Date.now() } }));
+    promise.then(
+      (plan) => setReview((r) => (r?.[d]?.status === 'loading' ? { ...r, [d]: { status: 'ready', plan } } : r)),
+      (e) => setReview((r) => (r?.[d]?.status === 'loading' ? { ...r, [d]: { status: 'error', error: e.message } } : r)),
+    );
+  };
   const startReview = () => {
     stopReviews();
-    setReview(Object.fromEntries(picked.map((d) => [d, { status: 'loading' }])));
-    picked.forEach((d) => {
-      const { promise, close } = fetchReview(d);
-      reviewClosers.current.push(close);
-      promise.then(
-        (plan) => setReview((r) => (r && r[d] ? { ...r, [d]: { status: 'ready', plan } } : r)),
-        (e) => setReview((r) => (r && r[d]?.status === 'loading' ? { ...r, [d]: { status: 'error', error: e.message } } : r)),
-      );
-    });
+    setReviewSkip(new Set());
+    setReviewOn(picked[0]);
+    setReviewPipe(null);
+    setReview(Object.fromEntries(picked.map((d) => [d, { status: 'loading', since: Date.now() }])));
+    picked.forEach(reviewOne);
   };
-  const reviewed = review ? Object.keys(review).filter((d) => reviewReady(review[d])) : [];
+  const toggleSkip = (d) => setReviewSkip((s) => { const n = new Set(s); if (n.has(d)) n.delete(d); else n.add(d); return n; });
+  const reviewed = review ? Object.keys(review).filter((d) => reviewReady(review[d]) && !reviewSkip.has(d)) : [];
   const reviewBusy = review ? Object.values(review).some((r) => r.status === 'loading') : false;
+  const reviewTables = reviewed.reduce((n, d) => n + rxSummary(review[d]).tables, 0);
+  const reviewNoSf = reviewed.reduce((n, d) => n + rxSummary(review[d]).noSf, 0);
+
+  // Keyboard and screen reader care for the run dialog. Focus moves in when it opens, follows the
+  // step, stays inside while it's open and goes back to what opened it; a source that finishes its
+  // review is announced on its own, instead of the whole pane being read out.
+  const rxRef = useRef(null);
+  const rxOpener = useRef(null);
+  const rxFocus = (sel) => setTimeout(() => rxRef.current?.querySelector(sel)?.focus({ preventScroll: true }), 40);
+  useEffect(() => {
+    if (runModal) {
+      rxOpener.current = document.activeElement;
+      rxFocus('.rx-node-s');
+      return undefined;
+    }
+    const back = rxOpener.current;
+    rxOpener.current = null;
+    if (back?.isConnected) back.focus({ preventScroll: true });
+    return undefined;
+  }, [runModal]);
+  const inReview = !!review;
+  useEffect(() => {
+    if (!runModal) return;
+    rxFocus(inReview ? '.rx-src.on .rx-src-b' : '.rx-node-s');
+  }, [inReview]); // eslint-disable-line react-hooks/exhaustive-deps -- only on a step change
+  const rxTrap = (e) => {
+    if (e.key !== 'Tab') return;
+    const els = [...e.currentTarget.querySelectorAll('button, input, a[href], select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled && el.getClientRects().length);
+    if (!els.length) return;
+    const first = els[0], last = els[els.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === e.currentTarget)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  const [rxSaid, setRxSaid] = useState('');
+  const rxSeen = useRef({});
+  useEffect(() => {
+    if (!review) { rxSeen.current = {}; return; }
+    const said = [];
+    Object.entries(review).forEach(([d, r]) => {
+      if (rxSeen.current[d] === r.status) return;
+      rxSeen.current[d] = r.status;
+      const label = RUN_DBS.find((x) => x.id === d)?.label || d;
+      const sum = rxSummary(r);
+      if (r.status === 'error') said.push(`${label} can't run: ${r.error}`);
+      else if (r.status === 'ready') {
+        said.push(sum.ready ? `${label} is ready: ${fmt(sum.tables)} table${sum.tables === 1 ? '' : 's'} in ${sum.ready} pipeline${sum.ready === 1 ? '' : 's'}`
+          : `${label} has nothing to validate`);
+      }
+    });
+    if (said.length) setRxSaid(said.join('. '));
+  }, [review]);
   const startRun = (dbs) => {
     if (!dbs.length) return;
     closeRunModal();
@@ -1962,6 +2548,20 @@ export default function ITChecksView({
   const pickHistoryRun = (r) => write((p) => p.set('history', String(r.id)), { push: true });
   const historyList = () => write((p) => p.set('history', 'all'));
   const closeHistory = () => write((p) => p.delete('history'));
+  // same keyboard care as the run dialog: focus goes in, follows list <-> log, and returns to what opened it
+  const histRef = useRef(null);
+  const histOpener = useRef(null);
+  useEffect(() => {
+    if (histParam) {
+      if (!histOpener.current) histOpener.current = document.activeElement;
+      const h = setTimeout(() => histRef.current?.focus({ preventScroll: true }), 40);
+      return () => clearTimeout(h);
+    }
+    const back = histOpener.current;
+    histOpener.current = null;
+    if (back?.isConnected) back.focus({ preventScroll: true });
+    return undefined;
+  }, [histParam]);
 
   // show runs started by anyone (or by us before a refresh)
   useEffect(() => {
@@ -2000,15 +2600,15 @@ export default function ITChecksView({
       const bad = run.dbs.filter((d) => run.codes[d] !== 0).length;
       const held = run.unpublished.filter((d) => run.codes[d] === 0).length;
       if (run.stopped) toast('info', 'Validation stopped', 'The run was cancelled before it finished.');
-      else if (bad) toast('bad', 'Validation complete', `${bad} of ${run.dbs.length} run${run.dbs.length > 1 ? 's' : ''} failed — check the log.`);
-      else if (held) toast('bad', 'Validation complete', 'Some pipelines failed, so the results were not published to this page — check the log.');
+      else if (bad) toast('bad', 'Validation complete', `${bad} of ${run.dbs.length} run${run.dbs.length > 1 ? 's' : ''} failed. Check the log.`);
+      else if (held) toast('bad', 'Validation complete', 'Some pipelines failed, so the results were not published to this page. Check the log.');
       else if (!appliedRuns.length) {
         // Looking at all runs combined: pull the new results in straight away.
         toast('ok', 'Validation complete', 'Results saved to Snowflake. Loading the latest results…');
         onLoadRuns(null);
       } else {
         // Looking at picked runs: keep them, but refresh the run list so the new run shows up in the picker.
-        toast('ok', 'Validation complete', 'Results saved to Snowflake. Pick “All runs combined” or the new run to see them.');
+        toast('ok', 'Validation complete', 'Results saved to Snowflake. Pick "All runs combined" or the new run to see them.');
         onLoadRuns(appliedRuns, true);
       }
       setRun((r) => (r ? { ...r, min: false, stopping: false } : r));
@@ -2102,8 +2702,8 @@ export default function ITChecksView({
   const chips = [];
   if (statusKey !== 'ALL') chips.push(['status', 'Status', TILE_NAME[statusKey]]);
   if (db !== 'all') chips.push(['db', 'Source', db]);
-  F_ORDER.forEach((k) => f[k].forEach((v) => chips.push([k, F_DEFS[k].label, v])));
-  if (q) chips.push(['q', 'Search', `“${q}”`]);
+  F_ORDER.forEach((k) => f[k].forEach((v) => chips.push([k, F_DEFS[k].chip, v])));
+  if (q) chips.push(['q', 'Search', `"${q}"`]);
   const dropChip = (k, v) => {
     if (k === 'status') setStatusKey('ALL');
     else if (k === 'db') setDb('all');
@@ -2217,7 +2817,9 @@ export default function ITChecksView({
                               <Tick on={on} />
                               <span className="meta">
                                 <span className="t">{runLabel(r)}{i === 0 && <em> · latest</em>}</span>
-                                <span className="s">{r.database || 'Run'} · {ago(toTime(r.load_date))}</span>
+                                <span className="s">
+                                  {r.database || 'Run'}{r.studio && <span className="run-studio" data-tip={r.pipeline ? `Pipeline Studio: ${r.pipeline}` : 'Saved from Pipeline Studio'}>Pipeline Studio</span>} · {ago(toTime(r.load_date))}
+                                </span>
                               </span>
                             </button>
                           );
@@ -2259,7 +2861,7 @@ export default function ITChecksView({
                 <span>{runsMerged > 1 ? `${runsMerged} runs merged` : 'Single run'}</span>
                 {oldestDate && newestDate && runsMerged > 1 && (<><span className="dotsep" /><span>{shortDate(oldestDate)} → {shortDate(newestDate)}</span></>)}
                 {!(runsMerged > 1) && reportData?.report_metadata?.generated_timestamp && (<><span className="dotsep" /><span>{stamp(toTime(reportData.report_metadata.generated_timestamp))}</span></>)}
-                <span className="dotsep" /><span>last validated {ago(lastChecked)}</span>
+                {lastChecked > 0 && <><span className="dotsep" /><span>last validated {ago(lastChecked)}</span></>}
                 <span className="dotsep" /><span>{compact(rowsCompared)} rows compared</span>
               </div>
             )}
@@ -2373,7 +2975,7 @@ export default function ITChecksView({
                   <span><i style={{ background: 'var(--green-light)' }} />Passed</span>
                   <span><i style={{ background: 'var(--red)' }} />Critical</span>
                   <span><i style={{ background: 'var(--warn)' }} />Warning</span>
-                  <span><i style={{ background: 'var(--orange)' }} />Faulty</span>
+                  <span><i className="FAULTY" />Faulty</span>
                   <span><i style={{ background: 'var(--violet)' }} />Error</span>
                   <span><i style={{ background: 'var(--slate-light)' }} />Not found</span>
                 </div>
@@ -2411,31 +3013,42 @@ export default function ITChecksView({
             <div className={`filters${filtersOpen ? ' open' : ''}`}>
               <div>
                 <div className="filters-inner">
-                  {[['src', 'SOURCE', 'Oracle / MariaDB', 'var(--blue-soft)', 'var(--blue)', ['srcSchema', 'srcTable', 'srcCol']],
-                    ['tgt', 'TARGET', 'Snowflake', 'var(--red-soft)', 'var(--red)', ['tgtDb', 'tgtSchema', 'tgtTable', 'tgtCol']]].map(([side, pill, name, bg, fg, keys], gi) => (
-                    <React.Fragment key={side}>
-                      {gi === 1 && <div className="flow-arrow"><Ico n="arrow" style={{ width: 22, height: 22 }} /></div>}
-                      <div className="fgroup">
-                        <h4>
-                          <span className="pill" style={{ background: bg, color: fg }}>{pill}</span>{name}
-                          {side === 'tgt' && (f.srcSchema.length > 0 || f.srcTable.length > 0) && <span className="hint-pill">Filtered by source</span>}
-                        </h4>
-                        <div className="fgrid">
-                          {keys.map((k) => {
-                            const def = F_DEFS[k];
-                            const blocked = def.needs && !f[def.needs].length;
-                            return (
-                              <MultiSelect key={k} id={k} label={def.label} selected={f[k]}
-                                options={blocked ? [] : filterOptions[k]}
-                                onChange={(v) => setFilter(k, v)} disabled={blocked}
-                                blockedText={blocked ? `Pick ${F_DEFS[def.needs].label.toLowerCase()} first` : ''}
-                                open={openMs === k} setOpen={setOpenMs} />
-                            );
-                          })}
+                  {F_SIDES.map(([side, keys], gi) => {
+                    const other = F_SIDES[1 - gi][1];
+                    const narrowed = other.some((k) => f[k].length > 0);
+                    return (
+                      <React.Fragment key={side}>
+                        {gi === 1 && <div className="flow-arrow"><Ico n="arrow" style={{ width: 22, height: 22 }} /></div>}
+                        <div className="fgroup">
+                          <h4>
+                            {side === 'src'
+                              ? <><span className="pill" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}>SOURCE</span>{sourceEngines || 'Source'}</>
+                              : <><span className="pill" style={{ background: 'var(--red-soft)', color: 'var(--red-ink)' }}>TARGET</span>Snowflake</>}
+                            {narrowed && <span className="hint-pill">Narrowed by {side === 'src' ? 'Snowflake' : 'source'} picks</span>}
+                          </h4>
+                          <div className="fgrid">
+                            {keys.map((k) => {
+                              const def = F_DEFS[k];
+                              const blocked = def.needs && !f[def.needs].length;
+                              return (
+                                <MultiSelect key={k} id={k} label={def.label} selected={f[k]}
+                                  options={blocked ? [] : filterOptions[k]}
+                                  onChange={(v) => setFilter(k, v)} disabled={blocked}
+                                  blockedText={blocked ? `Pick ${F_DEFS[def.needs].label.toLowerCase()} first` : ''}
+                                  open={openMs === k} setOpen={setOpenMs} />
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    </React.Fragment>
-                  ))}
+                      </React.Fragment>
+                    );
+                  })}
+                  {activeFilterCount > 0 && (
+                    <div className="filters-foot">
+                      <span>{fmt(base.length)} table{base.length === 1 ? '' : 's'} match{base.length === 1 ? 'es' : ''}</span>
+                      <button type="button" className="chip-clear" onClick={() => { setF(EMPTY_F); setPage(1); }}>Clear filters</button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2488,7 +3101,7 @@ export default function ITChecksView({
             {!isLoading && !booting && !listView.length && (
               <div className="empty">
                 <div className="art"><Ico n="search" /></div>
-                <h3>{q ? `Nothing matches “${q}”` : 'No tables in this view'}</h3>
+                <h3>{q ? `Nothing matches "${q}"` : 'No tables in this view'}</h3>
                 <p>{chips.length ? 'Try loosening a filter or clearing the search.' : 'Run a validation to populate results.'}</p>
                 {chips.length > 0 && <button type="button" className="btn" onClick={clearAll}>Clear all filters</button>}
               </div>
@@ -2514,7 +3127,7 @@ export default function ITChecksView({
           <div className="hint">
             <span><span className="kbd">/</span> search</span>
             <span><span className="kbd">J</span><span className="kbd">K</span> move</span>
-            <span><span className="kbd">↵</span> open</span>
+            <span><span className="kbd">Enter</span> open</span>
             <span><span className="kbd">X</span> select</span>
             {canRun && <span><span className="kbd">V</span> re-validate</span>}
             <span><span className="kbd">←</span><span className="kbd">→</span> page</span>
@@ -2537,7 +3150,7 @@ export default function ITChecksView({
       </div>
 
       {/* ── drawer ── */}
-      <div className={`scrim${openTable || runModal || hist || ask ? ' show' : ''}`} onClick={() => { if (ask) { setAsk(null); return; } setOpenKey(null); if (runModal) closeRunModal(); if (hist) closeHistory(); }} />
+      <div className={`scrim${runModal ? ' frost' : ''}${openTable || runModal || hist || ask ? ' show' : ''}`} onClick={() => { if (ask) { setAsk(null); return; } setOpenKey(null); if (runModal) closeRunModal(); if (hist) closeHistory(); }} />
       <aside className={`drawer${openTable ? ' show' : ''}`} aria-hidden={!openTable} inert={!openTable}>
         {drawerTable && (
           <Drawer t={drawerTable} tab={tab} setTab={setTab} busy={busy.has(drawerTable._key)} canRefresh={canRefreshTable(drawerTable)}
@@ -2550,57 +3163,64 @@ export default function ITChecksView({
         )}
       </aside>
 
-      {/* ── run modal ── */}
+      {/* ── run: pick sources → review → start ── */}
       <div className="modal-wrap">
-        <div className={`modal${review ? ' wide' : ''}${runModal ? ' show' : ''}`} role="dialog" aria-modal="true" aria-hidden={!runModal} inert={!runModal}>
-          <div className="modal-head">
-            {review && <button type="button" className="btn sm icon ghost" onClick={backToSources} aria-label="Back to sources"><Ico n="left" /></button>}
-            {!review && <div className="brand-mark" style={{ width: 40, height: 40 }}><Ico n="play" /></div>}
-            <div style={{ flex: 1 }}>
-              <h3>{review ? 'Review what will be validated' : 'Run IT validation'}</h3>
-              <p>{review ? 'Nothing is compared yet. Check the databases, schemas and tables, then start. The run reads the table list again when it starts.'
-                : 'Compare source databases against Snowflake. Runs in the background — keep working.'}</p>
+        <div ref={rxRef} className={`modal rx${review ? ' rx-wide' : ''}${runModal ? ' show' : ''}`} role="dialog" aria-modal="true" aria-hidden={!runModal} inert={!runModal}
+          aria-labelledby="rx-title" aria-describedby="rx-desc" onKeyDown={rxTrap}>
+          <div className="rx-sr" aria-live="polite" role="status">{runModal ? rxSaid : ''}</div>
+          <div className={`rx-head${review ? ' back' : ''}`}>
+            {review
+              ? <button type="button" className="btn sm icon ghost" onClick={backToSources} aria-label="Back to sources"><Ico n="left" /></button>
+              : null}
+            <div className="rx-title">
+              <h3 id="rx-title">{review ? 'Review what will be validated' : 'Run IT validation'}</h3>
+              <p id="rx-desc">{review ? 'Nothing is compared yet. Check the tables, then start.'
+                : 'Pick the sources to compare against Snowflake. Runs on the server in the background, so you can keep working or close the page.'}</p>
             </div>
+            {review
+              ? <RxSteps at={1} go={[backToSources, null, reviewed.length ? () => startRun(reviewed) : null]}
+                  tip={['Back to picking sources', undefined, reviewed.length ? 'Start the validation' : reviewBusy ? 'Waiting for the review' : 'Nothing here can run']} />
+              : <RxSteps at={0} go={[null, selCount ? startReview : null, null]}
+                  tip={[undefined, selCount ? 'Review the tables' : 'Pick a source first', 'Review the tables first']} />}
             <button type="button" className="btn sm icon ghost" onClick={closeRunModal} aria-label="Close"><Ico n="x" /></button>
           </div>
           {review ? (
-            <div className="modal-body rv-body" aria-live="polite">
-              {Object.keys(review).map((d) => <ReviewSource key={d} label={RUN_DBS.find((x) => x.id === d)?.label || d} r={review[d]} />)}
+            <div className="rx-review">
+              <RxSide review={review} active={reviewOn} onPick={setReviewOn} pipe={reviewPipe} onPipe={setReviewPipe} skip={reviewSkip} onSkip={toggleSkip} />
+              {reviewOn && review[reviewOn] && (
+                <RxPane key={reviewOn} label={RUN_DBS.find((x) => x.id === reviewOn)?.label || reviewOn} r={review[reviewOn]} pipe={reviewPipe}
+                  onRetry={() => reviewOne(reviewOn)} />
+              )}
             </div>
           ) : (
-            <div className="modal-body">
-              {RUN_DBS.map((d) => (
-                <button type="button" key={d.id} className={`dbopt${runSel[d.id] ? ' on' : ''}`} onClick={() => setRunSel((s) => ({ ...s, [d.id]: !s[d.id] }))}>
-                  <SrcIco src={d.label} />
-                  <div className="tx"><b>{d.label}</b><span>{engineOf(d.label)} → Snowflake{lastRunTables[d.label] ? ` · ${fmt(lastRunTables[d.label])} tables last run` : ''}</span></div>
-                  <Tick on={runSel[d.id]} />
-                </button>
-              ))}
-              <div className="modal-note">
-                <Ico n="swap" />Selecting more than one runs them in parallel.
-                <span style={{ flex: 1 }} />
-                <button type="button" className="btn sm ghost" onClick={() => setRunSel(() => Object.fromEntries(RUN_DBS.map((d) => [d.id, !allSel])))}>
-                  {allSel ? 'Clear' : 'Select all'}
-                </button>
-              </div>
+            <div className="rx-body">
+              <RxStage active={runModal} sel={runSel} onToggle={(id) => setRunSel((s) => ({ ...s, [id]: !s[id] }))} last={lastRun} health={health} counts={srcCounts} statuses={srcStatuses} />
             </div>
           )}
-          <div className="modal-foot">
+          <div className="rx-foot">
             {review ? (
               <>
+                <span className="rx-sum">
+                  {reviewed.length
+                    ? <><b>{reviewed.map((d) => RUN_DBS.find((x) => x.id === d)?.label || d).join(' + ')}</b> · {rxN(reviewTables, 'table')}{reviewNoSf > 0 && <span>. {fmt(reviewNoSf)} not in Snowflake, reported as Not found</span>}</>
+                    : reviewBusy ? 'Waiting for the review…' : 'Nothing selected can run.'}
+                </span>
                 <button type="button" className="btn" onClick={backToSources}>Back</button>
-                <button type="button" className="btn primary" disabled={!reviewed.length} onClick={() => startRun(reviewed)}
+                <button type="button" className="btn primary rx-go" disabled={!reviewed.length} onClick={() => startRun(reviewed)}
                   data-tip={reviewBusy && !reviewed.length ? 'Waiting for the review' : undefined}>
-                  <Ico n="play" />{reviewed.length > 1 ? `Start ${reviewed.length} in parallel` : 'Start validation'}
+                  <Ico n="play" />{reviewed.length > 1 ? `Start ${reviewed.length} side by side` : 'Start validation'}
                 </button>
               </>
             ) : (
               <>
                 <button type="button" className="btn" onClick={closeRunModal}>Cancel</button>
-                <span style={{ flex: 1 }} />
+                <button type="button" className="btn ghost" onClick={() => setRunSel(() => Object.fromEntries(RUN_DBS.map((d) => [d.id, !allSel])))}>
+                  {allSel ? 'Clear' : 'Select all'}
+                </button>
+                <span className="rx-note">{selCount > 1 ? `${selCount} sources run side by side.` : 'Pick more than one and they run side by side.'}</span>
                 <button type="button" className="btn ghost" disabled={!selCount} onClick={() => startRun(picked)}
                   data-tip="Skip the review and run now">Start without review</button>
-                <button type="button" className="btn primary" disabled={!selCount} onClick={startReview}>
+                <button type="button" className="btn primary rx-go" disabled={!selCount} onClick={startReview}>
                   <Ico n="search" />Review tables
                 </button>
               </>
@@ -2611,16 +3231,16 @@ export default function ITChecksView({
 
       {/* ── run history ── */}
       <div className="modal-wrap">
-        <div className={`modal wide${hist ? ' show' : ''}`} role="dialog" aria-modal="true" aria-hidden={!hist} inert={!hist}>
+        <div ref={histRef} tabIndex={-1} className={`modal wide${hist ? ' show' : ''}`} role="dialog" aria-modal="true" aria-labelledby="hist-title" aria-hidden={!hist} inert={!hist} onKeyDown={rxTrap}>
           <div className="modal-head">
             {hist?.selId && <button type="button" className="btn sm icon ghost" onClick={historyList} aria-label="Back to all runs"><Ico n="left" /></button>}
-            <div style={{ flex: 1 }}>
-              <h3>{hist?.sel ? `${RUN_DBS.find((x) => x.id === hist.sel.db)?.label || hist.sel.db} run log` : 'Run history'}</h3>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <h3 id="hist-title">{hist?.sel ? `${RUN_DBS.find((x) => x.id === hist.sel.db)?.label || hist.sel.db} run log` : 'Run history'}</h3>
               <p>{hist?.sel ? `Started by ${cleanName(hist.sel.started_by)}${hist.sel.started_by_email ? ` (${hist.sel.started_by_email})` : ''} · ${runStamp(hist.sel.started_at)}${hist.sel.finished_at ? ` → ${runStamp(hist.sel.finished_at)}` : ''} · ${hist.sel.host}` : 'Every IT validation run, from any server. Click one to see its log.'}</p>
             </div>
             {hist?.sel ? (
-              <button type="button" className="btn sm" onClick={() => downloadFile(`/api/it-runs/${hist.sel.id}/log.txt`, 'it_validation_log.txt').catch(() => toast('bad', "Couldn't download log"))}>
-                <Ico n="download" />Download
+              <button type="button" className="btn sm" aria-label="Download log" onClick={() => downloadFile(`/api/it-runs/${hist.sel.id}/log.txt`, 'it_validation_log.txt').catch(() => toast('bad', "Couldn't download log"))}>
+                <Ico n="download" /><span className="lbl-hide">Download</span>
               </button>
             ) : (
               <button type="button" className="btn sm icon ghost" onClick={loadHistory} disabled={hist?.loading} aria-label="Refresh"><Ico n="refresh" className={hist?.loading ? 'spin' : ''} /></button>
@@ -2686,14 +3306,14 @@ export default function ITChecksView({
 
       {/* ── run dock ── */}
       {run && (
-        <div className={`dock${run.min ? ' min' : ''}${run.full && !run.min ? ' full' : ''}`} inert={!!ask}>
+        <div className={`dock${runActive ? ' rx-on' : ''}${run.min ? ' min' : ''}${run.full && !run.min ? ' full' : ''}`} inert={!!ask}>
           <div className="dock-head" onClick={() => setRun((r) => ({ ...r, min: !r.min }))}>
             <div className={`brand-mark ${runActive ? 'run' : runBad ? 'bad' : 'ok'}`}>
               <Ico n={runActive ? 'refresh' : runBad ? 'alert' : 'check'} className={runActive ? 'spin' : ''} />
             </div>
             <div className="tx">
               <b>{runActive ? (run.stopping ? 'Stopping validation…' : 'Validation running') : run.stopped ? 'Validation stopped' : runBad ? 'Validation finished with errors' : 'Validation complete'}</b>
-              <span>{run.dbs.map((d) => RUN_DBS.find((x) => x.id === d)?.label).join(' & ')}{run.dbs.length > 1 ? ' · parallel' : ''}
+              <span>{run.dbs.map((d) => RUN_DBS.find((x) => x.id === d)?.label).join(' & ')}{run.dbs.length > 1 ? ' · side by side' : ''}
                 {(() => { const b = run.dbs.map((d) => run.by?.[d]).find(Boolean); return b ? ` · started by ${cleanName(b.started_by)} at ${new Date(b.started_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''; })()}
               </span>
             </div>
@@ -2790,11 +3410,11 @@ const Row = React.memo(function Row({ t, i, sel, focused, flash, isBusy, refresh
       <td className="arrow-col"><Ico n="arrow" /></td>
       <td><div className="tname"><div><b data-tip={t.snowflake_table}>{t.snowflake_table}</b><small>{t.target_database}.{t.target_schema}</small></div></div></td>
       <td><Status s={isBusy ? 'RUNNING' : t.status} /></td>
-      <td className="r rows"><div className="pair"><span className="src">{t._hasRows ? <Num v={t._rs} /> : '—'}</span><span className="sep">/</span><span className="tgt">{t._hasRows ? <Num v={t._rt} /> : '—'}</span></div></td>
+      <td className="r rows"><div className="pair"><span className="src">{t._hasRows ? <Num v={t._rs} /> : '-'}</span><span className="sep">/</span><span className="tgt">{t._hasRows ? <Num v={t._rt} /> : '-'}</span></div></td>
       <td className="r">{t._hasRows ? (
         <div className={`drift ${ok ? 'ok' : 'bad'}`}><span className="meter"><i style={{ width: `${ok ? 100 : meter}%` }} /></span>
           <b>{ok ? 'exact' : diff === 0 ? 'mismatch' : <>{diff > 0 ? '−' : '+'}<Num v={Math.abs(diff)} /></>}</b></div>
-      ) : <span className="muted">—</span>}</td>
+      ) : <span className="muted">-</span>}</td>
       <td><div className="when">{ago(t._t)}<small>{stamp(t._t)}</small></div></td>
       <td className="r">
         <div className={`row-acts${isBusy ? ' busy' : ''}`}>
@@ -2804,7 +3424,7 @@ const Row = React.memo(function Row({ t, i, sel, focused, flash, isBusy, refresh
               <Ico n="refresh" className={isBusy ? 'spin' : ''} />
             </button>
           )}
-          <button type="button" className="iconbtn" onClick={() => onOpen(i, t._key)} data-tip="Details (↵)" aria-label="Details">
+          <button type="button" className="iconbtn" onClick={() => onOpen(i, t._key)} data-tip="Details (Enter)" aria-label="Details">
             <Ico n="grid" />
           </button>
         </div>
@@ -2892,7 +3512,7 @@ const TableMap = React.memo(function TableMap({ groups, visibleKeys, busy, openK
         <div className="cells">
           {list.map((t) => ( // report order, unsorted, so it reads like a heat map
             <button type="button" key={t._key} aria-label={`${t.table_name}: ${LABEL[t.status] || t.status}`}
-              className={`cell${visibleKeys.has(t._key) ? '' : ' dim'}${busy.has(t._key) ? ' busy' : ''}${openKey === t._key ? ' hot' : ''}`}
+              className={`cell ${t.status}${visibleKeys.has(t._key) ? '' : ' dim'}${busy.has(t._key) ? ' busy' : ''}${openKey === t._key ? ' hot' : ''}`}
               style={{ '--cc': CELL[t.status] || 'var(--line-2)', animationDelay: `${Math.min(1400, 400 + (n++) * 4)}ms` }}
               onClick={() => onOpen(t._key)}
               onMouseEnter={(e) => showTip(e, t)} onMouseLeave={() => setTip(null)} />
@@ -2950,8 +3570,8 @@ const TableMap = React.memo(function TableMap({ groups, visibleKeys, busy, openK
             </>
           ) : (
             <>
-              <div className="r"><span>Source rows</span><span>{tip.t._hasRows ? fmt(tip.t._rs) : '—'}</span></div>
-              <div className="r"><span>Snowflake rows</span><span>{tip.t._hasRows ? fmt(tip.t._rt) : '—'}</span></div>
+              <div className="r"><span>Source rows</span><span>{tip.t._hasRows ? fmt(tip.t._rs) : '-'}</span></div>
+              <div className="r"><span>Snowflake rows</span><span>{tip.t._hasRows ? fmt(tip.t._rt) : '-'}</span></div>
             </>
           )}
           <div className="r"><span>Checked</span><span>{ago(tip.t._t)}</span></div>

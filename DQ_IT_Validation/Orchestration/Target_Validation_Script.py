@@ -804,7 +804,7 @@ class TargetCollector:
             col_list = ', '.join([f'"{col["name"]}"' for col in sf_common_non_lob])
             query = f"""
                 SELECT COUNT(*) FROM (
-                    SELECT {col_list}, COUNT(*) as cnt
+                    SELECT 1 AS dup_group
                     FROM "{sf_conn.database}"."{sf_conn.schema}"."{sf_table}"
                     GROUP BY {col_list}
                     HAVING COUNT(*) > 1

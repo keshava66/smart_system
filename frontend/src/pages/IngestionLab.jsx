@@ -7,7 +7,7 @@ import Arrow from '../components/Arrow';
 const API = '/api/ingestion-lab';
 const ROW = 20;          // log row height, px
 const OVERSCAN = 40;     // rows rendered above and below the viewport
-const CHAR_W = 7.22;     // monospace width at 12px
+const CHAR_W = 7.6;      // a wide guess per letter at 12px (capitals run wide), only sizes the sideways scroll
 const MAX_COLS = 3000;   // widest the log gets before long lines just get cut off visually
 const CLIENT_MAX = 200000; // lines kept in the browser; a days-long run drops its oldest from view
 const CLIENT_KEEP = 180000;
@@ -1923,7 +1923,7 @@ const CSS = `
 .ilab { --red:#eb1700; --maroon:#9e0000; --green:#328714; --orange:#ff6017; --blue:#0f68b2;
   --g1:#f1efed; --g2:#e8e6e3; --g3:#d5cfc9; --g4:#cbc4bc; --g5:#a39992; --g6:#81766f; --g7:#6e6259; --g8:#312c2a;
   --display:'JohnsonDisplay', Arial, sans-serif; --text:'JohnsonText', Arial, sans-serif;
-  --mono:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --mono:'JohnsonText', Arial, sans-serif;
   --shadow:0 1px 2px rgba(49,44,42,.06), 0 12px 32px -24px rgba(49,44,42,.45);
   position:relative; height:100%; display:flex; flex-direction:column; font-family:var(--text); color:var(--g8); background:var(--g1); }
 .ilab *, .ilab *::before, .ilab *::after { box-sizing:border-box; }
@@ -2151,7 +2151,7 @@ const CSS = `
 .ilab .log::-webkit-scrollbar-thumb { background:#4a4340; }
 .ilab .log-in { position:relative; }
 .ilab .log-empty { padding:24px 20px; color:#81766f; font-family:var(--text); font-size:13px; }
-.ilab .ln { position:absolute; left:0; right:0; height:${ROW}px; line-height:${ROW}px; display:flex; white-space:pre; padding-right:16px; }
+.ilab .ln { font-variant-numeric:tabular-nums; position:absolute; left:0; right:0; height:${ROW}px; line-height:${ROW}px; display:flex; white-space:pre; padding-right:16px; }
 .ilab .ln:hover { background:rgba(255,255,255,.035); }
 .ilab .ln .no { flex:none; width:56px; padding-right:12px; text-align:right; color:#5c5450; user-select:none; }
 .ilab .ln .tm { flex:none; width:68px; color:#7d736d; user-select:none; }
