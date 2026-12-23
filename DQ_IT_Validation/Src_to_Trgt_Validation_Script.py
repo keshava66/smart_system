@@ -3078,6 +3078,23 @@ def missing_settings(pipeline_data: Dict, source_schema, sf_database, sf_schema)
     return message
 
 
+def unread_parameters(pipeline_data: Dict, **settings) -> Optional[str]:
+    """The error for settings that still hold a ${PARAMETER} the extractor couldn't read, None when all have a value.
+    Such a placeholder isn't a database or schema name, so nothing can be compared with it."""
+    unread = {what.replace('_', ' '): re.findall(r'\$\{([^}]+)\}', str(v)) for what, v in settings.items() if '${' in str(v or '')}
+    if not unread:
+        return None
+    definitions = (pipeline_data.get('parameters') or {}).get('all_definitions') or {}
+    parts = []
+    for what, names in unread.items():
+        files = [m.group(1) for n in names
+                 for m in [re.search(r'loadResource\s*\(\s*["\']([^"\']+)', str((definitions.get(n) or {}).get('definition')))] if m]
+        parts.append(f"Can't read the {what} of this pipeline. It comes from parameter {', '.join(names)}"
+                     + (f", kept in {', '.join(files)} on a Data Collector" if files else '') + '.')
+    why = pipeline_data.get('_unread')
+    return ' '.join(parts) + (f" Reason: {why}." if why else '')
+
+
 def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, source=None) -> Dict:
     """Everything a run needs before connecting: where the source and Snowflake tables are, the logins,
     the pipeline's table settings. Shared by validate_single_pipeline and plan_single_pipeline, so a
@@ -3132,6 +3149,13 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
         sql_query = sf_target_table = oracle_table_from_query = None
         use_prefix = True
 
+    unread = unread_parameters(pipeline_data, source_schema=oracle_schema, Snowflake_database=sf_database, Snowflake_schema=sf_schema)
+    if unread:
+        print_safe(f"  ❌ {unread}")
+        return config_error(unread, {})
+    for note in pipeline_data.get('_notes') or []:
+        print_safe(f"  ⚠️  {note}")
+
     sf_role_config = get_config_value(config, 'snowflake', 'role')
     excluded = get_optional_config_value(config, 'validation', 'excluded_columns', [])
     if isinstance(excluded, str):
@@ -3150,6 +3174,7 @@ def resolve_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int, sou
         'source_cls': source_cls, 'source_label': source_label, 'config_loader': config_loader,
         'format_type': format_type, 'tables': tables, 'table_prefix': table_prefix, 'use_prefix': use_prefix,
         'other_schemas': pipeline_data.get('_other_schemas') or [],
+        'notes': list(pipeline_data.get('_notes') or []),   # for whoever reviews it
         'table_mapping': {}, 'sql_query': sql_query, 'sf_target_table': sf_target_table,
         'oracle_table_from_query': oracle_table_from_query,
         'source_database': source_database, 'oracle_schema': oracle_schema,
@@ -3381,7 +3406,7 @@ def _snowflake_table_names(ctx: Dict, snowflake_pool) -> Optional[set]:
     """Upper-cased names of the tables in the Snowflake schema that the run's roles can see (any of them),
     or None when they can't be listed."""
     multi = isinstance(snowflake_pool, MultiRoleSnowflakePoolManager)
-    names, listed = set(), False
+    names, listed, failure = set(), False, 'no connection'
     for role in (ctx['sf_roles'] if multi else [None]):
         conn = snowflake_pool.get_connection(role) if multi else snowflake_pool.get_connection()
         if not conn:
@@ -3399,11 +3424,15 @@ def _snowflake_table_names(ctx: Dict, snowflake_pool) -> Optional[set]:
                 cursor.close()
         except Exception as e:
             print_safe(f"  ⚠️  Couldn't list the Snowflake tables{f' as {role}' if role else ''}: {e}")
+            failure = str(e)
         finally:
             if multi:
                 snowflake_pool.return_connection(conn, role)
             else:
                 snowflake_pool.return_connection(conn)
+    if not listed:
+        ctx['notes'].append(f"Couldn't list the tables in Snowflake {ctx['sf_database']}.{ctx['sf_schema']}, "
+                            f"so none of them are checked. Reason: {failure[:300]}")
     return names if listed else None
 
 
@@ -3432,6 +3461,8 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
                 pairs = [(ctx['oracle_table_from_query'] or 'SQL query', ctx['sf_target_table'])]
             else:
                 in_source = _source_table_names(oracle_pool)
+                if in_source is None:
+                    ctx['notes'].append(f"Couldn't list the tables in {source_label}, so none of them are checked there.")
                 pairs = [(t, snowflake_table_for(t, ctx['table_mapping'], ctx['use_prefix'], ctx['table_prefix']))
                          for t in ctx['tables']]
             rows = []
@@ -3452,6 +3483,7 @@ def plan_single_pipeline(pipeline_data: Dict, config: Dict, pipeline_index: int,
                 **_identity(ctx),
                 'query_based': ctx['format_type'] == 'query_based',
                 'other_schemas': ctx['other_schemas'],   # the pipeline reads these too, a run covers one schema
+                'notes': ctx['notes'],
                 'tables': rows,
             }
         finally:

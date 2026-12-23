@@ -212,6 +212,50 @@ def extractor() -> Dict[str, Any]:
     return ext
 
 
+def _targets(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [t for t in (entry.get("pipeline_flow") or {}).get("targets") or [] if t.get("technology") == "Snowflake"]
+
+
+def _definitions(entry: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: (v or {}).get("definition") for k, v in ((entry.get("parameters") or {}).get("all_definitions") or {}).items()}
+
+
+def _why_unread(output: str) -> str:
+    """Why the extractor couldn't read a parameter file, from what it printed."""
+    failed = dict(re.findall(r"Failed to connect to SDC (\S+): (.+)", output or ""))
+    if failed:
+        host, why = next(iter(failed.items()))
+        return f"couldn't sign in to Data Collector {host} ({why.strip()[:300]})" + (f" and {len(failed) - 1} more" if len(failed) > 1 else "")
+    return "the file isn't on any Data Collector this server can read"
+
+
+def settle_target(live: Dict[str, Any], copy: Optional[Dict[str, Any]], output: str = "") -> None:
+    """Where a live pipeline writes in Snowflake is often a parameter kept in a file on a Data Collector. When that
+    file couldn't be read the setting still says ${NAME}: take the value the report file's copy has, unless the
+    parameter points to another file since. What was done, or what differs, goes in `_notes` for the page."""
+    notes = []
+    mine, theirs = _targets(live), _targets(copy or {})
+    if mine and any("${" in str((mine[0].get("configuration") or {}).get(k)) for k in ("Database", "Schema")):
+        live["_unread"] = _why_unread(output)
+    if mine and theirs:   # the validation script reads the first Snowflake target
+        cfg, saved = mine[0].setdefault("configuration", {}), theirs[0].get("configuration") or {}
+        now, then = _definitions(live), _definitions(copy)
+        for key in ("Database", "Schema"):
+            value, old = str(cfg.get(key) or ""), str(saved.get(key) or "")
+            if not old or "${" in old or value.casefold() == old.casefold():
+                continue
+            names = re.findall(r"\$\{([^}]+)\}", value)
+            if not names:
+                if value:
+                    notes.append(f"Snowflake {key.lower()} {value} is used, as StreamSets has it. The saved report file says {old}.")
+            elif all(now.get(n) == then.get(n) or n not in then for n in names):
+                cfg[key] = old
+                notes.append(f"Snowflake {key.lower()} {old} comes from the saved report file, which can be old. "
+                             f"StreamSets keeps it in parameter {', '.join(names)}, and {live['_unread']}.")
+    if notes:
+        live["_notes"] = notes
+
+
 class Extraction:
     """Extract the chosen pipelines in batches into one report file the validation script reads (--report),
     together with the ones that come from the source's report file: `base`, and `old` ({id: entry}) for the chosen
@@ -244,6 +288,8 @@ class Extraction:
             except ValueError:   # cut off while it was being written (extractor stopped or timed out)
                 continue
             reports += data if isinstance(data, list) else [data]
+        for r in reports:
+            settle_target(r, self.old.get(_id(r)), output)
         got_ids = {_id(r) for r in reports}
         # the name only counts for a report without an id: two pipelines can share a name and only one be read
         got_names = {r.get("pipeline_name") for r in reports if not _id(r)}

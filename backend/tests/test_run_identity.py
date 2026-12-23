@@ -284,3 +284,41 @@ def test_source_queries_name_a_table_in_another_database_in_full(script):
     lift = type("C", (), {"schema": "dbo", "table_ref": lambda self, t: f'"LIFT_INTAKE"."dbo"."{t}"'})()
     assert script.source_table_ref(lift, "ALERT") == '"LIFT_INTAKE"."dbo"."ALERT"'
     assert script.table_home(object, "ALERT", "LIFT") is None   # Oracle / MariaDB: no such thing
+
+
+# ------------------------------------------------------------------ nothing is called found that wasn't looked up
+
+def test_a_placeholder_is_not_used_as_a_database_name(script, pipeline, monkeypatch):
+    pools(monkeypatch, script, ["ALERT"], ["RDH_INSIGHTS7_MGR_ALERT"])
+    for t in pipeline["pipeline_flow"]["targets"]:
+        if t["technology"] == "Snowflake":
+            t["configuration"]["Database"] = "${Snowflake_RID_Database} (unable to resolve)"
+    pipeline["_unread"] = "couldn't sign in to Data Collector sdc1 (untrusted host key)"
+    for call in (script.plan_single_pipeline, script.validate_single_pipeline):
+        r = call(copy.deepcopy(pipeline), CONFIG, 1)
+        assert r["status"] == "ERROR"
+        assert r["error"] == ("Can't read the Snowflake database of this pipeline. It comes from parameter Snowflake_RID_Database, kept in "
+                              "parameters/RID/BT/Snowflake_QA_Raw/Snowflake_RID_Database.txt on a Data Collector. "
+                              "Reason: couldn't sign in to Data Collector sdc1 (untrusted host key).")
+
+
+def test_tables_that_could_not_be_listed_say_so(script, pipeline, monkeypatch):
+    pools(monkeypatch, script, ["ALERT"], [])
+    monkeypatch.setattr(script, "_source_table_names", lambda pool: None)
+    pipeline["_notes"] = ["Snowflake database DEV_RAW comes from the saved report file"]
+
+    class NoRights:
+        conn = type("C", (), {"cursor": lambda self: (_ for _ in ()).throw(RuntimeError("not authorized"))})()
+
+        def ensure_connected(self):
+            return True
+    snow = type("P", (), {"get_connection": lambda s, *a: NoRights(), "return_connection": lambda s, *a: None,
+                          "close_all": lambda s, **k: None})()
+    opened = script.open_pools
+    monkeypatch.setattr(script, "open_pools", lambda ctx: (opened(ctx)[0], snow))
+    plan = script.plan_single_pipeline(copy.deepcopy(pipeline), CONFIG, 1)
+    assert plan["status"] == "READY" and [(t["in_source"], t["in_snowflake"]) for t in plan["tables"]] == [(None, None)]
+    assert plan["notes"] == [
+        "Snowflake database DEV_RAW comes from the saved report file",
+        "Couldn't list the tables in Snowflake DEV_RAW.INSIGHTS7_MGR_CORE, so none of them are checked. Reason: not authorized",
+        "Couldn't list the tables in Oracle, so none of them are checked there."]

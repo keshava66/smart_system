@@ -342,6 +342,11 @@ def test_pipeline_studio_review_says_which_tables_come_from_the_other_database(s
     plan = pv._plan(script, lift_listed_pipeline(oracle_pipeline, ["ALERT", "USERS"]), cfg, 1, conns)
     assert plan["source"]["connection"].endswith("/LIFT")
     assert [t.get("database") for t in plan["tables"]] == [None, "LIFT_INTAKE"]
+    # a parameter that couldn't be read isn't a database to look in
+    p = lift_listed_pipeline(oracle_pipeline, ["ALERT"])
+    next(t for t in p["pipeline_flow"]["targets"] if t["technology"] == "Snowflake")["configuration"]["Database"] = "${DB} (unable to resolve)"
+    plan = pv._plan(script, p, cfg, 1, conns)
+    assert plan["ok"] is False and plan["error"].startswith("Can't read the Snowflake database of this pipeline. It comes from parameter DB")
 
 
 def test_a_pipeline_database_the_login_cant_open_falls_back_to_the_other(sc, oracle_pipeline):

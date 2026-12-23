@@ -238,6 +238,13 @@ const abbr = (src) => (src === 'Insight7' ? 'I7' : src === 'RIMDocs' ? 'RD' : sr
 // { kind: 'file', path, matched, extracted, stale } when the report file says which ones: they're read from StreamSets too,
 // but for the `stale` [{ name, reason }], validated from the file's saved copy. Either can have `added` [{ id, name }], pipelines
 // only earlier runs knew about, `not_added` [{ name, reason }], and `unchecked` when the earlier runs couldn't be read.
+// null means that side couldn't be listed, which is neither found nor missing. A query has no source table to look for.
+function markUnchecked(plan) {
+  plan.pipelines?.forEach((p) => p.tables?.forEach((t) => {
+    t.unchecked = t.in_snowflake == null || (t.in_source == null && !p.query_based);
+  }));
+  return plan;
+}
 function fetchReview(db, onStep) {
   let es;
   const promise = new Promise((resolve, reject) => {
@@ -247,7 +254,7 @@ function fetchReview(db, onStep) {
       try { d = JSON.parse(e.data); } catch { return; }
       if (d.type === 'step') { onStep(d); return; }
       es.close();
-      if (d.type === 'plan') resolve(d); else reject(new Error(d.message || 'The review failed'));
+      if (d.type === 'plan') resolve(markUnchecked(d)); else reject(new Error(d.message || 'The review failed'));
     };
     es.onerror = (e) => { es.close(); reject(new Error(e?.message || 'Lost the connection to the server')); };
     es.onend = () => reject(new Error('The server closed the connection before the review finished'));
@@ -476,6 +483,7 @@ function rxCount(pipelines) {
     noSf: tables.filter((t) => t.in_snowflake === false).length,
     noSrc: tables.filter((t) => t.in_source === false).length,
     other: tables.filter((t) => t.source_database).length,
+    unchecked: tables.filter((t) => t.unchecked).length,
     missing: tables.filter(rxMissing).length,   // each table once: one can be missing on both sides
   };
 }
@@ -541,7 +549,7 @@ function RxSide({ review, active, onPick, pipe, onPipe, skip, onSkip }) {
                     <li key={key}><button type="button" className={`rx-p${one ? ' on' : ''}`} aria-pressed={one} onClick={() => onPipe(key)}>
                       <b>{wrapName(p.pipeline_name)}</b>
                       {p.status === 'READY' && <span className="n">{fmt(c.tables)}</span>}
-                      {p.status !== 'READY' ? <em className="bad">Can&apos;t run</em> : c.missing > 0 && <em>{fmt(c.missing)} not found</em>}
+                      {p.status !== 'READY' ? <em className="bad">Can&apos;t run</em> : (c.missing > 0 || c.unchecked > 0) && <em>{[c.missing > 0 && `${fmt(c.missing)} not found`, c.unchecked > 0 && `${fmt(c.unchecked)} not checked`].filter(Boolean).join(', ')}</em>}
                     </button></li>
                   );
                 })}
@@ -554,7 +562,7 @@ function RxSide({ review, active, onPick, pipe, onPipe, skip, onSkip }) {
   );
 }
 
-const rxCell = (t) => (t.in_snowflake === false ? 'bad' : t.in_source === false ? 'warn' : t.source_database ? 'info' : '');
+const rxCell = (t) => (t.in_snowflake === false ? 'bad' : t.in_source === false ? 'warn' : t.unchecked ? 'none' : t.source_database ? 'info' : '');
 const rxKey = (p, t) => `${p.pipeline_number}|${t.source}|${t.snowflake}`;
 
 // A honeycomb with one cell per table in view, in the order of the list. The ones a filter or search leaves out fade, and
@@ -573,8 +581,9 @@ function RxMap({ pipelines, engine, picks, onJump }) {
   }, []);
   const cells = pipelines.flatMap((p) => (p.tables || []).map((t) => ({ p, t })));
   // every other row sits half a cell in, and the cells stretch a little so the widest row fills the width
-  const size = (cells.length > 600 ? 12 : cells.length > 120 ? 20 : 26) * (width < 500 ? 0.62 : 1);
-  const cols = Math.max(1, Math.floor(width / size - 0.5));
+  // the biggest cell that shows them all without scrolling, down to one that can still be clicked
+  const fit = (size) => Math.max(1, Math.floor(width / size - 0.5));
+  const cols = fit([26, 20, 17, 14].find((size) => size * (Math.ceil(cells.length / fit(size)) * 0.866 + 0.4) < 116) || 12);
   const w = width / (cols + 0.5);
   const rows = Math.ceil(cells.length / cols);
   return (
@@ -593,14 +602,20 @@ function RxMap({ pipelines, engine, picks, onJump }) {
 }
 // for buttons that go away when pressed: keeps the keyboard in the dialog
 const rxKeepFocus = (e) => e.currentTarget.closest('.rx-pane')?.focus();
-const rxWhy = (t, engine) => [t.in_snowflake === false && 'not in Snowflake', t.in_source === false && `not in ${engine}`,
+const rxWhy = (t, engine) => [t.unchecked && 'not checked', t.in_snowflake === false && 'not in Snowflake', t.in_source === false && `not in ${engine}`,
   t.source_database && `read from ${t.source_database}`].filter(Boolean).join(', ');
 
 // the same for one pipeline, next to its name
 function rxNote(p, label, origin) {
   const where = rxOriginNote(p, label, origin);
-  if (!p.other_schemas?.length) return where;
-  return <>{where}<p><b>Only {p.source_schema} is validated.</b> This pipeline also reads {p.other_schemas.join(', ')}.</p></>;
+  if (!p.other_schemas?.length && !p.notes?.length) return where;
+  return (
+    <>
+      {where}
+      {p.notes?.map((n) => <p key={n}>{n}</p>)}
+      {p.other_schemas?.length > 0 && <p><b>Only {p.source_schema} is validated.</b> This pipeline also reads {p.other_schemas.join(', ')}.</p>}
+    </>
+  );
 }
 function rxOriginNote(p, label, origin) {
   const where = origin?.kind === 'streamsets' ? 'config' : 'report file';
@@ -651,6 +666,7 @@ function RxGroup({ p, engine, tables, titled, jump, note }) {
                 {t.in_snowflake === false && <i className="bad">Not in Snowflake</i>}
                 {t.in_source === false && <i className="warn">Not in {engine}</i>}
                 {t.source_database && <i className="info" data-tip="Not in the pipeline's own database, read from this one">From {t.source_database}</i>}
+                {t.unchecked && <i className="none">{t.in_snowflake == null ? 'Snowflake' : engine} not checked</i>}
                 {!rxCell(t) && <i className="ok"><Ico n="check" />Found</i>}
               </span>
             </li>
@@ -753,7 +769,8 @@ function RxPane({ label, r, pipe, onRetry }) {
   const s = rxCount(inView);
   const kinds = [
     ['all', 'All', s.tables, () => true], ['bad', 'Not in Snowflake', s.noSf, (t) => t.in_snowflake === false],
-    ['warn', `Not in ${engine}`, s.noSrc, (t) => t.in_source === false], ['info', 'From another database', s.other, (t) => !!t.source_database],
+    ['warn', `Not in ${engine}`, s.noSrc, (t) => t.in_source === false],
+    ['none', 'Not checked', s.unchecked, (t) => t.unchecked], ['info', 'From another database', s.other, (t) => !!t.source_database],
   ].filter(([k, , n]) => k === 'all' || n);
   const kind = kinds.find(([k]) => k === only) || kinds[0];   // the picked kind can be missing in another pipeline
   const ql = q.trim().toLowerCase();
@@ -784,7 +801,7 @@ function RxPane({ label, r, pipe, onRetry }) {
               {k !== 'all' && <i />}{text}<b>{fmt(n)}</b>
             </button>
           ))}
-          {!s.missing && <span className="rx-fine"><Ico n="check" />Every table is on both sides</span>}
+          {!s.missing && !s.unchecked && <span className="rx-fine"><Ico n="check" />Every table is on both sides</span>}
         </div>
       )}
       {s.tables > 0 && <RxMap pipelines={inView.filter((p) => p.status === 'READY')} engine={engine} picks={picks} onJump={jumpTo} />}
@@ -2458,6 +2475,7 @@ export default function ITChecksView({
   const reviewBusy = review ? Object.values(review).some((r) => r.status === 'loading') : false;
   const reviewTables = reviewed.reduce((n, d) => n + rxSummary(review[d]).tables, 0);
   const reviewNoSf = reviewed.reduce((n, d) => n + rxSummary(review[d]).noSf, 0);
+  const reviewUnchecked = reviewed.reduce((n, d) => n + rxSummary(review[d]).unchecked, 0);
 
   // Keyboard and screen reader care for the run dialog. Focus moves in when it opens, follows the
   // step, stays inside while it's open and goes back to what opened it; a source that finishes its
@@ -3202,7 +3220,7 @@ export default function ITChecksView({
               <>
                 <span className="rx-sum">
                   {reviewed.length
-                    ? <><b>{reviewed.map((d) => RUN_DBS.find((x) => x.id === d)?.label || d).join(' + ')}</b> · {rxN(reviewTables, 'table')}{reviewNoSf > 0 && <span>. {fmt(reviewNoSf)} not in Snowflake, reported as Not found</span>}</>
+                    ? <><b>{reviewed.map((d) => RUN_DBS.find((x) => x.id === d)?.label || d).join(' + ')}</b> · {rxN(reviewTables, 'table')}{reviewNoSf > 0 && <span>. {fmt(reviewNoSf)} not in Snowflake, reported as Not found</span>}{reviewUnchecked > 0 && <span>. {fmt(reviewUnchecked)} not checked</span>}</>
                     : reviewBusy ? 'Waiting for the review…' : 'Nothing selected can run.'}
                 </span>
                 <button type="button" className="btn" onClick={backToSources}>Back</button>

@@ -530,6 +530,26 @@ describe('IT Checks run dialog', () => {
     expect(rows().length).toBe(4);
   });
 
+  it('never calls a table found when a side could not be listed', async () => {
+    routes['plan:haq'] = { type: 'plan', db: 'haq', label: 'HAQ', source_type: 'MariaDB', pipelines: [
+      { pipeline_number: 1, pipeline_name: 'P', status: 'READY', notes: ["Couldn't list the tables in Snowflake D.S"], tables: [
+        { source: 'A', snowflake: 'A', in_source: true, in_snowflake: null }, { source: 'B', snowflake: 'B', in_source: null, in_snowflake: true }] },
+      { pipeline_number: 2, pipeline_name: 'Q', status: 'READY', query_based: true, tables: [{ source: 'SQL query', snowflake: 'C', in_source: null, in_snowflake: true }] }] };
+    await open('/dqe?check=IT_Checks');
+    act(() => button('Run validation').click());
+    pick('HAQ');
+    act(() => foot('Review tables').click());
+    await flush();
+    expect(tabs()).toEqual({ All: '3', 'Not checked': '2' });
+    expect(pane().querySelector('.rx-fine')).toBeNull();
+    expect(rows()).toEqual(['A | A | Snowflake not checked', 'B | B | MariaDB not checked', 'SQL query | C | Found']);
+    expect(pipes()[1]).toBe('P | 2 | 2 not checked');
+    expect([...pane().querySelectorAll('.rx-map i')].map((c) => c.className)).toEqual(['none', 'none', '']);
+    expect(host.querySelector('.rx-foot').textContent).toContain('2 not checked');
+    act(() => pane().querySelector('.rx-warn button').click());
+    expect(host.querySelector('.rx-warn-box.show').textContent).toBe("Couldn't list the tables in Snowflake D.S");
+  });
+
   it('says the Lift pipelines were read from StreamSets just now, and which ones could not be', async () => {
     routes['plan:lift'] = {
       type: 'plan', db: 'lift', label: 'Lift', source_type: 'SQL Server',

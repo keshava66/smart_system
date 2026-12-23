@@ -197,6 +197,10 @@ def _plan(v, pipeline, config, index, conns, source=None):
     sf_schema, prefix = cl.get_snowflake_schema_and_prefix()
     sf_db = sf_report.get("database") or sfc.get("database")
     schema = cl.get_oracle_schema()
+    unread = v.unread_parameters(p, source_schema=schema, Snowflake_database=sf_db, Snowflake_schema=sf_schema)
+    if unread:   # a ${PARAMETER} isn't a name to look for
+        print(f"❌ {unread}")
+        return {"pipeline_name": name, "ok": False, "error": unread, "problems": [unread], "source_type": label, "_own_error": True}
     plan = {"pipeline_name": name, "ok": True, "format": fmt, "excluded_columns": (cfg.get("validation") or {}).get("excluded_columns") or [],
             "source": {"type": label, "connection": ora.get("dsn"), "user": ora.get("username"), "schema": schema},
             "transformations": ptx.describe_steps(ptx.analyze(p)),

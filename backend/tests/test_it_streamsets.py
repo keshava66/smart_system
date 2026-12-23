@@ -546,3 +546,52 @@ def test_stop_during_extraction(run_db, app_client, monkeypatch):
     assert "Lift validation stopped by Boss." in lines(got["evs"], "error")
     assert not any(t.startswith("validated ") for t in lines(got["evs"]))
     assert status_of(run_db, run_id)["status"] == "stopped"
+
+
+# ------------------------------------------------------------------ parameters kept in files on a Data Collector
+
+FILE = '${runtime:loadResource("parameters/RID/%s/Snowflake_RID_Database.txt", false)}'
+UNREAD = "${Snowflake_RID_Database} (unable to resolve)"
+SSH = "   \u274c Failed to connect to SDC sdc1.jnj.com: untrusted host key SHA256:abc for sdc1.jnj.com\n"
+
+
+def entry(database, folder="QA", schema="MGR_CORE"):
+    return {"pipeline_name": "P", "metadata": {"pipeline_id": "p:x"},
+            "parameters": {"all_definitions": {"Snowflake_RID_Database": {"definition": FILE % folder}}},
+            "pipeline_flow": {"targets": [{"technology": "Snowflake", "configuration": {"Database": database, "Schema": schema}}]}}
+
+
+def settled(live, copy, output=""):
+    its.settle_target(live, copy, output)
+    return live["pipeline_flow"]["targets"][0]["configuration"]["Database"], live.get("_notes"), live.get("_unread")
+
+
+def test_an_unread_database_comes_from_the_saved_copy_with_a_warning():
+    db, notes, why = settled(entry(UNREAD), entry("DEV_RAW"), SSH)
+    assert db == "DEV_RAW"
+    assert notes == ["Snowflake database DEV_RAW comes from the saved report file, which can be old. StreamSets keeps it in "
+                     "parameter Snowflake_RID_Database, and couldn't sign in to Data Collector sdc1.jnj.com "
+                     "(untrusted host key SHA256:abc for sdc1.jnj.com)."]
+    assert "sdc1.jnj.com" in why
+
+
+@pytest.mark.parametrize("copy", [None, entry(UNREAD), entry("PRD_RAW", folder="PROD")])   # none, no better, another file
+def test_an_unread_database_is_never_guessed(copy):
+    db, notes, why = settled(entry(UNREAD), copy)
+    assert (db, notes) == (UNREAD, None) and why == "the file isn't on any Data Collector this server can read"
+
+
+def test_a_live_database_wins_and_a_different_saved_one_is_named():
+    assert settled(entry("QA_RAW"), entry("qa_raw")) == ("QA_RAW", None, None)
+    assert settled(entry("QA_RAW"), entry("DEV_RAW")) == (
+        "QA_RAW", ["Snowflake database QA_RAW is used, as StreamSets has it. The saved report file says DEV_RAW."], None)
+
+
+def test_the_extracted_report_is_settled(tmp_path, monkeypatch):
+    monkeypatch.setattr(ssx, "_script_env", lambda *a: {})
+    ex = its.Extraction([{"id": "p:x", "name": "P"}], str(tmp_path), {"script_path": "x.py", "run_timeout": 1, "python_path": "py"},
+                        [], {"p:x": entry("DEV_RAW")})
+    (tmp_path / "batch_0.json").write_text(json.dumps([entry(UNREAD)]))
+    path, failures = ex.finish(SSH)
+    assert not failures
+    assert json.load(open(path))[0]["pipeline_flow"]["targets"][0]["configuration"]["Database"] == "DEV_RAW"
