@@ -177,6 +177,9 @@ class _UnstructuredConnectionManager:
             database=_config["database"],
             schema=_config["schema"],
             session_parameters={"STATEMENT_TIMEOUT_IN_SECONDS": 60},
+            # without it the shared client's session dies overnight, and the next
+            # ping/close logs "Master token expired" from the driver
+            client_session_keep_alive=True,
         )
         return SnowflakeClient(conn)
 

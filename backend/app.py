@@ -1195,6 +1195,9 @@ async def get_user_profile_photo(auth: dict = Depends(require_auth)):
             raise HTTPException(status_code=response.status_code, detail="Failed")
     except HTTPException:
         raise
+    except requests.exceptions.Timeout:
+        logger.info("Photo: Graph timed out")  # Graph being slow, avatar falls back to initials
+        raise HTTPException(status_code=504, detail="Photo lookup timed out")
     except Exception as e:
         logger.error(f"❌ Photo error: {e}")
         raise HTTPException(status_code=500, detail="Failed to fetch photo")

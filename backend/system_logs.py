@@ -272,6 +272,9 @@ class CaptureHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         if getattr(_local, "busy", False) or record.name == __name__ or threading.current_thread().name == WRITER_NAME:
             return
+        # junk bytes on the port (scanners, https:// sent to an http port), not our bug
+        if record.name == "uvicorn.error" and record.getMessage().startswith("Invalid HTTP request"):
+            return
         _local.busy = True
         try:
             self._capture(record)
