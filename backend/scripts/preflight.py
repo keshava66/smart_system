@@ -87,7 +87,7 @@ EXPECTED = {
     "backend/snowflake_query_runner.py": "796acc6e6ffb4bac6844b35d2182a4b8433bc5fea9ec096f656dc4559c319da2",
     "backend/snowflake_sql.py": "46287db1b8814d7c65533225d298ec463ac6bdd460e0819e4e29c7f682627c43",
     "backend/streamsets_extractor.py": "263918e45a4b88237a7e96dbd8cf9319212d12631d631ca27accd1ce459b45a9",
-    "backend/system_logs.py": "083f47c6e0a83846bdfc7869dbf0413cd1ec193928ced0fe4c1c88e412af13fe",
+    "backend/system_logs.py": "d86e4a86b88a30f9b189538a91efd8c7793699302f23f665c553915469ae7f4e",
     "backend/tests/test_bdc_executive.py": "25137426a5774ed154ab957e954b1d9fc7a493aef120a79e802c4ce109b95fe9",
     "backend/tests/test_chunk_explorer_cascade.py": "78a8636fb3478c28d50fa1ebbecf024b43576c60482a03580cd8f22b067d748c",
     "backend/tests/test_data_api_retrieval_pg.py": "213f99c233fd9ba78f975ecca4693dfb0ac42290ceaf19ba8c0c3ef473a96d6c",
