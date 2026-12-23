@@ -39,15 +39,17 @@ def _tls_verify():
 
 def _trusted_ssh_client():
     """An SSH client that only talks to known Data Collectors: the password goes to whoever
-    answers, so an unknown host key is refused. Trust comes from STREAMSETS_SSH_KNOWN_HOSTS
-    (else the system known_hosts) or STREAMSETS_SSH_HOST_KEYS, a JSON map of
-    host -> "SHA256:..." fingerprint."""
+    answers. Trust comes from STREAMSETS_SSH_KNOWN_HOSTS (else the system known_hosts) or
+    STREAMSETS_SSH_HOST_KEYS, a JSON map of host -> "SHA256:..." fingerprint. A host in neither is
+    trusted the first time and its key saved in STREAMSETS_SSH_LEARNED_HOSTS (the portal sets it);
+    from then on a different key is refused. Without that file unknown hosts are refused."""
     import base64
     import hashlib
     try:
         pinned = json.loads(os.environ.get('STREAMSETS_SSH_HOST_KEYS') or '{}')
     except ValueError:
         pinned = {}
+    learned = os.environ.get('STREAMSETS_SSH_LEARNED_HOSTS')
 
     class _Pinned(paramiko.MissingHostKeyPolicy):
         def missing_host_key(self, client, hostname, key):
@@ -55,8 +57,15 @@ def _trusted_ssh_client():
             if pinned.get(hostname) == fp:
                 client.get_host_keys().add(hostname, key.get_name(), key)
                 return
-            raise paramiko.SSHException(f"untrusted host key {fp} for {hostname}; add it to known_hosts "
-                                        f"or STREAMSETS_SSH_HOST_KEYS")
+            if hostname in pinned:
+                raise paramiko.SSHException(f"host key {fp} of {hostname} isn't the one in ssh_host_keys")
+            if not learned:
+                raise paramiko.SSHException(f"untrusted host key {fp} for {hostname}; add it to known_hosts "
+                                            f"or STREAMSETS_SSH_HOST_KEYS")
+            with open(learned, 'a', encoding='utf-8') as f:   # can't be saved: refused, or a change would go unnoticed
+                f.write(paramiko.hostkeys.HostKeyEntry([hostname], key).to_line())
+            client.get_host_keys().add(hostname, key.get_name(), key)
+            print(f"   🔑 First connection to {hostname}, host key {fp} saved")
 
     client = paramiko.SSHClient()
     try:
@@ -67,6 +76,8 @@ def _trusted_ssh_client():
             client.load_system_host_keys()
     except OSError:
         pass
+    if learned and os.path.isfile(learned):
+        client.get_host_keys().load(learned)
     client.set_missing_host_key_policy(_Pinned())
     return client
 
@@ -287,6 +298,9 @@ class SDCClient:
                 print(f"   ✅ Connected to SDC: {self.host}")
                 return True
             except Exception as e:
+                if isinstance(e, paramiko.BadHostKeyException):
+                    e = ("its host key changed. If that server was rebuilt, delete its line from "
+                         f"{os.environ.get('STREAMSETS_SSH_LEARNED_HOSTS') or 'known_hosts'}")
                 print(f"   ❌ Failed to connect to SDC {self.host}: {e}")
                 self.connected = False
                 self.ssh_client = None

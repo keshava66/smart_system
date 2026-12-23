@@ -154,10 +154,11 @@ def test_preflight_hashes_match_this_release():
 # ------------------------------------------------------- StreamSets TLS and SSH trust
 
 @pytest.fixture
-def ss(monkeypatch):
+def ss(monkeypatch, tmp_path):
     import streamsets_extractor as m
     monkeypatch.setattr(m, "_config", {"url": "https://sch.example/ ", "username": "u", "password": "p"})
     monkeypatch.setattr(m, "_scripts", {})
+    monkeypatch.setattr(m, "LEARNED_HOSTS", str(tmp_path / "learned"))
     return m
 
 
@@ -185,11 +186,11 @@ def test_ssh_refuses_unknown_host_and_accepts_pinned(ss, host_key, tmp_path):
     import paramiko
     empty = tmp_path / "known_hosts"
     empty.write_text("", encoding="utf-8")
-    client = ss._ssh_client({"ssh_known_hosts": str(empty)})
+    client = ss._ssh_client({"ssh_known_hosts": str(empty), "ssh_trust_new_hosts": False})
     with pytest.raises(paramiko.SSHException):
         client._policy.missing_host_key(client, "sdc1.example", host_key)
 
-    pinned = ss._ssh_client({"ssh_known_hosts": str(empty),
+    pinned = ss._ssh_client({"ssh_known_hosts": str(empty), "ssh_trust_new_hosts": False,
                              "ssh_host_keys": {"sdc1.example": ss._host_fingerprint(host_key)}})
     pinned._policy.missing_host_key(pinned, "sdc1.example", host_key)
     assert pinned.get_host_keys().lookup("sdc1.example")
@@ -214,6 +215,8 @@ def test_extractor_script_gets_the_same_trust(ss, monkeypatch):
     assert env["STREAMSETS_VERIFY"] == "true"
     assert env["STREAMSETS_SSH_KNOWN_HOSTS"] == "~/.ssh/sdc_hosts"
     assert json.loads(env["STREAMSETS_SSH_HOST_KEYS"]) == {"sdc1": "SHA256:abc"}
+    assert env["STREAMSETS_SSH_LEARNED_HOSTS"] == ss.LEARNED_HOSTS
+    assert ss._script_env(cfg, {"ssh_trust_new_hosts": False}, "/tmp/w")["STREAMSETS_SSH_LEARNED_HOSTS"] == ""
     assert env["STREAMSETS_URL"] == "https://sch.example"
     monkeypatch.setitem(ss._config, "ca_bundle", "/etc/ssl/corp.pem")
     assert ss._script_env(ss._settings(), ss._config, "/tmp/w")["STREAMSETS_VERIFY"] == "/etc/ssl/corp.pem"
@@ -232,7 +235,8 @@ EXTRACTORS = ["Simplified_extractor.py", "Final_pipeline_extractor.py"]
 def load_script(name, monkeypatch, tmp_path, **env):
     """Import an extractor the way it runs: the backend passes STREAMSETS_* in the
     environment; run by hand, it reads config.ini from the working folder."""
-    for k in ("STREAMSETS_VERIFY", "STREAMSETS_SSH_KNOWN_HOSTS", "STREAMSETS_SSH_HOST_KEYS"):
+    for k in ("STREAMSETS_VERIFY", "STREAMSETS_SSH_KNOWN_HOSTS", "STREAMSETS_SSH_HOST_KEYS",
+              "STREAMSETS_SSH_LEARNED_HOSTS"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("STREAMSETS_URL", "https://sch.example")
     monkeypatch.setenv("STREAMSETS_USERNAME", "u")
@@ -273,6 +277,95 @@ def test_extractor_ssh_trust(name, monkeypatch, tmp_path, host_key):
     client._policy.missing_host_key(client, "sdc1", host_key)
     with pytest.raises(paramiko.SSHException):
         client._policy.missing_host_key(client, "sdc2", host_key)
+
+
+@pytest.fixture
+def sshd():
+    """A real SSH server on this machine that takes any password: start(key) -> port."""
+    import socket
+    import threading
+    paramiko = pytest.importorskip("paramiko")
+
+    class Any(paramiko.ServerInterface):
+        passwords = 0
+
+        def check_auth_password(self, user, password):
+            Any.passwords += 1
+            return paramiko.AUTH_SUCCESSFUL
+
+    sockets = []
+
+    def start(key):
+        sock = socket.create_server(("127.0.0.1", 0))
+        sockets.append(sock)
+
+        def serve():
+            while True:
+                try:
+                    t = paramiko.Transport(sock.accept()[0])
+                    t.add_server_key(key)
+                    t.start_server(server=Any())
+                except (OSError, EOFError, paramiko.SSHException):
+                    if sock.fileno() < 0:
+                        return
+        threading.Thread(target=serve, daemon=True).start()
+        return sock.getsockname()[1]
+    start.server = Any
+    yield start
+    for sock in sockets:
+        sock.close()
+
+
+@pytest.mark.parametrize("who", ["portal", *EXTRACTORS])
+def test_a_new_data_collector_is_trusted_once_and_a_changed_one_refused(who, ss, sshd, monkeypatch, tmp_path):
+    import paramiko
+    learned = tmp_path / "learned"
+    if who == "portal":
+        client = lambda **raw: ss._ssh_client({"ssh_known_hosts": str(tmp_path / "none"), **raw})   # noqa: E731
+    else:
+        mod = load_script(who, monkeypatch, tmp_path, STREAMSETS_SSH_KNOWN_HOSTS=str(tmp_path / "none"),
+                          STREAMSETS_SSH_LEARNED_HOSTS=str(learned))
+
+        def client(**raw):
+            monkeypatch.setenv("STREAMSETS_SSH_HOST_KEYS", json.dumps(raw.get("ssh_host_keys") or {}))
+            return mod._trusted_ssh_client()
+
+    def connect(port, **raw):
+        c = client(**raw)
+        try:
+            c.connect("127.0.0.1", port, "u", "p", timeout=5, allow_agent=False, look_for_keys=False)
+        finally:
+            c.close()
+    port = sshd(paramiko.RSAKey.generate(2048))
+    connect(port)
+    connect(port)
+    assert len(learned.read_text().splitlines()) == 1   # saved once
+    assert sshd.server.passwords == 2
+
+    # another server answers in its place: refused before the password is sent
+    other = sshd(paramiko.RSAKey.generate(2048))
+    learned.write_text(learned.read_text().replace(f":{port} ", f":{other} "))
+    with pytest.raises(paramiko.BadHostKeyException):
+        connect(other)
+    assert sshd.server.passwords == 2
+
+    # a key someone pinned on purpose still decides for that host
+    third = sshd(paramiko.RSAKey.generate(2048))
+    with pytest.raises(paramiko.SSHException):
+        connect(third, ssh_host_keys={f"[127.0.0.1]:{third}": "SHA256:other"})
+    assert sshd.server.passwords == 2 and f":{third} " not in learned.read_text()
+
+
+@pytest.mark.parametrize("name", EXTRACTORS)
+def test_a_changed_host_key_says_what_to_do(name, monkeypatch, tmp_path, host_key, capsys):
+    import paramiko
+    mod = load_script(name, monkeypatch, tmp_path, STREAMSETS_SSH_LEARNED_HOSTS=str(tmp_path / "learned"))
+
+    def changed(*a, **k):
+        raise paramiko.BadHostKeyException("sdc1", host_key, host_key)
+    monkeypatch.setattr(paramiko.SSHClient, "connect", changed)
+    assert mod.SDCClient("https://sdc1:18630", "u", "p").connect() is False
+    assert f"its host key changed. If that server was rebuilt, delete its line from {tmp_path / 'learned'}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", EXTRACTORS)

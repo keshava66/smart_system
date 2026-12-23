@@ -292,7 +292,7 @@ SPEC = {
     "streamsets_extractor": {
         "url": S(required=True, url=True, https=True), "username": S(required=True), "password": S(required=True),
         "verify_ssl": B(), "ca_bundle": S(file=True), "request_timeout": I(min=1), "ssh_known_hosts": S(file=True),
-        "ssh_host_keys": {"type": "dict"}, "ssh_username": S(), "ssh_password": S(), "ssh_port": I(min=1, max=65535),
+        "ssh_host_keys": {"type": "dict"}, "ssh_trust_new_hosts": B(), "ssh_username": S(), "ssh_password": S(), "ssh_port": I(min=1, max=65535),
         "resources_dir": S(), "script_path": S(file=True), "python_path": S(file=True), "thread_pool_size": I(min=1),
         "max_pipelines_per_run": I(min=1), "max_concurrent_runs": I(min=1), "run_timeout_seconds": I(min=60),
     },
@@ -640,7 +640,7 @@ def check_streamsets(cfg):
             if not (isinstance(fp, str) and re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", fp)):
                 report(ERROR, f"streamsets_extractor.ssh_host_keys.{host}", "should be a fingerprint like SHA256:abc... "
                        "exactly as ssh-keygen -lf prints it (no '=' at the end); otherwise the host is refused")
-    if not sec.get("ssh_known_hosts") and not keys:
+    if sec.get("ssh_trust_new_hosts") is False and not sec.get("ssh_known_hosts") and not keys:
         report(INFO, "streamsets_extractor", "no ssh_known_hosts or ssh_host_keys: the server's own known_hosts is used")
 
 

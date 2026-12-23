@@ -607,19 +607,35 @@ def _host_fingerprint(key) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
+# Host keys of the Data Collectors this server has connected to, in known_hosts format
+LEARNED_HOSTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "streamsets_known_hosts")
+
+
+def _learned_hosts(raw: Dict[str, Any]) -> str:
+    return "" if raw.get("ssh_trust_new_hosts") is False else LEARNED_HOSTS
+
+
 def _ssh_client(raw: Dict[str, Any]):
-    """SSH client that only talks to trusted Data Collectors. The password goes to
-    whoever answers, so a spoofed host must not get it. Trust comes from known_hosts
-    (ssh_known_hosts in the config, else the system's) or a fingerprint pinned per
-    host in ssh_host_keys; anything else is refused and logged with its fingerprint."""
+    """SSH client for the Data Collectors. The password goes to whoever answers. Trust comes
+    from known_hosts (ssh_known_hosts in the config, else the system's) or a fingerprint pinned
+    per host in ssh_host_keys. A host in neither is trusted the first time and its key saved in
+    LEARNED_HOSTS; from then on a different key is refused. ssh_trust_new_hosts: false in the
+    config refuses unknown hosts instead."""
     import paramiko
     pinned = raw.get("ssh_host_keys") or {}
+    learned = _learned_hosts(raw)
 
     class _Pinned(paramiko.MissingHostKeyPolicy):
         def missing_host_key(self, client, hostname, key):
             fp = _host_fingerprint(key)
             if pinned.get(hostname) == fp:
                 client.get_host_keys().add(hostname, key.get_name(), key)
+                return
+            if learned and hostname not in pinned:
+                with open(learned, "a", encoding="utf-8") as f:   # can't be saved: refused, or a change would go unnoticed
+                    f.write(paramiko.hostkeys.HostKeyEntry([hostname], key).to_line())
+                client.get_host_keys().add(hostname, key.get_name(), key)
+                logger.info("First connection to StreamSets Data Collector %s, host key %s saved in %s", hostname, fp, learned)
                 return
             logger.warning("StreamSets Data Collector %s has an untrusted host key %s, add it to "
                            "ssh_host_keys in the streamsets config, or to known_hosts", hostname, fp)
@@ -634,6 +650,8 @@ def _ssh_client(raw: Dict[str, Any]):
             ssh.load_system_host_keys()
     except OSError:
         pass
+    if learned and os.path.isfile(learned):
+        ssh.get_host_keys().load(learned)
     ssh.set_missing_host_key_policy(_Pinned())
     return ssh
 
@@ -648,7 +666,8 @@ def _script_env(cfg: Dict[str, Any], raw: Dict[str, Any], workdir: str) -> Dict[
             "STREAMSETS_THREAD_POOL_SIZE": str(cfg["thread_pool_size"]),
             "STREAMSETS_VERIFY": str(verify).lower() if isinstance(verify, bool) else str(verify),
             "STREAMSETS_SSH_KNOWN_HOSTS": raw.get("ssh_known_hosts") or "",
-            "STREAMSETS_SSH_HOST_KEYS": json.dumps(raw.get("ssh_host_keys") or {})}
+            "STREAMSETS_SSH_HOST_KEYS": json.dumps(raw.get("ssh_host_keys") or {}),
+            "STREAMSETS_SSH_LEARNED_HOSTS": _learned_hosts(raw)}
 
 
 def _resource_hosts() -> List[str]:
@@ -682,6 +701,9 @@ def _read_resource(path: str):
                 ssh.connect(host, port, user, password, timeout=10, banner_timeout=10, auth_timeout=10,
                             allow_agent=False, look_for_keys=False)
             except (OSError, paramiko.SSHException) as e:   # can't reach or sign in, so skip it for a while
+                if isinstance(e, paramiko.BadHostKeyException):
+                    logger.warning("The host key of Data Collector %s changed. If that server was rebuilt, delete its line from %s",
+                                   host, _learned_hosts(raw) or "known_hosts")
                 logger.info("Data Collector %s not reachable for resource %s: %s", host, path, type(e).__name__)
                 with _cache_lock:
                     _host_down[host] = time.time()
